@@ -1,0 +1,27 @@
+{
+  "id": "jory",
+  "name": "Jory Pike",
+  "role": "supporting",
+  "nature": "Mara's apprentice, sixteen.",
+  "personality": [
+    "Eager",
+    "Talks too much"
+  ],
+  "background": "Jory wants to keep lanterns; Mara hasn't said yes.",
+  "motivations": [
+    "Be taken on properly"
+  ],
+  "speech_style": "Fast, excited, half-finished sentences.",
+  "relationships": [
+    {
+      "character_id": "mara",
+      "type": "teacher",
+      "initial_attitude": "Adoring"
+    }
+  ],
+  "agency": {
+    "can_initiate_scenes": true,
+    "can_disagree_with_player": true,
+    "omniscient": false
+  }
+}

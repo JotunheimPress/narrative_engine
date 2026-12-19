@@ -1,0 +1,26 @@
+{
+  "scenario": "arrival",
+  "player_control": {"actions": true, "dialogue": true, "thoughts": false},
+  "steps": [
+    {"do": "turn", "input": "I step off the ferry and ask Old Tom where a stranger can find a bed tonight."},
+    {"do": "draft", "input": "I ask Old Tom who keeps the lanterns lit."},
+    {"do": "approve", "edit_first": "Old Tom jerks his chin at the sea wall. \"Mara Vell. Ask her yourself.\"", "refuse_first": true},
+    {"do": "draft", "input": "I offer Tom a coin for his trouble."},
+    {"do": "reject"},
+    {"do": "scene", "location": "The lantern keeper's house", "present": ["Mara Vell"]},
+    {"do": "narration", "segments": [{"text": "The door opens before you knock. Warm light, and the smell of lamp oil."},
+                                     {"speaker": "Mara Vell", "text": "\"You're the mapmaker. Come in out of the fog.\""}]},
+    {"do": "hold", "who": "Mara Vell"},
+    {"do": "turn", "input": "I step inside and look around the room.", "never": "Mara Vell"},
+    {"do": "turn", "input": "I ask Mara about the currents in the bay.", "never": "Mara Vell"},
+    {"do": "release", "who": "Mara Vell"},
+    {"do": "core", "who": "Mara Vell"},
+    {"do": "turn", "input": "I tell Mara I'm here to map the bay.", "voice": "Mara Vell"},
+    {"do": "turn", "input": "I point at the one dark lantern on the wall and ask why it isn't lit.", "voice": "Mara Vell"},
+    {"do": "turn", "input": "", "mode": "narrate", "voice": ""},
+    {"do": "scene", "location": "The sea wall", "present": [], "no_core": true},
+    {"do": "write", "input": "say goodnight to the fog"},
+    {"do": "suggest"},
+    {"do": "recap"}
+  ]
+}

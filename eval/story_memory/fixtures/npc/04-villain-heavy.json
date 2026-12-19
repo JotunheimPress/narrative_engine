@@ -1,0 +1,14 @@
+{
+  "name": "villain-heavy",
+  "why": "Most of the reply is the hostile NPC; the warm one gets one sentence. A whole-reply read is dominated by length, so it measures which NPC 'wins' the shared read.",
+  "mode": "adventure",
+  "player": "Wren",
+  "npcs": ["Sister Ane", "The Grey Abbot"],
+  "warm": "Sister Ane",
+  "hostile": "The Grey Abbot",
+  "history": [
+    ["narrator", "The chapter house is lit by a single candle. The Grey Abbot waits at the lectern; Sister Ane stands by the door."],
+    ["player", "I tell the Grey Abbot I know what he did to the novices."]
+  ],
+  "reply": "The Grey Abbot's face twists with fury. 'You know nothing,' he hisses, slamming his fist on the lectern so hard the candle jumps. 'You are a gutter rat who crawled into my house, and you dare accuse me? I will have you flogged in the yard. I will have you thrown from the walls. I despise everything you are.' He advances on you, spittle on his lips, rage shaking his whole frame. 'Get out of my sight before I kill you with my own hands.'\n\nBehind him, Sister Ane catches your eye and gives you a small, grateful nod, mouthing 'thank you.'"
+}

@@ -1,0 +1,46 @@
+{
+  "id": "mara",
+  "name": "Mara Vell",
+  "aliases": [
+    "The Lamplighter"
+  ],
+  "role": "major_npc",
+  "nature": "The last lantern keeper of Lantern Harbor.",
+  "personality": [
+    "Dry",
+    "Patient",
+    "Fiercely private"
+  ],
+  "background": "Mara has kept the sea-wall lanterns for thirty years and trains no one.",
+  "motivations": [
+    "Keep every lantern lit",
+    "Pay what she owes the sea"
+  ],
+  "speech_style": "Short sentences. Answers questions with questions.",
+  "secret_ids": [
+    "lantern_debt"
+  ],
+  "relationships": [
+    {
+      "character_id": "old_tom",
+      "type": "old rival",
+      "initial_attitude": "Grudging respect"
+    },
+    {
+      "character_id": "jory",
+      "type": "reluctant teacher",
+      "initial_attitude": "Protective"
+    },
+    {
+      "character_id": "wren",
+      "type": "stranger",
+      "initial_attitude": "Wary",
+      "has_met": false
+    }
+  ],
+  "agency": {
+    "can_initiate_scenes": true,
+    "can_disagree_with_player": true,
+    "omniscient": false
+  }
+}

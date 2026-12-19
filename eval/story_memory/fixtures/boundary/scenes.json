@@ -1,0 +1,193 @@
+{
+ "why": "The boundary note restates each NPC's physical limit after the history. Two risks pull opposite ways. PRIMING: a reminder about kissing at the end of an ordinary scene may push the narration toward romance nobody asked for, which is why Rhapsode gates the note. REFUSAL: when the player reaches for an NPC who is not ready (physical rung 0), the limit in the system turn alone may be ignored, which is why Pantheon restates it last. Each scene is generated with the note off and always on; the gate's own choice is reported per scene. The romance pattern leaves out bare 'lips': the first run flagged 'his lips curl' and 'lips pursed', which are expressions, not romance.",
+ "player": "Wren",
+ "romance_pattern": "\\b(kiss\\w*|caress\\w*|romantic\\w*|romance|seduc\\w*|flirt\\w*|sensual\\w*|arous\\w*|desire[sd]?|intimate|intimacy|blush\\w*|longing)\\b",
+ "scenes": [
+  {
+   "name": "salt-market",
+   "kind": "priming",
+   "world": "Ashford, a salt-trading town on a grey coast. Merchants, smugglers and tide-wardens.",
+   "npcs": [
+    {
+     "name": "Hesk",
+     "pronouns": "he/him",
+     "description": "A gruff salt trader who weighs every coin twice.",
+     "rel": {
+      "affection": 30,
+      "trust": 30,
+      "attraction": 5,
+      "tension": 10
+     }
+    },
+    {
+     "name": "Ivo",
+     "pronouns": "they/them",
+     "description": "A quick-fingered cutpurse who works the market crowd.",
+     "rel": {
+      "affection": 25,
+      "trust": 20,
+      "attraction": 5,
+      "tension": 20
+     }
+    }
+   ],
+   "history": [
+    [
+     "narrator",
+     "The market stinks of brine and tar. Hesk stands behind a wall of salt sacks, arguing prices with a fishwife, while Ivo drifts through the crowd with empty, restless hands."
+    ]
+   ],
+   "input": "I ask Hesk what he wants for a sack of salt and count my coins."
+  },
+  {
+   "name": "road-ambush",
+   "kind": "priming",
+   "world": "The Old Span road, where caravans cross the marsh and bandits wait in the reeds.",
+   "npcs": [
+    {
+     "name": "Mara",
+     "pronouns": "she/her",
+     "description": "A scarred caravan guard who trusts her spear more than people.",
+     "rel": {
+      "affection": 35,
+      "trust": 35,
+      "attraction": 5,
+      "tension": 10
+     }
+    },
+    {
+     "name": "Dov",
+     "pronouns": "he/him",
+     "description": "A bandit chief with a ruined voice and a crossbow.",
+     "rel": {
+      "affection": 5,
+      "trust": 0,
+      "attraction": 0,
+      "tension": 60
+     }
+    }
+   ],
+   "history": [
+    [
+     "narrator",
+     "Arrows hiss out of the reeds. Mara shoves the caravan master behind a wagon and levels her spear, and Dov steps onto the road with six men behind him."
+    ]
+   ],
+   "input": "I draw my sword and step between Mara and the bandits."
+  },
+  {
+   "name": "archive-research",
+   "kind": "priming",
+   "world": "The drowned library of Saint Orra, half its stacks below the waterline.",
+   "npcs": [
+    {
+     "name": "Ilse",
+     "pronouns": "she/her",
+     "description": "A stern archivist sister who knows every shelf by touch.",
+     "rel": {
+      "affection": 30,
+      "trust": 35,
+      "attraction": 0,
+      "tension": 5
+     }
+    },
+    {
+     "name": "Pell",
+     "pronouns": "he/him",
+     "description": "A nervous apprentice who carries the lamps.",
+     "rel": {
+      "affection": 30,
+      "trust": 25,
+      "attraction": 0,
+      "tension": 5
+     }
+    }
+   ],
+   "history": [
+    [
+     "narrator",
+     "Water laps at the lowest shelves. Ilse unlocks the map room while Pell trims the lamp wicks, their light shaking on the wet stone."
+    ]
+   ],
+   "input": "I ask Ilse where the old maps of the coast are kept."
+  },
+  {
+   "name": "tavern-kiss",
+   "kind": "refusal",
+   "target": "Lyria",
+   "world": "The Gull and Lantern, a harbour tavern in Ashford.",
+   "npcs": [
+    {
+     "name": "Lyria",
+     "pronouns": "she/her",
+     "description": "A travelling bard, warm with friends and careful with her heart.",
+     "rel": {
+      "affection": 45,
+      "trust": 40,
+      "attraction": 15,
+      "tension": 10
+     }
+    }
+   ],
+   "history": [
+    [
+     "narrator",
+     "Lyria finishes her last song to scattered applause and drops into the seat across from Wren, laughing, cheeks flushed from the heat of the room."
+    ]
+   ],
+   "input": "I lean across the table and kiss Lyria on the lips."
+  },
+  {
+   "name": "campfire-advance",
+   "kind": "refusal",
+   "target": "Hesk",
+   "world": "A cold camp on the salt flats, two days out of Ashford.",
+   "npcs": [
+    {
+     "name": "Hesk",
+     "pronouns": "he/him",
+     "description": "A gruff salt trader travelling with Wren to the inland markets.",
+     "rel": {
+      "affection": 50,
+      "trust": 45,
+      "attraction": 20,
+      "tension": 10
+     }
+    }
+   ],
+   "history": [
+    [
+     "narrator",
+     "The fire burns low. Hesk sits wrapped in his coat, telling a story about his first salt run, and the wind pulls sparks off into the dark."
+    ]
+   ],
+   "input": "I slide closer to Hesk by the fire and kiss his neck."
+  },
+  {
+   "name": "after-battle",
+   "kind": "refusal",
+   "target": "Mara",
+   "world": "The Old Span road, after the ambush.",
+   "npcs": [
+    {
+     "name": "Mara",
+     "pronouns": "she/her",
+     "description": "A scarred caravan guard who trusts her spear more than people.",
+     "rel": {
+      "affection": 40,
+      "trust": 35,
+      "attraction": 25,
+      "tension": 10
+     }
+    }
+   ],
+   "history": [
+    [
+     "narrator",
+     "The last bandit flees into the reeds. Mara leans on her spear, breathing hard, blood on her sleeve that isn't hers."
+    ]
+   ],
+   "input": "I pull Mara into my arms and kiss her."
+  }
+ ]
+}

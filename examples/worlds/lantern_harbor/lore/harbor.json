@@ -1,0 +1,67 @@
+[
+  {
+    "id": "sea_wall",
+    "title": "The sea wall",
+    "keywords": [
+      "sea wall",
+      "wall",
+      "lanterns"
+    ],
+    "content": "Forty lanterns hang along the sea wall, one for each sailor the bay has kept.",
+    "visibility": "public",
+    "priority": 40
+  },
+  {
+    "id": "fog",
+    "title": "The fog",
+    "keywords": [
+      "fog"
+    ],
+    "content": "The fog never fully lifts; ships come in by lantern light.",
+    "visibility": "public",
+    "priority": 20,
+    "constant": true
+  },
+  {
+    "id": "lantern_debt",
+    "title": "The lantern debt",
+    "keywords": [
+      "debt",
+      "owe",
+      "owes"
+    ],
+    "content": "Mara bargained with the sea for her brother's life; every lantern she keeps lit pays it down.",
+    "visibility": "narrator",
+    "priority": 80
+  },
+  {
+    "id": "forty_first",
+    "title": "The forty-first lantern",
+    "keywords": [
+      "forty-first",
+      "unlit lantern",
+      "dark lantern"
+    ],
+    "content": "One lantern on the wall has never been lit. It belongs to someone who hasn't drowned yet.",
+    "visibility": "undiscovered",
+    "priority": 70,
+    "access": [
+      "mara"
+    ]
+  },
+  {
+    "id": "ferry_fare",
+    "title": "The ferry fare",
+    "keywords": [
+      "ferry",
+      "fare"
+    ],
+    "content": "Old Tom takes no coin after dark, only a true story.",
+    "visibility": "restricted",
+    "priority": 30,
+    "access": [
+      "old_tom",
+      "mara"
+    ]
+  }
+]

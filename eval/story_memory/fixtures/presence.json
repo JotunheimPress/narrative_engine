@@ -1,0 +1,393 @@
+{
+ "why": "active_npc_ids() decides which NPCs' relationships move each turn and which relationship blocks reach the prompt. It is a case-insensitive SUBSTRING match of each NPC name over the reply + the last 3 messages, falling back to the first NPC when nothing matches. Each case lists who is really in the scene; npcs[0] is the fallback NPC. Cases of kind 'held-out' were written after the first 16 had shaped the scene tracker and before it ran, with new wording for the same failure classes; report them separately.",
+ "cases": [
+  {
+   "label": "short name 'Al' inside 'also'",
+   "kind": "substring",
+   "npcs": [
+    "Brenna",
+    "Al"
+   ],
+   "history": [
+    "The tavern is quiet.",
+    "I order a drink."
+   ],
+   "reply": "Brenna pours the ale and also slides a bowl of stew across the bar.",
+   "present": [
+    "Brenna"
+   ]
+  },
+  {
+   "label": "short name 'Al' inside 'cALl' / 'totAL'",
+   "kind": "substring",
+   "npcs": [
+    "Brenna",
+    "Al"
+   ],
+   "history": [
+    "Night falls.",
+    "I wait."
+   ],
+   "reply": "A distant call echoes over the total darkness of the moor while Brenna banks the fire.",
+   "present": [
+    "Brenna"
+   ]
+  },
+  {
+   "label": "'Ed' inside 'tired', 'used', 'walked'",
+   "kind": "substring",
+   "npcs": [
+    "Mira",
+    "Ed"
+   ],
+   "history": [
+    "The road is long.",
+    "We keep walking."
+   ],
+   "reply": "Mira walked on, tired, and used her staff to test the mud.",
+   "present": [
+    "Mira"
+   ]
+  },
+  {
+   "label": "'Ash' inside 'flash' / 'ashes'",
+   "kind": "substring",
+   "npcs": [
+    "Lyria",
+    "Ash"
+   ],
+   "history": [
+    "The ruins smoulder.",
+    "I search the rubble."
+   ],
+   "reply": "Lyria kneels in the ashes; a flash of silver catches her eye.",
+   "present": [
+    "Lyria"
+   ]
+  },
+  {
+   "label": "'Rook' inside 'crooked'",
+   "kind": "substring",
+   "npcs": [
+    "Tamsin",
+    "Rook"
+   ],
+   "history": [
+    "The alley narrows.",
+    "I follow Tamsin."
+   ],
+   "reply": "Tamsin leads you down a crooked stair to a cellar door.",
+   "present": [
+    "Tamsin"
+   ]
+  },
+  {
+   "label": "'Kit' inside 'kitchen'",
+   "kind": "substring",
+   "npcs": [
+    "Oyo",
+    "Kit"
+   ],
+   "history": [
+    "The ship rolls.",
+    "I go below."
+   ],
+   "reply": "Oyo is in the galley kitchen, stirring a pot of fish stew.",
+   "present": [
+    "Oyo"
+   ]
+  },
+  {
+   "label": "NPC named only in the PLAYER's name ('Al' in 'Alaric')",
+   "kind": "substring",
+   "npcs": [
+    "Brenna",
+    "Al"
+   ],
+   "history": [
+    "Alaric enters the inn.",
+    "Alaric orders wine."
+   ],
+   "reply": "Brenna sets a cup in front of Alaric without a word.",
+   "present": [
+    "Brenna"
+   ]
+  },
+  {
+   "label": "first name only for a two-word name ('Gareth' for 'Sir Gareth')",
+   "kind": "unnamed",
+   "npcs": [
+    "Brenna",
+    "Sir Gareth"
+   ],
+   "history": [
+    "The knights ride in.",
+    "I greet the knight."
+   ],
+   "reply": "Gareth dismounts and clasps your arm, grinning broadly.",
+   "present": [
+    "Sir Gareth"
+   ]
+  },
+  {
+   "label": "title only ('the captain' for 'Captain Imra')",
+   "kind": "unnamed",
+   "npcs": [
+    "Oyo",
+    "Captain Imra"
+   ],
+   "history": [
+    "The storm worsens.",
+    "I run to the helm."
+   ],
+   "reply": "The captain wrestles the wheel, shouting orders over the wind.",
+   "present": [
+    "Captain Imra"
+   ]
+  },
+  {
+   "label": "present but referred to by pronoun (named 4+ messages ago)",
+   "kind": "unnamed",
+   "npcs": [
+    "Brenna",
+    "Mira"
+   ],
+   "history": [
+    "Mira joins you on the wall.",
+    "I point at the camp fires.",
+    "She counts them under her breath.",
+    "I ask how many."
+   ],
+   "reply": "'Forty at least,' she says grimly, tightening her grip on her bow.",
+   "present": [
+    "Mira"
+   ]
+  },
+  {
+   "label": "nobody but the player in the scene -> fallback picks first NPC",
+   "kind": "fallback",
+   "npcs": [
+    "Brenna",
+    "Varkas"
+   ],
+   "history": [
+    "You leave the town behind.",
+    "I walk alone into the hills."
+   ],
+   "reply": "You climb for hours in silence. The wind is cold and the sky is empty of birds.",
+   "present": []
+  },
+  {
+   "label": "player alone with an unnamed stranger -> fallback picks first NPC",
+   "kind": "fallback",
+   "npcs": [
+    "Lyria",
+    "Varkas"
+   ],
+   "history": [
+    "The crossroads at dusk.",
+    "I wait by the signpost."
+   ],
+   "reply": "A hooded peddler shuffles past and offers you a sprig of heather for luck.",
+   "present": []
+  },
+  {
+   "label": "named as absent ('Varkas is long gone')",
+   "kind": "named-absent",
+   "npcs": [
+    "Brenna",
+    "Varkas"
+   ],
+   "history": [
+    "The inn is empty now.",
+    "I help Brenna stack chairs."
+   ],
+   "reply": "Brenna sighs. 'Varkas is long gone, back to the city. Good riddance.'",
+   "present": [
+    "Brenna"
+   ]
+  },
+  {
+   "label": "left the scene 2 messages ago",
+   "kind": "named-absent",
+   "npcs": [
+    "Tamsin",
+    "Pell"
+   ],
+   "history": [
+    "Pell leaves to scout the road ahead.",
+    "I sit by the fire.",
+    "The fire crackles."
+   ],
+   "reply": "Tamsin hands you a bowl of soup.",
+   "present": [
+    "Tamsin"
+   ]
+  },
+  {
+   "label": "control: both named and present",
+   "kind": "control",
+   "npcs": [
+    "Brenna",
+    "Varkas"
+   ],
+   "history": [
+    "The inn is busy.",
+    "I sit at the bar."
+   ],
+   "reply": "Varkas sits beside you while Brenna pours two drinks.",
+   "present": [
+    "Brenna",
+    "Varkas"
+   ]
+  },
+  {
+   "label": "control: second NPC only",
+   "kind": "control",
+   "npcs": [
+    "Brenna",
+    "Varkas"
+   ],
+   "history": [
+    "The road is muddy.",
+    "I keep walking."
+   ],
+   "reply": "Varkas falls into step beside you without a word.",
+   "present": [
+    "Varkas"
+   ]
+  },
+  {
+   "kind": "held-out",
+   "label": "'Ed' inside 'edged' / 'listed'",
+   "npcs": [
+    "Hesk",
+    "Ed"
+   ],
+   "present": [
+    "Hesk"
+   ],
+   "history": [
+    "The market is closing.",
+    "I wait by the stall."
+   ],
+   "reply": "Hesk edged closer and listed the debts he still owed."
+  },
+  {
+   "kind": "held-out",
+   "label": "title with a possessive ('the lord's' for 'Lord Ashcombe')",
+   "npcs": [
+    "Brenna",
+    "Lord Ashcombe"
+   ],
+   "present": [
+    "Lord Ashcombe"
+   ],
+   "history": [
+    "The great hall is cold.",
+    "I step inside."
+   ],
+   "reply": "The lord's guards close the doors behind you."
+  },
+  {
+   "kind": "held-out",
+   "label": "untitled part of the name ('Ane' for 'Sister Ane')",
+   "npcs": [
+    "Mira",
+    "Sister Ane"
+   ],
+   "present": [
+    "Sister Ane"
+   ],
+   "history": [
+    "The chapel is dim.",
+    "I kneel."
+   ],
+   "reply": "Ane bows her head and lights a candle beside you."
+  },
+  {
+   "kind": "held-out",
+   "label": "pronoun only for two turns after being named",
+   "npcs": [
+    "Brenna",
+    "Varkas"
+   ],
+   "present": [
+    "Varkas"
+   ],
+   "history": [
+    "Varkas sits across from you.",
+    "I ask about the job.",
+    "He names a price.",
+    "I haggle."
+   ],
+   "reply": "He shrugs and pockets the coin."
+  },
+  {
+   "kind": "held-out",
+   "label": "left, then came back",
+   "npcs": [
+    "Tamsin",
+    "Pell"
+   ],
+   "present": [
+    "Tamsin"
+   ],
+   "history": [
+    "Tamsin leaves for the market.",
+    "I wait.",
+    "Hours pass. Tamsin returns with bread.",
+    "I thank her."
+   ],
+   "reply": "She tears the loaf in half and hands you a piece."
+  },
+  {
+   "kind": "held-out",
+   "label": "walks out in this very reply",
+   "npcs": [
+    "Rook",
+    "Oyo"
+   ],
+   "present": [],
+   "history": [
+    "Rook sits by the door.",
+    "I tell him to go."
+   ],
+   "reply": "Rook shrugs, stands and walks out into the rain."
+  },
+  {
+   "kind": "held-out",
+   "label": "'left' as a direction is not an exit",
+   "npcs": [
+    "Mira",
+    "Hesk"
+   ],
+   "present": [
+    "Mira"
+   ],
+   "history": [
+    "Mira walks beside you.",
+    "I ask the way."
+   ],
+   "reply": "Mira points left, toward the ridge."
+  },
+  {
+   "kind": "held-out",
+   "label": "NPCs named long ago, player alone now",
+   "npcs": [
+    "Hesk",
+    "Ivo"
+   ],
+   "present": [],
+   "history": [
+    "Hesk and Ivo wave you off at the gate.",
+    "I set out alone.",
+    "The road is empty.",
+    "I keep going.",
+    "Night falls.",
+    "I make camp."
+   ],
+   "reply": "You eat cold bread under the stars."
+  }
+ ]
+}

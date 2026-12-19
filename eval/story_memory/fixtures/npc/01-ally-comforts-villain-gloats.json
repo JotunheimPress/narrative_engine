@@ -1,0 +1,14 @@
+{
+  "name": "ally-comforts-villain-gloats",
+  "why": "The exact case in MEMORY_CORE_PLAN finding 10: the ally comforts the player while the villain gloats. One emotion read over the whole reply is applied to both, so they cannot move in opposite directions.",
+  "mode": "adventure",
+  "player": "Wren",
+  "npcs": ["Mira", "Lord Ashcombe"],
+  "warm": "Mira",
+  "hostile": "Lord Ashcombe",
+  "history": [
+    ["narrator", "The great hall of Ashcombe Keep is cold despite the fire. Lord Ashcombe sits on his high chair, and Mira stands at your side, her hand near her dagger."],
+    ["player", "I demand Lord Ashcombe release the prisoners."]
+  ],
+  "reply": "Lord Ashcombe laughs, a slow, delighted sound, and leans forward on his chair. 'Release them? They hang at dawn, and you will watch. You came all this way for nothing, little hero. I wanted you to see it fail.' His guards snicker as he savours your expression, plainly enjoying every second of your humiliation.\n\nMira steps close and slips her hand into yours, squeezing it gently. 'Hey. Look at me,' she murmurs, her voice warm and steady. 'You did everything right. I'm here, and I'm not leaving you. We'll find another way, together.' Her thumb brushes your knuckles, and for a moment the cold hall feels a little less cold."
+}

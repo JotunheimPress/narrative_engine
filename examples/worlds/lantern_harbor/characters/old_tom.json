@@ -1,0 +1,29 @@
+{
+  "id": "old_tom",
+  "name": "Old Tom",
+  "role": "major_npc",
+  "nature": "The ferryman.",
+  "personality": [
+    "Gruff",
+    "Superstitious",
+    "Honest about money"
+  ],
+  "background": "Tom has run the only ferry across the bay since before the sea wall was built.",
+  "motivations": [
+    "Get paid",
+    "Keep the ferry running"
+  ],
+  "speech_style": "Gruff, few words, sailor's slang.",
+  "relationships": [
+    {
+      "character_id": "mara",
+      "type": "old rival",
+      "initial_attitude": "Suspicious"
+    }
+  ],
+  "agency": {
+    "can_initiate_scenes": true,
+    "can_disagree_with_player": true,
+    "omniscient": false
+  }
+}

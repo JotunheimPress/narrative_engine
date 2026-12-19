@@ -1,0 +1,113 @@
+"""GM narration and NPCs the GM voices (#34, MYTHWARDEN_GM_PLAN.md S-4), over the API on a scratch
+file store and a stub model.
+
+    .venv/bin/python -m unittest discover -s campaign/tests -t .
+"""
+from __future__ import annotations
+
+import json
+import unittest
+
+from campaign.files import open_tenant
+from campaign.narrator import system_text
+from campaign.tests.test_api import ApiBase, events
+
+
+class GmNarration(ApiBase):
+    def state(self, cid):
+        return open_tenant(self.root, "local").campaigns.load_state(cid)
+
+    def last(self, cid, kind="narration"):
+        return [e for e in open_tenant(self.root, "local").campaigns.read_events(cid) if e.type == kind][-1]
+
+    def test_gm_narration_commits_as_the_gms_and_brings_its_speakers_in(self):
+        cid, mara, tom, *_ = self.start()
+        self.assertNotIn(tom["id"], self.state(cid).present())
+        done = self.post(f"/campaigns/{cid}/narration", {"segments": [
+            {"text": "The bell over the door rings."},
+            {"member_id": tom["id"], "text": '"Ferry\'s late tonight."'},
+            {"speaker": "Harbourmaster Quill", "text": '"Papers, please."'}]}, 200).json()
+        self.assertEqual(done["revision"], 2)
+        ev = self.last(cid)
+        self.assertEqual((ev.source, ev.provenance["extract"]), ("gm", False))
+        state = self.state(cid)
+        pid = state.player().id
+        self.assertIn(tom["id"], state.present())
+        self.assertTrue(state.edge(tom["id"], pid).has_met)
+        quill = next(m for m in state.cast.values() if m.display_name == "Harbourmaster Quill")
+        self.assertEqual((quill.tier, quill.presence), ("ephemeral", "present"))
+        self.assertEqual(self.model.extract_prompts, [])                   # no extraction by default
+        self.assertEqual(self.model.prompts, [])                           # and no narration call
+        shown = [e for e in self.c.get(f"{self.base}/campaigns/{cid}").json()["events"] if e["type"] == "narration"]
+        self.assertIn("Papers, please.", shown[-1]["text"])
+
+    def test_with_extract_the_engine_works_out_what_else_changed(self):
+        cid, *_ = self.start()
+        self.model.extract = json.dumps({"place": "The customs shed"})
+        done = self.post(f"/campaigns/{cid}/narration", {"segments": [
+            {"text": "Everyone follows the lantern into the customs shed."}], "extract": True}, 200).json()
+        self.assertEqual(len(self.model.extract_prompts), 1)
+        self.assertEqual(self.state(cid).location, "The customs shed")
+        self.assertIn("the scene moved to The customs shed", done["changes"])
+
+    def test_the_gm_cant_narrate_the_players_words(self):
+        cid, mara, *_ = self.start()
+        pid = self.state(cid).player().id
+        for seg in ({"speaker": "Wren", "text": "I'm here."}, {"member_id": pid, "text": "I'm here."},
+                    {"member_id": "player", "text": "Hi."}):
+            r = self.post(f"/campaigns/{cid}/narration", {"segments": [seg]}, 400)
+            self.assertEqual(r.json()["detail"], "The GM can't write the player's words.")
+        self.post(f"/campaigns/{cid}/narration", {"segments": [{"text": " "}]}, 400)
+        self.post(f"/campaigns/{cid}/narration", {"segments": [{"member_id": "nope", "text": "Hi."}]}, 400)
+        self.post("/campaigns/nope/narration", {"segments": [{"text": "Hi."}]}, 404)
+        self.assertEqual(self.state(cid).state_revision, 1)
+
+
+class HeldNpcs(ApiBase):
+    def cast(self, cid, member, action, status=200):
+        return self.post(f"/campaigns/{cid}/cast/{member}", {"action": action}, status)
+
+    def system(self, cid):
+        msgs = self.post(f"/campaigns/{cid}/preview", {"input": "I wave."}, 200).json()["messages"]
+        return system_text(msgs[:-1]), msgs[-1]["content"]
+
+    def test_a_held_npc_is_left_to_the_gm(self):
+        cid, mara, tom, *_ = self.start()
+        held = self.cast(cid, mara["id"], "hold").json()
+        self.assertTrue(held["member"]["held"])
+        system, focus = self.system(cid)
+        self.assertIn("Voiced by the GM: Mara Vell. Never give them words or actions", system)
+        self.assertIn("Never write for Mara Vell: the GM voices them.", focus)
+        self.model.tokens = ['The fog thickens.\n\n[Mara Vell] "Late again." She folds her arms.\n\n'
+                             '"And soaked, too."\n\n[Old Tom] "Evening."']
+        done = events(self.post(f"/campaigns/{cid}/turn", {"input": "I wave."}, 200).text)[-1][1]
+        self.assertEqual([s["text"] for s in done["segments"]], ["The fog thickens.", '"Evening."'])
+        self.assertTrue(done["tidied"])
+
+        self.cast(cid, mara["id"], "hold", 400)                            # already held
+        self.cast(cid, mara["id"], "release")
+        self.cast(cid, mara["id"], "release", 400)
+        system, focus = self.system(cid)
+        self.assertNotIn("Voiced by the GM", system)
+        self.assertNotIn("the GM voices them", focus)
+        self.model.tokens = ['[Mara Vell] "Late again."']
+        done = events(self.post(f"/campaigns/{cid}/turn", {"input": "I wave."}, 200).text)[-1][1]
+        self.assertEqual([s["member_id"] for s in done["segments"]], [mara["id"]])
+
+    def test_the_player_cant_be_held_and_a_turn_of_only_held_lines_is_empty(self):
+        cid, mara, *_ = self.start()
+        pid = open_tenant(self.root, "local").campaigns.load_state(cid).player().id
+        r = self.cast(cid, pid, "hold", 400)
+        self.assertEqual(r.json()["detail"], "the player's character is the player's to voice")
+        self.cast(cid, mara["id"], "hold")
+        self.model.tokens = ['[Mara Vell] "Late again."']
+        evs = events(self.post(f"/campaigns/{cid}/turn", {"input": "I wave."}, 200).text)
+        self.assertEqual(evs[-1], ("error", {"error": "the narrator came up empty — try again"}))
+        # The GM's own narration may voice them.
+        done = self.post(f"/campaigns/{cid}/narration",
+                         {"segments": [{"member_id": mara["id"], "text": '"Late again."'}]}, 200).json()
+        self.assertEqual([s["member_id"] for s in done["segments"]], [mara["id"]])
+
+
+if __name__ == "__main__":
+    unittest.main()

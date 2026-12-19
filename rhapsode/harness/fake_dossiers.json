@@ -1,0 +1,38 @@
+[
+  {
+    "npc_id": "npc.mira_solvig",
+    "name": "Mira Solvig",
+    "want": "to reclaim her brother's commission from the Wardens",
+    "need": "to accept that he chose to leave",
+    "wound": "she signed the transfer order that sent him to the Fen",
+    "voice": "clipped, procedural, deflects feeling into paperwork",
+    "voice_sample": "There's a form for that. There's a form for most things. Bring it back signed and we'll see.",
+    "faction": "fac.wardens",
+    "resources": ["warden ledgers", "access to the armory"],
+    "constraints": ["cannot leave Ashford", "will not harm Wardens directly"]
+  },
+  {
+    "npc_id": "npc.cotter_shaw",
+    "name": "Cotter Shaw",
+    "want": "to be paid what the Reeve Guild owes him for the last crossing",
+    "need": "to stop selling the Fen to people who will not survive it",
+    "wound": "he guided a party in for coin and walked out alone",
+    "voice": "warm, wandering, changes the subject when the Fen comes up",
+    "voice_sample": "Oh, aye, I know the ways through. Knew them before the Guild put a price on knowing.",
+    "faction": "fac.fenfolk",
+    "resources": ["every safe path through the Grey Fen", "a debt owed by a reeve"],
+    "constraints": ["will not enter Reeve Hall", "refuses to guide anyone in after dark"]
+  },
+  {
+    "npc_id": "npc.aldis_venn",
+    "name": "Aldis Venn",
+    "want": "to see the Wardens stripped of their charter",
+    "need": "to admit the Guild lost the Fen on his own orders",
+    "wound": "he signed the writ that pulled the Guild's patrols back",
+    "voice": "measured, courteous, uses your name a half-beat too often",
+    "voice_sample": "You'll forgive me, friend. Precision is the only courtesy I have left to offer.",
+    "faction": "fac.reeve_guild",
+    "resources": ["the Guild's seal", "twelve bravos on retainer"],
+    "constraints": ["will not be seen leaving Reeve Hall", "never carries a weapon himself"]
+  }
+]

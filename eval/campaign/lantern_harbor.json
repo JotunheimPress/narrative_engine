@@ -1,0 +1,17 @@
+{
+  "scenario": "arrival",
+  "turns": [
+    "I step off the ferry and ask Old Tom where a stranger can find a bed tonight.",
+    "I walk along the sea wall, counting the lanterns.",
+    "A boy is following me. I stop and ask him his name.",
+    "I ask Jory who keeps all these lanterns.",
+    "I knock on the door of the lantern keeper's house.",
+    "I tell Mara I'm here to map the bay, and ask if she knows the currents.",
+    "I point at the one dark lantern at the end of the wall and ask why it isn't lit.",
+    "I ask Mara what she owes the sea.",
+    "I thank her and head back toward the pier in the fog.",
+    "I ask whoever is on the pier if the ferry runs at night.",
+    "I offer Old Tom a true story instead of coin.",
+    "I tell him about the river towns where I grew up."
+  ]
+}

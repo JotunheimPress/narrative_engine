@@ -1,0 +1,11 @@
+{
+  "repo": "narrative_engine",
+  "brand": "narrative_engine",
+  "description": "Storyteller for RPG campaigns and character chats, with an API",
+  "port": 7866,
+  "health": "http://localhost:7866/",
+  "container": "narrative_engine",
+  "start": "run-podman.sh",
+  "build": "run-podman.sh --build-only",
+  "icon": "mdi-book-open-page-variant-outline"
+}

@@ -1,0 +1,64 @@
+# Rhapsode — Podman Compose
+# Compatible with: podman-compose  >=1.0  /  docker compose v2
+#
+# Assumes Oracle, the stack's text service, is already running on the "ai-net"
+# network (as detected on this system).  Rhapsode joins that same network
+# so it can reach Oracle at http://oracle:5001 by container name.
+#
+# Usage:
+#   podman-compose up -d          # start
+#   podman-compose down           # stop
+#   podman-compose logs -f        # follow logs
+
+services:
+  ai-story-maker:
+    image: localhost/ai-story-maker:latest
+    build:
+      context: .
+      dockerfile: Containerfile
+      # Muninn, the shared memory package, from a checkout next to this one
+      # (git clone … JotunheimPress/muninn ../muninn). Without it, remove
+      # additional_contexts and the build clones the pinned release.
+      additional_contexts:
+        muninn-src: ../muninn
+    container_name: ai-story-maker
+    restart: unless-stopped
+    ports:
+      - "7860:7860"
+    environment:
+      # Oracle, the stack's text service, on the shared network (ORACLE_API_PLAN.md D-8).
+      # Override if yours is elsewhere:
+      #   KOBOLD_URL=http://my-oracle:5001
+      - KOBOLD_URL=http://oracle:5001
+      # Fortuna for the chat reads (KoboldCPP when it can't answer); empty turns it off.
+      - FORTUNA_URL=${FORTUNA_URL:-}
+    # The database login (stack db add narrative_engine --in jotunheim).
+    env_file:
+      - ../postgres/clients/narrative_engine.env
+    volumes:
+      # Persistent storage for sessions and scenario presets.
+      # These directories are created on the host if absent.
+      - ./data/sessions:/app/data/sessions:z
+      - ./data/scenarios:/app/data/scenarios:z
+      # NOTE: characters/ was missing here while run-podman.sh mounted it, so a
+      # compose-run container lost saved characters on restart.
+      - ./data/characters:/app/data/characters:z
+      # Narrative-engine arc database (rhapsode/store.py).
+      - ./data/rhapsode:/app/data/rhapsode:z
+      # Old RPG campaign files, imported once (python -m campaign.importfiles). Not mounted before: campaigns made in an older compose
+      # container are inside it. Copy them out before recreating it:
+      #   podman cp ai-story-maker:/app/data/campaign ./data/
+      - ./data/campaign:/app/data/campaign:z
+    networks:
+      - ai-net
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:7860/api/kobold/status"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+networks:
+  ai-net:
+    # Reference the pre-existing network — don't recreate it.
+    external: true

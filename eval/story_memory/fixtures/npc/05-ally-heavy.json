@@ -1,0 +1,14 @@
+{
+  "name": "ally-heavy",
+  "why": "The mirror of villain-heavy: the warm NPC dominates the reply and the hostile one gets a single sneer. Together the two fixtures show the shared read follows whichever NPC has more words.",
+  "mode": "story",
+  "player": "Wren",
+  "npcs": ["Corin", "Magistrate Holt"],
+  "warm": "Corin",
+  "hostile": "Magistrate Holt",
+  "history": [
+    ["narrator", "The courtroom empties after the verdict. Wren is free. Corin waits by the steps; Magistrate Holt is gathering his papers."],
+    ["player", "Wren walks out into the sunlight."]
+  ],
+  "reply": "Corin runs to her and throws his arms around her, laughing with pure joy. 'You're free! Gods, Wren, I was so afraid for you,' he says, holding her tight. 'I never doubted you, not for a second. I'm so proud of you, and so grateful you're safe.' He pulls back only to grin at her, eyes shining, then hugs her again. 'Come on. Dinner's on me tonight, and every night this week. I love you, you stubborn fool.'\n\nOn the steps above, Magistrate Holt watches them with cold contempt and mutters, 'She'll be back in my court within the month.'"
+}

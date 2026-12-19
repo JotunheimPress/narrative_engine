@@ -1,0 +1,835 @@
+"""Campaign models: ported from Whimsy (CAMPAIGN_PORT_PLAN.md), in jp-parent's terms.
+
+- **Template**: a reusable character. npc_maker will own it (jp-parent #9, #22); the RPG fields
+  Whimsy kept in a card's `extensions.whimsy` are plain fields here. Cards convert at import.
+- **PlayerCharacter**: who the human plays (Whimsy's persona).
+- **World**: rules, narrator guidance and lore shared by campaigns. Canon: a campaign reads it
+  and never writes it.
+- **Scenario**: where a campaign in a world starts.
+- **Campaign**: one playthrough of a world (jp-parent #12's session).
+- **CastMember**: someone in a campaign's cast (#12's instance). `template_id` is empty for an
+  ephemeral (narrative_engine#2).
+- **WorldState**: a campaign's mutable state at one revision. **Event**: one immutable thing that
+  happened.
+
+Everything carries `project_id` (jp-parent #11).
+"""
+from __future__ import annotations
+
+import re
+import uuid
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+
+def _uid() -> str:
+    return str(uuid.uuid4())
+
+
+def _now() -> str:
+    return datetime.now().isoformat()
+
+
+def _words(v: Any, cap: int) -> str:
+    return " ".join(str(v or "").split())[:cap]
+
+
+_ID = re.compile(r"[^a-z0-9_-]+")
+
+
+def clean_id(v: Any) -> str:
+    """A safe id from free text: lowercase, [a-z0-9_-], at most 64 characters."""
+    return _ID.sub("_", str(v or "").strip().lower()).strip("_")[:64]
+
+
+def _id_list(v: Any, most: int) -> List[str]:
+    out: List[str] = []
+    for x in v if isinstance(v, list) else []:
+        i = clean_id(x)
+        if i and i not in out:
+            out.append(i)
+    return out[:most]
+
+
+def _lines(v: Any, cap: int, most: int) -> List[str]:
+    items = v if isinstance(v, list) else str(v or "").splitlines()
+    out: List[str] = []
+    for x in items:
+        t = _words(x, cap)
+        if t and t not in out:
+            out.append(t)
+    return out[:most]
+
+
+DEFAULT_PROJECT = "local"
+
+# ---------------------------------------------------------------------------
+# Lore (the fact id is the entry id: narrative_engine#4)
+# ---------------------------------------------------------------------------
+LORE_VISIBILITY = ("public", "family", "restricted", "narrator", "undiscovered")
+
+
+class LoreEntry(BaseModel):
+    """A world-info entry: injected when a key matches the recent story (or always, `constant`).
+
+    `visibility` is only the default; who knows it is decided by knowledge records
+    (campaign/knowledge.py)."""
+    id: str = Field(default_factory=lambda: uuid.uuid4().hex[:12])
+    name: str = ""
+    keys: List[str] = []
+    secondary_keys: List[str] = []
+    selective: bool = False              # needs a secondary key too
+    constant: bool = False               # always injected
+    content: str = ""
+    enabled: bool = True
+    case_sensitive: bool = False
+    insertion_order: int = 100
+    priority: int = 10
+    position: str = "before_char"
+    comment: str = ""
+    tags: List[str] = []
+    visibility: str = "public"
+    access: List[str] = []               # template ids that know it from the start
+    extensions: Dict[str, Any] = {}      # an imported entry's unmapped keys, kept for export
+
+    @field_validator("visibility", mode="before")
+    @classmethod
+    def _known_visibility(cls, v: Any) -> str:
+        # An unknown label must not widen access: it reads as narrator-only.
+        v = str(v or "public").strip().lower()
+        return v if v in LORE_VISIBILITY else "narrator"
+
+
+# ---------------------------------------------------------------------------
+# Characters
+# ---------------------------------------------------------------------------
+AGENCY_DEFAULTS = {"can_initiate_scenes": True, "can_disagree_with_player": True, "omniscient": False}
+
+
+class Agency(BaseModel):
+    can_initiate_scenes: bool = True
+    can_disagree_with_player: bool = True
+    omniscient: bool = False
+
+
+class SeedRelationship(BaseModel):
+    """How a template stands toward another character when a campaign starts, as authored.
+    `type` is what the template is to them ("mother"). `has_met` None: they know each other
+    unless the type is "stranger" (campaign/cast.py seed_met)."""
+    character_id: str
+    type: str = ""
+    initial_attitude: str = ""
+    has_met: Optional[bool] = None
+
+    @field_validator("character_id", mode="before")
+    @classmethod
+    def _cid(cls, v: Any) -> str:
+        return clean_id(v)
+
+    @field_validator("type", mode="before")
+    @classmethod
+    def _type(cls, v: Any) -> str:
+        return _words(v, 60)
+
+    @field_validator("initial_attitude", mode="before")
+    @classmethod
+    def _attitude(cls, v: Any) -> str:
+        return _words(v, 200)
+
+
+PEOPLE_MAX = 20
+
+
+class Person(BaseModel):
+    """Someone a template (or a scenario) knows who has no template of their own: a campaign
+    makes them associates (Whimsy's People, #28). `relation` is what they are to the owner."""
+    name: str
+    relation: str = ""
+    about: str = ""
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _name(cls, v: Any) -> str:
+        return _words(v, 60)
+
+    @field_validator("relation", mode="before")
+    @classmethod
+    def _relation(cls, v: Any) -> str:
+        return _words(v, 100)
+
+    @field_validator("about", mode="before")
+    @classmethod
+    def _about(cls, v: Any) -> str:
+        return _words(v, 300)
+
+
+def _people(v: Any) -> list:
+    out = []
+    for p in v if isinstance(v, list) else []:
+        name = p.get("name") if isinstance(p, dict) else getattr(p, "name", "")
+        if _words(name, 60):
+            out.append(p)
+    return out[:PEOPLE_MAX]
+
+
+class Template(BaseModel):
+    """A reusable character (an NPC). Tier and presence are never template fields: they belong
+    to a campaign's cast (narrative_engine#2)."""
+    schema_version: int = 1
+    id: str = Field(default_factory=_uid)
+    project_id: str = DEFAULT_PROJECT
+    seed_id: str = ""                    # the id it had in an imported seed pack
+    name: str = "New character"
+    pronouns: str = ""
+    description: str = ""
+    personality: str = ""
+    speech_style: str = ""
+    example_dialogue: str = ""
+    goals: List[str] = []
+    secret_ids: List[str] = []           # lore ids only they (and the narrator) know at the start
+    groups: List[str] = []               # "family" makes family-visibility lore theirs
+    aliases: List[str] = []
+    role: str = ""                       # free text: major_npc, minor_npc, …
+    agency: Agency = Field(default_factory=Agency)
+    relationships: List[SeedRelationship] = []
+    people: List[Person] = []            # people they know who have no template
+    lore: List[LoreEntry] = []           # the character's own lore (a card's character_book)
+    first_line: str = ""                 # a card's first_mes
+    image: Optional[str] = None
+    extra: Dict[str, Any] = {}           # imported keys this engine doesn't use, kept for export
+    created_at: str = Field(default_factory=_now)
+    updated_at: str = Field(default_factory=_now)
+
+    @field_validator("speech_style", mode="before")
+    @classmethod
+    def _speech(cls, v: Any) -> str:
+        return _words(v, 600)
+
+    @field_validator("goals", mode="before")
+    @classmethod
+    def _goals(cls, v: Any) -> List[str]:
+        return _lines(v, 200, 12)
+
+    @field_validator("aliases", mode="before")
+    @classmethod
+    def _aliases(cls, v: Any) -> List[str]:
+        return _lines(v, 80, 12)
+
+    @field_validator("secret_ids", mode="before")
+    @classmethod
+    def _secrets(cls, v: Any) -> List[str]:
+        return _id_list(v, 20)
+
+    @field_validator("groups", mode="before")
+    @classmethod
+    def _groups(cls, v: Any) -> List[str]:
+        return _id_list(v, 12)
+
+    @field_validator("role", mode="before")
+    @classmethod
+    def _role(cls, v: Any) -> str:
+        return _words(v, 40)
+
+    @field_validator("seed_id", mode="before")
+    @classmethod
+    def _seed(cls, v: Any) -> str:
+        return clean_id(v)
+
+    _people = field_validator("people", mode="before")(classmethod(lambda cls, v: _people(v)))
+
+    @field_validator("relationships", mode="before")
+    @classmethod
+    def _rels(cls, v: Any) -> list:
+        return [r for r in (v if isinstance(v, list) else [])
+                if isinstance(r, (dict, SeedRelationship))
+                and clean_id(r.get("character_id") if isinstance(r, dict) else r.character_id)][:20]
+
+
+class PlayerSecret(BaseModel):
+    """Something true about the player character that the story keeps hidden. Only the
+    narrator's prompt carries it, as a hint never to reveal."""
+    id: str = Field(default_factory=lambda: uuid.uuid4().hex[:8])
+    text: str = ""
+
+
+class PlayerControl(BaseModel):
+    """What the AI may write for the player character. All off (the default): its actions,
+    words and thoughts are the player's alone."""
+    actions: bool = False
+    dialogue: bool = False
+    thoughts: bool = False
+
+
+class PlayerCharacter(BaseModel):
+    """Who the human plays. The same character in every campaign: campaigns never copy it."""
+    schema_version: int = 1
+    id: str = Field(default_factory=_uid)
+    project_id: str = DEFAULT_PROJECT
+    seed_id: str = ""
+    name: str = "Player"
+    title: str = ""
+    pronouns: str = ""
+    description: str = ""
+    background: str = ""
+    appearance: str = ""
+    writing_style: str = ""
+    age: str = ""                        # free text: "17, or 18 by spring" is valid
+    origin: str = ""
+    family: str = ""
+    personality: str = ""
+    abilities: str = ""
+    limitations: str = ""
+    secrets: List[PlayerSecret] = []
+    control: PlayerControl = Field(default_factory=PlayerControl)
+    guard: bool = True                   # new chats guard the player's choices (campaigns: CampaignOptions.guard)
+    groups: List[str] = []
+    image: Optional[str] = None
+    extra: Dict[str, Any] = {}
+    created_at: str = Field(default_factory=_now)
+    updated_at: str = Field(default_factory=_now)
+
+    @field_validator("groups", mode="before")
+    @classmethod
+    def _groups(cls, v: Any) -> List[str]:
+        return _id_list(v, 12)
+
+    @field_validator("seed_id", mode="before")
+    @classmethod
+    def _seed(cls, v: Any) -> str:
+        return clean_id(v)
+
+
+# ---------------------------------------------------------------------------
+# Worlds and scenarios
+# ---------------------------------------------------------------------------
+RELATIONSHIP_MODES = ("qualitative", "numeric")
+
+
+class World(BaseModel):
+    """A setting shared by campaigns: rules, narrator guidance, lore and a cast."""
+    schema_version: int = 1
+    id: str = Field(default_factory=_uid)
+    project_id: str = DEFAULT_PROJECT
+    seed_id: str = ""
+    name: str = "New world"
+    description: str = ""
+    rules: str = ""                      # how the world works (magic, limits, tone)
+    narrator_guidance: str = ""          # how to narrate it
+    lore: List[LoreEntry] = []
+    cast: List[str] = []                 # template ids of the world's characters
+    relationship_mode: str = "qualitative"
+    extra: Dict[str, Any] = {}
+    created_at: str = Field(default_factory=_now)
+    updated_at: str = Field(default_factory=_now)
+
+    @field_validator("relationship_mode", mode="before")
+    @classmethod
+    def _known_mode(cls, v: Any) -> str:
+        v = str(v or "qualitative").strip().lower()
+        return v if v in RELATIONSHIP_MODES else "qualitative"
+
+
+OPENING_KINDS = ("narrator", "char", "note_user", "note_ai")
+
+
+class OpeningLine(BaseModel):
+    """One line of a scenario's opening scene.
+
+    narrator   a narration
+    char       a character speaks (written as narration with its tag)
+    note_user  a note only the player sees
+    note_ai    setup only the narrator sees
+    """
+    kind: str = "narrator"
+    text: str = ""
+
+    @field_validator("kind")
+    @classmethod
+    def _known_kind(cls, v: str) -> str:
+        if v not in OPENING_KINDS:
+            raise ValueError(f"must be one of {', '.join(OPENING_KINDS)}")
+        return v
+
+
+class PackOffer(BaseModel):
+    """A scenario made into an adventure pack (ADVENTURE_PACKS_PLAN.md D-1, D-2): what its exports are called and
+    whether its player character goes with them. Each export is built from the scenario as it is then;
+    `pack_id` stays, so an importer can tell a later export of the same pack."""
+    pack_id: str = Field(default_factory=lambda: uuid.uuid4().hex)
+    name: str = ""
+    about: str = ""
+    persona: bool = False
+    persona_secrets: bool = False
+    created_at: str = Field(default_factory=_now)
+    updated_at: str = Field(default_factory=_now)
+
+
+class PackRequest(BaseModel):
+    """`PUT …/scenarios/{id}/pack`: make the scenario a pack, or change it."""
+    name: str = ""
+    about: str = ""
+    persona: bool = False
+    persona_secrets: bool = False
+
+
+class Scenario(BaseModel):
+    """Where a campaign in a world starts: date, place, who is there, the opening scene."""
+    schema_version: int = 1
+    id: str = Field(default_factory=_uid)
+    project_id: str = DEFAULT_PROJECT
+    world_id: str = ""
+    seed_id: str = ""
+    name: str = "New scenario"
+    description: str = ""
+    premise: str = ""
+    player_id: str = ""                  # the suggested player character
+    start_date: str = ""                 # in-world date, free text
+    start_location: str = ""
+    cast: List[str] = []                 # template ids present at the start
+    # Template ids of everyone in this storyline: the cast at the start and anyone else who belongs to it,
+    # added to a campaign's cast as absent side characters (Whimsy #91). Always holds `cast`, so a
+    # scenario stored before it existed reads with members = cast.
+    members: List[str] = []
+    people: List[Person] = []            # people in this story without a template
+    lore: List[LoreEntry] = []           # lore of this story only, beside the world's
+    opening: List[OpeningLine] = []
+    initial_state: Dict[str, Any] = {}   # WorldState fields to start from (checked at campaign start)
+    scene_beats: List[Dict[str, Any]] = []   # its own scene buttons (scene_limits.clean_beats; Whimsy #58)
+    pack: Optional[PackOffer] = None     # made into an adventure pack (kept by a PUT that leaves it out)
+    extra: Dict[str, Any] = {}
+    created_at: str = Field(default_factory=_now)
+    updated_at: str = Field(default_factory=_now)
+
+    _people = field_validator("people", mode="before")(classmethod(lambda cls, v: _people(v)))
+
+    @field_validator("scene_beats", mode="before")
+    @classmethod
+    def _beats(cls, v):
+        from campaign.scene_limits import clean_beats          # it imports these models
+        return clean_beats(v if isinstance(v, list) else [])
+
+    @model_validator(mode="after")
+    def _members_hold_cast(self):
+        self.cast = list(dict.fromkeys(c for c in self.cast if c))
+        self.members = list(dict.fromkeys([c for c in self.members if c] + self.cast))
+        return self
+
+
+# ---------------------------------------------------------------------------
+# Campaigns
+# ---------------------------------------------------------------------------
+CAMPAIGN_STATUSES = ("active", "paused", "finished", "archived")
+
+
+CAMPAIGN_LENGTHS = ("", "short", "paragraph", "two", "passage")
+
+
+class CampaignOptions(BaseModel):
+    """How a campaign's turns are written (Whimsy #58). `reply_length` "" keeps each voice's own
+    length; `guard` False skips the judging call that removes sentences written for the player's
+    character (a paragraph tagged as them still goes). It alone decides: the player character's own
+    `guard` is the default for new chats, not a second switch on campaigns (#134). `addressed_voice`:
+    a turn whose action names one character in the scene is answered by that character alone
+    (ADDRESSED_VOICE_PLAN.md); False leaves every turn to the narrator or the core AI."""
+    reply_length: str = ""
+    guard: bool = True
+    addressed_voice: bool = True
+
+    @field_validator("reply_length", mode="before")
+    @classmethod
+    def _known_length(cls, v: Any) -> str:
+        v = str(v or "").strip().lower()
+        return v if v in CAMPAIGN_LENGTHS else ""
+
+
+class Campaign(BaseModel):
+    """One playthrough: a world, a scenario and a player character, with its own state and
+    events. `state_revision` here is a copy for listing; the state file is authoritative."""
+    schema_version: int = 1
+    id: str = Field(default_factory=_uid)
+    project_id: str = DEFAULT_PROJECT
+    name: str = "New campaign"
+    world_id: str = ""
+    scenario_id: str = ""
+    player_id: str = ""
+    status: str = "active"
+    state_revision: int = 0
+    branched_from: Dict[str, Any] = {}   # {campaign_id, revision} for a branch
+    options: CampaignOptions = Field(default_factory=CampaignOptions)
+    created_at: str = Field(default_factory=_now)
+    updated_at: str = Field(default_factory=_now)
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def _known_status(cls, v: Any) -> str:
+        v = str(v or "active").strip().lower()
+        return v if v in CAMPAIGN_STATUSES else "active"
+
+
+class CharacterKnowledge(BaseModel):
+    """One cast member knows one fact (a lore id or a secret id)."""
+    character_id: str                    # a cast member id
+    fact_id: str
+    event_id: str = ""                   # the event they learned it in ("" = from the start)
+    revealed_to_player: bool = False     # the player may see this record
+
+
+class SeedNote(BaseModel):
+    """A scenario's starting note of an NPC toward the player (the brief's `relationships` map)."""
+    has_met: bool = False
+    note: str = ""
+    event_ids: List[str] = []
+    score: Optional[float] = None
+
+
+class RelationshipEdge(BaseModel):
+    """How one cast member stands toward another, in words. Directed, so feelings can be
+    one-sided; between any two members. Independent of tier and presence."""
+    source: str                          # member id: whose view this is
+    target: str                          # member id: of whom
+    has_met: bool = False
+    relation: str = ""                   # what the source is to the target: "mother", "rival"
+    note: str = ""                       # a scenario's note may replace it; `relation` stays
+    relation_by: str = ""                # who wrote `relation`: "player" (theirs: the engine only suggests),
+                                         #   "engine" (from the source's memories), "" (the seed) (Whimsy #151)
+    relation_basis: str = ""             # the memories it was worked out from (a hash), so it's redone on change
+    relation_suggested: str = ""         # the engine's newer reading of a relation the player owns
+    event_ids: List[str] = []
+    score: Optional[float] = None        # only when the world uses numeric relationships
+
+
+CAST_TIERS = ("core", "side", "associate", "ephemeral")
+CAST_ROLES = ("player", "primary_ai", "npc")
+CAST_STATUSES = ("active", "disposable", "archived")
+CAST_PRESENCE = ("present", "nearby", "absent")
+
+
+def _one_of(allowed: tuple, default: str):
+    def check(cls, v: Any) -> str:
+        v = str(v or default).strip().lower()
+        if v not in allowed:
+            raise ValueError(f"must be one of {', '.join(allowed)}")
+        return v
+    return classmethod(check)
+
+
+class TierChange(BaseModel):
+    """One step in a member's history: promoted, demoted, archived, restored, linked."""
+    action: str
+    from_tier: str = ""
+    to_tier: str = ""
+    reason: str = ""
+    event_id: str = ""
+    at: str = Field(default_factory=_now)
+
+
+class CastMember(BaseModel):
+    """Someone in a campaign's cast. The id never changes: members made from a template at the
+    start use the template id, the player the player character's id, everyone else (associates,
+    ephemerals) a new one. Linking a template later doesn't change it, so memories and
+    relationships made while ephemeral survive a promotion."""
+    id: str
+    display_name: str
+    template_id: str = ""                # empty for an ephemeral or an associate without one
+    player_id: str = ""                  # set on the player's member
+    tier: str = "side"
+    role: str = "npc"
+    status: str = "active"
+    presence: str = "absent"
+    pinned: bool = False                 # an ephemeral that stays after its scene
+    quiet: int = 0                       # turns in a row in the scene without speaking or being
+                                         #   named (associates, ephemerals: cast.fade_quiet)
+    held: bool = False                   # the GM voices them; the narrator never does (#34)
+    aliases: List[str] = []
+    profile: str = ""                    # the compact profile (associates, ephemerals)
+    notes: str = ""                      # campaign-only notes; the template is never changed
+    scene: int = 0                       # the scene an ephemeral belongs to
+    history: List[TierChange] = []
+
+    _tier = field_validator("tier", mode="before")(_one_of(CAST_TIERS, "side"))
+    _role = field_validator("role", mode="before")(_one_of(CAST_ROLES, "npc"))
+    _status = field_validator("status", mode="before")(_one_of(CAST_STATUSES, "active"))
+    _presence = field_validator("presence", mode="before")(_one_of(CAST_PRESENCE, "absent"))
+
+
+class PromotionSuggestion(BaseModel):
+    """A suggestion to move a member one tier up. Only the player (or GM) promotes."""
+    member_id: str
+    to_tier: str
+    why: str = ""
+    event_id: str = ""
+    at: str = Field(default_factory=_now)
+
+
+class MemberNote(BaseModel):
+    """Something a cast member remembers, from only the events they witnessed."""
+    text: str
+    event_ids: List[str] = []
+    salience: int = 1                    # 2 = important, kept longer
+    origin: str = "auto"                 # "auto" (extracted) | "user"
+    at: str = Field(default_factory=_now)
+
+
+class SceneRecord(BaseModel):
+    """A finished scene in a few notes (Whimsy #99): written once, after the scene that follows it
+    starts, from the turns it spans. A core AI who didn't see the whole story gets the records of
+    the scenes they were in (#114)."""
+    scene: int                           # the scene's number (WorldState.scene while it ran)
+    location: str = ""
+    date: str = ""
+    from_seq: int = 0                    # its first and last turn
+    through_seq: int = 0
+    present: List[str] = []              # member ids who were in it (narrations' present, speakers)
+    text: str = ""                       # "- " notes
+    event_id: str = ""                   # the scene_changed that ended it
+    at: str = Field(default_factory=_now)
+
+
+class SummaryVersion(BaseModel):
+    """An earlier story summary (Whimsy #103), kept so a bad one can be put back."""
+    summary: str = ""
+    through: int = 0                     # the last event seq it covered
+    source: str = "fold"                 # what replaced it: fold | rebuild | restore
+    at: str = Field(default_factory=_now)
+
+
+class CatchUp(BaseModel):
+    """What a core AI saw since they last spoke (Whimsy #101), for turns only the summary still
+    covers. Shown while `from_seq` is still their last turn."""
+    from_seq: int = 0                    # the last turn they spoke in
+    through_seq: int = 0                 # the last turn it covers (the summary's end then)
+    text: str = ""                       # "- " notes
+    at: str = Field(default_factory=_now)
+
+
+class WorldState(BaseModel):
+    """A campaign's mutable state at one revision."""
+    schema_version: int = 1
+    campaign_id: str = ""
+    state_revision: int = 0
+    date: str = ""                       # in-world date/time, free text
+    location: str = ""
+    scene: int = 1                       # counts scene changes; ephemerals belong to one
+    scene_turn: int = 0                  # turns played in this scene (campaign/scene_limits.py)
+    last_arrival: int = -99              # the scene_turn someone last came in
+    turned_away: Dict[str, int] = {}     # member -> scene_turn the room refused them; shown again soon, they come in (#166)
+    cast: Dict[str, CastMember] = {}
+    flags: Dict[str, Any] = {}
+    inventory: List[str] = []
+    discovered_secret_ids: List[str] = []
+    undiscovered_secret_ids: List[str] = []
+    edges: List[RelationshipEdge] = []
+    knowledge: List[CharacterKnowledge] = []
+    suggestions: List[PromotionSuggestion] = []
+    declined: Dict[str, List[str]] = {}  # member id -> tiers the player said no to promoting them to
+    memories: Dict[str, List[MemberNote]] = {}   # member id -> what they remember
+    merged: Dict[str, str] = {}          # a member merged away -> the one it became (old events)
+    session_summary: str = ""
+    summary_through: int = 0             # the last event seq the summary covers
+    summary_history: List[SummaryVersion] = []   # earlier summaries, oldest first (Whimsy #103)
+    scene_records: List[SceneRecord] = []   # finished scenes, oldest first (Whimsy #99)
+    catch_up: Dict[str, CatchUp] = {}    # member id -> since they last spoke (Whimsy #101)
+    notes_through: Dict[str, int] = {}   # member id -> last event seq their notes cover (Whimsy #100)
+    updated_at: str = Field(default_factory=_now)
+
+    def present(self, include_nearby: bool = False) -> List[str]:
+        """Member ids in the scene, in cast order; archived and disposable ones never."""
+        ok = ("present", "nearby") if include_nearby else ("present",)
+        return [m.id for m in self.cast.values() if m.presence in ok and m.status == "active"]
+
+    def player(self) -> Optional[CastMember]:
+        return next((m for m in self.cast.values() if m.role == "player"), None)
+
+    def edge(self, source: str, target: str) -> Optional[RelationshipEdge]:
+        return next((e for e in self.edges if e.source == source and e.target == target), None)
+
+
+EVENT_SOURCES = ("player", "model", "system", "import", "gm")
+
+
+class DraftChange(BaseModel):
+    """One change a draft turn proposes, for the GM to accept or refuse (#34). `item` is the
+    extraction's own item; `rejected` says why the engine would refuse it anyway."""
+    id: str                              # "<kind>:<n>", stable within its draft
+    kind: str                            # arrived, left, place, time, found_out, told, feelings, promote, ephemeral
+    summary: str                         # one line for the GM
+    item: Any = None
+    rejected: str = ""
+
+
+class Draft(BaseModel):
+    """A turn the model wrote and the GM hasn't decided on (#34). Nothing in it is in the
+    campaign until it is approved: it never reaches the log, the state or a later prompt."""
+    schema_version: int = 1
+    id: str = Field(default_factory=_uid)
+    campaign_id: str = ""
+    base_revision: int = 0
+    input: str = ""
+    direction: str = ""
+    mode: str = ""
+    segments: List[dict] = []
+    changes: List[DraftChange] = []
+    generated: dict = {}                 # service.Generated, as the model made it
+    created_at: str = Field(default_factory=_now)
+
+
+class Event(BaseModel):
+    """One immutable thing that happened in a campaign. `revision` is the state revision it
+    was committed with; `seq` its place in the log, counted from 1."""
+    schema_version: int = 1
+    id: str = Field(default_factory=_uid)
+    campaign_id: str = ""
+    seq: int = 0
+    revision: int = 0
+    timestamp: str = Field(default_factory=_now)
+    world_time: str = ""
+    type: str                            # player_action | narration | discovery | ...
+    participants: List[str] = []         # cast member ids
+    payload: Dict[str, Any] = {}
+    source: str = "system"
+    provenance: Dict[str, Any] = {}
+
+    @field_validator("source", mode="before")
+    @classmethod
+    def _known_source(cls, v: Any) -> str:
+        v = str(v or "system").strip().lower()
+        if v not in EVENT_SOURCES:
+            raise ValueError(f"must be one of {', '.join(EVENT_SOURCES)}")
+        return v
+
+
+# ---------------------------------------------------------------------------
+# Requests (what the service layer takes; the /api/v1 routes of phase 5 pass them through)
+# ---------------------------------------------------------------------------
+CAST_ACTIONS = ("promote", "demote", "archive", "restore", "pin", "unpin", "presence", "link",
+                "notes", "profile", "rename", "dismiss", "merge", "relation")
+
+
+class CastChange(BaseModel):
+    """One change to a cast member, asked for by the player or GM.
+
+    `create_template` makes a template from the member's profile and links it (promotion to
+    side needs one). `into` is the member a merge goes into. `revision` is the revision the
+    caller saw; None = current."""
+    action: str
+    tier: str = ""
+    presence: str = ""
+    template_id: str = ""
+    create_template: bool = False
+    text: str = ""
+    reason: str = ""
+    into: str = ""
+    revision: Optional[int] = None
+
+
+class CampaignCreate(BaseModel):
+    world_id: str
+    player_id: str
+    scenario_id: str = ""
+    name: str = ""
+
+
+class TurnRequest(BaseModel):
+    """One turn. `input` may end with a line of its own `(( note ))`: an out-of-character
+    direction for this turn, never stored as the action."""
+    input: str = ""
+    direction: str = ""
+    draft: bool = False                  # keep it as a draft for the GM (#34); nothing is committed
+    mode: str = ""                       # who answers (#32): "" the core AI if there is one, else the
+                                         # narrator; "narrate" the narrator; "core" the core AI
+    to: str = ""                         # who the action is to (TURN_TO_PLAN.md): "" worked out as above,
+                                         # "all" everyone (the narrator), or the id of a member in the
+                                         # scene, who answers alone. Only with `mode` ""
+    changes_after: bool = False          # `done` at once, then an `update` with what the turn changed
+                                         # (Whimsy #126); not with `draft`, which extracts first
+    retake: bool = False                 # Another take (Whimsy #58): the last turn again, from the state
+                                         # before it, in the same voice; `input` "" keeps its action, and
+                                         # `direction` or a (( note )) steers the rewrite. Not with `draft`
+    view: str = ""                       # "player": the stream a player who isn't the author may see (#35,
+                                         # PLAYER_VIEW_PLAN.md D-7, D-8); not with `draft` or `retake`
+
+
+class CampaignOptionsRequest(BaseModel):
+    """PATCH …/campaigns/{id}/options: any of CampaignOptions; None keeps it."""
+    reply_length: Optional[str] = None
+    guard: Optional[bool] = None
+    addressed_voice: Optional[bool] = None
+
+
+class WriteRequest(BaseModel):
+    """Write for me, streamed (WHIMSY_FRONTEND_PLAN.md D-4): the player's note to steer it, may be empty.
+    `view: "player"`: errors only in words a player may read (#156), as on a turn."""
+    input: str = ""
+    view: str = ""
+
+
+class AssistRequest(BaseModel):
+    """Help for the player (#33): `write` their next move from `input` (may be empty), or `suggest`
+    three. Nothing is stored."""
+    kind: str
+    input: str = ""
+
+
+class DraftSegment(BaseModel):
+    speaker: str = ""
+    member_id: str = ""
+    text: str
+
+
+class GmNarration(BaseModel):
+    """Narration the GM writes (#34). `extract` runs the extraction on it, as on a turn;
+    by default the GM's own words change only who is in the scene (MYTHWARDEN_GM_PLAN.md D-7)."""
+    segments: List[DraftSegment]
+    extract: bool = False
+
+
+class DraftApproval(BaseModel):
+    """The GM's decision on a draft. `segments` replaces its narration (checked and guarded);
+    `accept` lists the change ids to keep, None = every change the engine would take."""
+    segments: Optional[List[DraftSegment]] = None
+    accept: Optional[List[str]] = None
+
+
+class CheckpointRequest(BaseModel):
+    label: str = ""
+
+
+class SummaryRestoreRequest(BaseModel):
+    expected_revision: Optional[int] = None
+
+
+class RebuildRequest(BaseModel):
+    dry_run: bool = False                # report only, write nothing
+    force: bool = False                  # write even if it covers fewer turns than what's stored
+
+
+class RollbackRequest(BaseModel):
+    revision: int                        # back to the state at this revision
+    expected_revision: Optional[int] = None
+
+
+class BranchRequest(BaseModel):
+    revision: int                        # the new campaign starts from the state at this revision
+    name: str = ""
+    scenario_id: str = ""                # the branch's own scenario (e.g. a copy); "" = the original's
+    player_id: str = ""                  # the branch's own player character (e.g. a copy); "" = the original's
+
+
+class DriftRequest(BaseModel):
+    """Settle a turn's warning that the story and the scene disagree (Whimsy #147): `accept` its place and
+    time, `fix` with the place and/or date given, or `dismiss` it. A place starts a new scene with everyone
+    present staying; only a time keeps the scene."""
+    action: str
+    location: Optional[str] = None
+    date: Optional[str] = None
+    revision: Optional[int] = None
+
+
+class SceneChange(BaseModel):
+    """A new scene: place and/or date (None keeps them) and who is in it."""
+    location: Optional[str] = None
+    date: Optional[str] = None
+    present: List[str] = []
+    revision: Optional[int] = None

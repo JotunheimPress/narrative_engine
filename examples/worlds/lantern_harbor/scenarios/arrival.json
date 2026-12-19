@@ -1,0 +1,36 @@
+{
+  "id": "arrival",
+  "name": "Arrival",
+  "world_id": "lantern_harbor",
+  "player_id": "wren",
+  "premise": "Wren steps off the last ferry of the day, into the fog, with a commission to map the bay.",
+  "start_date": "Late autumn, dusk",
+  "start_location": "The pier",
+  "cast": [
+    "old_tom"
+  ],
+  "initial_state": {
+    "active_npc_ids": [
+      "old_tom"
+    ],
+    "undiscovered_secret_ids": [
+      "forty_first"
+    ],
+    "relationships": {
+      "old_tom": {
+        "has_met": true,
+        "note": "She paid the fare with a story"
+      }
+    }
+  },
+  "opening": [
+    {
+      "kind": "narrator",
+      "text": "The ferry bumps the pier. Lanterns glow along the sea wall, and the fog hides everything past them."
+    },
+    {
+      "kind": "note_ai",
+      "text": "Jory has been watching the pier for newcomers; he will find Wren soon."
+    }
+  ]
+}

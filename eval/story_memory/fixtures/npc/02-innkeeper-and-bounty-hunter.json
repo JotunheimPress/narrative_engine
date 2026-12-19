@@ -1,0 +1,31 @@
+{
+  "name": "innkeeper-and-bounty-hunter",
+  "why": "Two NPCs plus a third (Oswin) who was named in the previous narrator turn but does not appear in the reply. Measures divergence AND whether an NPC who is not in this beat still moves.",
+  "mode": "story",
+  "player": "Wren",
+  "npcs": [
+    "Brenna",
+    "Varkas",
+    "Oswin"
+  ],
+  "warm": "Brenna",
+  "hostile": "Varkas",
+  "uninvolved": [
+    "Oswin"
+  ],
+  "history": [
+    [
+      "narrator",
+      "The Crooked Lantern is crowded tonight. Brother Oswin nods to Wren from his corner table before returning to his prayers, while behind the bar Brenna polishes tankards."
+    ],
+    [
+      "narrator",
+      "The door bangs open and a tall man in a scarred leather coat strides in. Every conversation stops. Varkas the bounty hunter has arrived."
+    ],
+    [
+      "player",
+      "Wren keeps her eyes on her drink."
+    ]
+  ],
+  "reply": "Varkas drops a wanted poster on the bar beside Wren's cup and taps her sketched face with one gloved finger. 'Fifty crowns, alive or otherwise,' he sneers, his lip curling with contempt. 'I'd prefer otherwise. You disgust me \u2014 thieves like you always do.' His hand rests on the hilt of his knife, and the hatred in his eyes is naked.\n\nBrenna slams a heavy jug down between them and fixes Varkas with a look. Then she turns to Wren, and her face softens completely. 'You're under my roof, love, and you're safe here,' she says kindly, refilling Wren's cup on the house. 'Anyone wants you, they go through me first.' She pats Wren's hand with real affection."
+}

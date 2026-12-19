@@ -1,0 +1,1760 @@
+"""Campaign operations over a Tenant's ports: start a campaign, play a turn, change its cast,
+start a new scene. Ported from Whimsy's main.py handlers (create_campaign, campaign_turn,
+preview_campaign_turn, change_cast, change_scene, _campaign_parts). Each one loads, changes a copy of the state with campaign/cast.py, and
+commits the change as an event at the revision the caller saw.
+
+Errors are campaign/ports.py's: NotFound, Refused, RevisionClash. The /api/v1 routes
+(port phase 5) turn them into 404, 400 and 409.
+"""
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import logging
+import re
+import time
+from dataclasses import dataclass
+from typing import AsyncIterator, Dict, List, Optional
+
+from pydantic import ValidationError
+
+from campaign import assist as assist_mod
+from campaign import cast as cast_mod
+from campaign import guard, narrator
+from campaign import memory as memory_mod
+from campaign import recall as recall_mod
+from campaign import scene_limits
+from campaign import state as state_mod
+from campaign.models import (Campaign, CampaignOptions, CampaignOptionsRequest, CastChange, CastMember, Draft, DraftChange, DriftRequest, Event, PlayerCharacter, Scenario, SceneChange,
+                             Template, World, WorldState)
+from campaign.ports import DRAFT_OPEN, Model, NotFound, Refused, RevisionClash, StoreUnavailable, Tenant
+from campaign.start import initial_state
+
+log = logging.getLogger(__name__)
+
+
+def now() -> str:
+    """The timestamp the models use for created_at / updated_at."""
+    from campaign.models import _now
+    return _now()
+
+
+OPENING_EVENTS = {"narrator": "narration", "char": "narration", "note_user": "note", "note_ai": "setup"}
+
+
+def macros(text: str, player_name: str) -> str:
+    """{{user}} is the player character; {{char}} means nobody in particular in a campaign."""
+    text = re.sub(r"\{\{char\}\}", "", text or "", flags=re.I)
+    return re.sub(r"\{\{user\}\}", player_name, text, flags=re.I)
+
+
+@dataclass
+class Parts:
+    campaign: Campaign
+    state: WorldState
+    world: World
+    player: PlayerCharacter
+    scenario: Optional[Scenario]
+    templates: Dict[str, Template]       # by template id: the world's cast and every linked one
+
+
+def load(tenant: Tenant, campaign_id: str) -> Parts:
+    """A campaign and everything its turns read. The state is a loaded copy: changes to it
+    are stored only by a commit."""
+    camp = tenant.campaigns.load_campaign(campaign_id)
+    state = tenant.campaigns.load_state(campaign_id) if camp else None
+    if camp is None or state is None:
+        raise NotFound("campaign not found")
+    cat = tenant.catalog
+    world = cat.worlds.get(camp.world_id)
+    if world is None:
+        raise NotFound("this campaign's world was deleted")
+    player = cat.players.get(camp.player_id)
+    if player is None:
+        raise NotFound("this campaign's player character was deleted")
+    scenario = cat.scenarios.get(camp.scenario_id) if camp.scenario_id else None
+    templates = {}
+    for tid in dict.fromkeys(world.cast + [m.template_id for m in state.cast.values() if m.template_id]):
+        t = cat.templates.get(tid)
+        if t is not None:
+            templates[tid] = t
+    me = state.player()
+    if me is not None:
+        me.display_name = player.name or me.display_name      # the name follows the player character
+    cast_mod.fill_relations(state, templates, player)
+    return Parts(camp, state, world, player, scenario, templates)
+
+
+def _opening_core(state: WorldState, template_id: str, templates: Dict[str, Template]) -> str:
+    """Make the scenario's core AI (a template id) the opening scene's, when they start in it.
+    Returns why not, or ""."""
+    if not template_id:
+        return ""
+    mid = next((m.id for m in state.cast.values() if m.template_id == template_id), "")
+    name = templates[template_id].name if template_id in templates else template_id
+    if not mid or state.cast[mid].presence != "present":
+        return f"{name} can only be the core AI if they're in the opening scene: left out."
+    try:
+        cast_mod.change(state, mid, "promote", tier="core", reason="core AI for the opening scene")
+    except cast_mod.CastError as exc:
+        return f"{name} can't be the core AI: {exc}"
+    return ""
+
+
+def scenario_copy(scenario: Scenario, templates: Dict[str, Template]) -> dict:
+    """The scenario as a campaign started from it (CAMPAIGN_SCENARIO_PLAN.md S-1): kept in
+    `campaign_created`, with its cast's names as they were, so a template deleted since still has one."""
+    return {"copy": scenario.model_dump(mode="json"),
+            "names": {t: templates[t].name for t in scenario.members if t in templates}}
+
+
+_NOT_CONTENT = ("id", "project_id", "created_at", "updated_at", "pack", "schema_version")
+
+
+def _as_now(d: dict) -> dict:
+    """A scenario dump as today's `Scenario` writes it, so a field added or a validator changed since a copy was
+    kept doesn't read as an edit; a copy today's model refuses is compared as it is."""
+    try:
+        return Scenario.model_validate(d).model_dump(mode="json")
+    except ValidationError:
+        return d
+
+
+def scenario_view(tenant: Tenant, campaign_id: str, secrets: bool = False) -> dict:
+    """The scenario a campaign started from, and the one it names now (S-2). `changed` compares
+    content (D-4); a campaign from before S-1 has no copy (D-5)."""
+    camp = tenant.campaigns.load_campaign(campaign_id)
+    if camp is None:
+        raise NotFound("campaign not found")
+    created = next((e for e in tenant.campaigns.read_timeline(campaign_id) if e.type == "campaign_created"), None)
+    from campaign.export import kept_scenario, scenario_player_view
+    kept = kept_scenario(created.payload.get("scenario")) if created is not None else None
+    live = tenant.catalog.scenarios.get(camp.scenario_id) if camp.scenario_id else None
+    if kept and secrets:
+        started = {**kept["copy"], "names": kept["names"], "setup_hidden": 0, "lore_hidden": 0}
+    else:
+        started = scenario_player_view(kept) if kept else None
+    content = lambda d: {k: v for k, v in d.items() if k not in _NOT_CONTENT}   # noqa: E731
+    return {"started_from": started,
+            "current": ({"id": live.id, "name": live.name, "updated_at": live.updated_at} if live else None),
+            "changed": bool(kept and live and content(_as_now(kept["copy"])) != content(_as_now(live.model_dump(mode="json")))),
+            "deleted": bool(camp.scenario_id and live is None),
+            "secrets_included": bool(secrets)}
+
+
+def start(tenant: Tenant, world_id: str, player_id: str, scenario_id: str = "", name: str = "") -> Parts:
+    """A new campaign at revision 1: the scenario's starting state and cast, and its opening
+    scene as the first events."""
+    cat = tenant.catalog
+    world = cat.worlds.get(world_id)
+    if world is None:
+        raise NotFound("world not found")
+    player = cat.players.get(player_id)
+    if player is None:
+        raise NotFound("player character not found")
+    scenario = None
+    if scenario_id:
+        scenario = cat.scenarios.get(scenario_id)
+        if scenario is None:
+            raise NotFound("scenario not found")
+        if scenario.world_id != world.id:
+            raise Refused("that scenario belongs to another world")
+    try:
+        state, begin = initial_state(scenario)
+    except ValidationError as exc:
+        raise Refused(f"the scenario's starting state doesn't load: {exc.errors()[0]['msg']}")
+    wanted = dict.fromkeys(world.cast + (scenario.members if scenario else []) + begin["present"])
+    templates = {t: tpl for t in wanted if (tpl := cat.templates.get(t)) is not None}
+    state.cast, state.edges = cast_mod.build(player, world, scenario, templates, begin)
+    core_note = _opening_core(state, begin.get("core_ai", ""), templates)
+    camp = Campaign(name=(name or "").strip()[:120] or world.name + (f": {scenario.name}" if scenario else ""),
+                    project_id=tenant.project_id, world_id=world.id,
+                    scenario_id=scenario.id if scenario else "", player_id=player.id)
+    events = [Event(type="campaign_created", source="system",
+                    payload={"world_id": world.id, "scenario_id": camp.scenario_id, "player_id": player.id,
+                             **({"core_ai_note": core_note} if core_note else {}),
+                             **({"scenario": scenario_copy(scenario, templates)} if scenario else {})})]
+    for line in (scenario.opening if scenario else []):
+        text = macros(line.text, player.name or "Player").strip()
+        if text:
+            events.append(Event(type=OPENING_EVENTS[line.kind], source="system", payload={"text": text},
+                                provenance={"opening": True}))
+    tenant.campaigns.create(camp, state, events)
+    return load(tenant, camp.id)
+
+
+def change_cast(tenant: Tenant, campaign_id: str, member_id: str, req: CastChange) -> dict:
+    """Promote, demote, archive, pin, set presence, link a template, rename, note or merge a
+    cast member. The caller's own call: nothing here comes from the model. The member keeps
+    its id; the change is an event and goes into the member's history.
+
+    Promoting to side with `create_template` makes a template from what the campaign knows
+    about them, through the Catalog. That is the seam where npc_maker's "template from
+    instance" goes (narrative_engine#5). It is saved only after the commit succeeds."""
+    p = load(tenant, campaign_id)
+    revision = p.state.state_revision if req.revision is None else req.revision
+    state = p.state.model_copy(deep=True)
+    m = state.cast.get(member_id)
+    if m is None:
+        raise NotFound("that character isn't in this campaign")
+    ev = Event(type="cast_changed", source="player", participants=[member_id])
+    if req.action == "merge":
+        try:
+            step = cast_mod.merge(state, member_id, req.into, event_id=ev.id)
+        except cast_mod.CastError as exc:
+            raise Refused(str(exc))
+        ev.participants = [req.into]
+        ev.payload = {"member_id": member_id, "action": "merge", "into": req.into,
+                      "name": m.display_name, "from_tier": m.tier, "to_tier": step.to_tier}
+        state = tenant.campaigns.commit(campaign_id, [ev], state, revision)
+        into = state.cast[req.into]
+        return {"member": into.model_dump(), "revision": state.state_revision, "template_id": into.template_id}
+    template_id, new = req.template_id, None
+    if template_id and tenant.catalog.templates.get(template_id) is None:
+        raise NotFound("template not found")
+    if req.create_template:
+        if m.template_id:
+            raise Refused(f"{m.display_name} already has a template")
+        new = Template(project_id=tenant.project_id, name=m.display_name, description=m.profile,
+                       aliases=list(m.aliases))
+        template_id = new.id
+    try:
+        step = cast_mod.change(state, member_id, req.action, tier=req.tier, presence=req.presence,
+                               template_id=template_id, text=req.text, reason=req.reason, event_id=ev.id)
+    except cast_mod.CastError as exc:
+        raise Refused(str(exc))
+    ev.payload = {"member_id": member_id, "action": req.action, "from_tier": step.from_tier,
+                  "to_tier": step.to_tier, "template_id": template_id, "created_template": bool(new),
+                  "reason": step.reason}
+    state = tenant.campaigns.commit(campaign_id, [ev], state, revision)
+    if new is not None:                   # only once the change is stored
+        tenant.catalog.templates.save(new)
+    return {"member": state.cast[member_id].model_dump(), "revision": state.state_revision,
+            "template_id": template_id}
+
+
+def change_scene(tenant: Tenant, campaign_id: str, req: SceneChange) -> dict:
+    """A new scene: place, date and who is in it. Ephemerals of the scene that ended become
+    disposable unless pinned; they stay in the history and can still be promoted."""
+    p = load(tenant, campaign_id)
+    revision = p.state.state_revision if req.revision is None else req.revision
+    state = p.state.model_copy(deep=True)
+    try:
+        disposed = cast_mod.change_scene(state, req.location, req.date, req.present)
+    except cast_mod.CastError as exc:
+        raise Refused(str(exc))
+    ev = Event(type="scene_changed", source="player", participants=state.present(), world_time=state.date,
+               payload={"scene": state.scene, "location": state.location, "date": state.date,
+                        "present": state.present(), "disposable": disposed})
+    state = tenant.campaigns.commit(campaign_id, [ev], state, revision)
+    return {"scene": state.scene, "present": state.present(), "disposable": disposed,
+            "revision": state.state_revision}
+
+
+def standing_drift(events: List[Event]) -> Optional[dict]:
+    """The newest turn's warning that the story and the scene disagree (Whimsy #147), with its
+    `state_update` (`event_id`) and turn, unless something after it settled it: a new scene, or an
+    accept, fix or dismiss. Undone turns are off the timeline, so a rollback takes their warning too."""
+    for e in reversed(events):
+        if e.type in ("drift_settled", "scene_changed"):
+            return None
+        if e.type == "state_update":
+            d = e.payload.get("drift")
+            return {**d, "turn": e.payload.get("turn", ""), "event_id": e.id} if d else None
+    return None
+
+
+DRIFT_ACTIONS = ("accept", "fix", "dismiss")
+
+
+def settle_drift(tenant: Tenant, campaign_id: str, event_id: str, req: DriftRequest) -> dict:
+    """Accept, fix or dismiss the standing drift warning, as one revision with a `drift_settled` event
+    (and a `scene_changed` one when the place changes)."""
+    if req.action not in DRIFT_ACTIONS:
+        raise Refused("action is accept, fix or dismiss")
+    p = load(tenant, campaign_id)
+    drift = standing_drift(tenant.campaigns.read_timeline(campaign_id))
+    if drift is None or drift["event_id"] != event_id:
+        raise Refused("that warning isn't standing: nothing to settle")
+    place, when = ((drift.get("place"), drift.get("time")) if req.action == "accept" else
+                   ((req.location or "").strip(), (req.date or "").strip()) if req.action == "fix" else ("", ""))
+    if req.action == "fix" and not (place or when):
+        raise Refused("say the place or the date to fix the scene with")
+    revision = p.state.state_revision if req.revision is None else req.revision
+    state = p.state.model_copy(deep=True)
+    events = [Event(type="drift_settled", source="player",
+                    payload={"turn": drift["turn"], "event_id": event_id, "action": req.action,
+                             "location": place or "", "date": when or ""})]
+    if place:
+        disposed = cast_mod.change_scene(state, place, when or None,
+                                         [m for m in state.present() if m != p.player.id])
+        events.append(Event(type="scene_changed", source="player", participants=state.present(),
+                            world_time=state.date,
+                            payload={"scene": state.scene, "location": state.location, "date": state.date,
+                                     "present": state.present(), "disposable": disposed}))
+    elif when:
+        state.date = " ".join(when.split())[:80]                 # only time moved on: the same scene
+    state = tenant.campaigns.commit(campaign_id, events, state, revision)
+    return {"location": state.location, "date": state.date, "scene": state.scene,
+            "revision": state.state_revision}
+
+
+# --------------------------------------------------------------------------
+# Turns
+# --------------------------------------------------------------------------
+# Whimsy's turn samplers (#113, #93, #129): no token penalty; DRY on longer repeats in recent
+# story, with the cast's names as breakers (narrator.dry_window, narrator.dry_breakers, per turn).
+NARRATION_PARAMS = {"max_tokens": narrator.NARRATION_MAX_TOKENS, "temperature": 0.9, "top_p": 0.92,
+                    "top_k": 40, "rep_pen": narrator.TURN_REP_PEN, "min_p": 0.05, "dry_multiplier": 0.8,
+                    "dry_base": 1.75, "dry_allowed_length": narrator.TURN_DRY_ALLOWED_LENGTH}
+# Write for me and suggestions: the same, without DRY (Whimsy's draft call).
+ASSIST_PARAMS = {"temperature": 0.9, "top_p": 0.92, "top_k": 40, "rep_pen": narrator.TURN_REP_PEN, "min_p": 0.05}
+
+
+def turn_params(messages: List[dict], state: WorldState, player_name: str, max_tokens: int) -> dict:
+    """A turn's samplers: DRY reaching the newest turns, and every name word a breaker,
+    the player's and the present cast's first."""
+    names = [player_name] + [m.display_name for m in sorted(state.cast.values(), key=lambda m: m.presence != "present")]
+    return {**NARRATION_PARAMS, "max_tokens": max_tokens,
+            "dry_penalty_last_n": narrator.dry_window(messages),
+            "dry_sequence_breakers": narrator.dry_breakers(names),
+            "stop": [f"\n{player_name}:", f"\n[{player_name}]"]}
+NARRATOR_LABELS = ["Narrator", "Narration", "Game Master", "GM"]
+
+
+_CALLS = re.compile(r"\b(?:call|calls|calling|call out to|calls out to|call for|calls for|summon|summons|summoning|"
+                    r"send for|sends for|fetch|fetches|beckon|beckons|beckon over|wave over|waves over|"
+                    r"whistle for|whistles for|ring for|rings for|ask for|asks for)\s+(?:to\s+)?"
+                    r"((?:Professor |Madam |Mr\.? |Mrs\.? |Miss )?[A-Z][\w'-]+(?:\s+[A-Z][\w'-]+)?)")
+MODES = ("", "narrate", "core")
+NO_CORE = "nobody is the core AI in this scene: the GM makes a side character who is here the core AI"
+
+
+def calls_in(state: WorldState, text: str) -> bool:
+    """Whether the player calls for someone who isn't in the scene ("I call Tippy"). Ported from
+    Whimsy's scene_limits (its SCENE_SYNC_PLAN.md D-16)."""
+    here = set(state.present())
+    return any(cast_mod.match(state, n) not in here for n in _CALLS.findall(text or ""))
+
+
+TO_ALL = "all"
+CANT_ANSWER = "that character can't answer just now"     # a refused pick, in the player's view
+
+
+def picked(state: WorldState, to: str, known: Optional[dict] = None) -> CastMember:
+    """The member a turn says it is to (TURN_TO_PLAN.md D-2), or Refused naming why they can't answer.
+    `known` is the campaign's templates; without it that check is left to the turn."""
+    m = state.cast.get(to)
+    if m is None:
+        raise Refused("nobody in this campaign has that id")
+    if m.role == "player":
+        raise Refused(f"{m.display_name} is the player's own character")
+    if m.status != "active" or m.presence != "present":
+        raise Refused(f"{m.display_name} isn't in the scene")
+    if m.held:
+        raise Refused(f"{m.display_name} is held for the GM")
+    if known is not None and m.template_id not in known:
+        raise Refused(f"{m.display_name} has no template to write from")
+    return m
+
+
+def turn_voice(state: WorldState, mode: str, player_input: str = "", limits=None,
+               templates: Optional[dict] = None, to: str = "", known: Optional[dict] = None) -> Optional[CastMember]:
+    """Who answers this turn besides the narrator (None): the core AI (#32), or the one character the
+    player speaks to (ADDRESSED_VOICE_PLAN.md). With no mode, a turn goes to the core AI when there is
+    one in the scene, unless the player calls someone in: they have to be able to arrive, and the core
+    AI writes only themself.
+
+    With `templates` (the campaign has `addressed_voice` on) and no core AI in the scene, a turn with
+    no mode whose action is to one character is theirs, for that turn only (`cast.addressed`). Not
+    when the player's own character goes somewhere, someone is to come in, or the turn has a button or
+    a (( note )) (`limits.player_text` beyond the action): those are the narrator's to carry out.
+    Words about a place or a time don't count ("did you go to the library?", "tomorrow, then?").
+
+    `to` is the player saying who it is to (TURN_TO_PLAN.md): "all" is the narrator, a member's id is
+    that member (`picked`), before the core AI and whatever `templates` is. The narrator still takes
+    it when that member couldn't carry it out: the player's character goes somewhere, someone is to
+    come in, or the note asks for time to pass (D-4). The core AI, picked, answers as it would have."""
+    if mode not in MODES:
+        raise Refused("mode is narrate, core or empty")
+    core = cast_mod.core_ai(state)
+    if core is not None and core.presence != "present":
+        core = None
+    if to:
+        if mode:
+            raise Refused("`to` goes with an action, not with narrate or core")
+        if to == TO_ALL:
+            return None
+        member = picked(state, to, known)
+        if calls_in(state, player_input):
+            return None
+        if core is not None and member.id == core.id:      # theirs anyway: they write a move themself
+            return core
+        moves = limits is not None and (limits.own_move or limits.someone_arrives or limits.newcomers
+                                        or limits.note_time)
+        return None if moves else member
+    if mode == "core" and core is None:
+        raise Refused(NO_CORE)
+    if mode == "" and calls_in(state, player_input):
+        return None
+    if mode == "" and core is None and templates is not None and (player_input or "").strip() and not (
+            limits is not None and (limits.own_move or limits.move_button or limits.someone_arrives
+                                    or limits.newcomers or limits.directed)):
+        return cast_mod.addressed(state, player_input, templates)
+    return None if mode == "narrate" else core
+
+
+def _voice(p: Parts, scene: narrator.CampaignScene, mode: str, to: str = "") -> Optional[CastMember]:
+    voice = turn_voice(p.state, mode, scene.player_input, scene.limits,
+                       p.templates if p.campaign.options.addressed_voice else None, to, p.templates)
+    for_voice(scene.limits, p.state, voice.id if voice is not None else "")
+    return voice
+
+
+def for_voice(limits: scene_limits.TurnLimits, state: WorldState, voice: str) -> scene_limits.TurnLimits:
+    """The limits of a turn the character spoken to writes (not the core AI): it stays in the moment.
+    A time word in a question to them ("tomorrow after classes, then?") would tell their writer to open
+    with a heading and move the campaign's clock."""
+    core = cast_mod.core_ai(state)
+    if voice and (core is None or core.id != voice):
+        limits.one_voice, limits.expects_time, limits.may_move = True, False, False
+    return limits
+
+
+_BARE_TAG = re.compile(r"\[[^\]\n]{0,80}\]?")
+
+
+def says_nothing(text: str, p: Parts, voice: Optional[CastMember]) -> bool:
+    """Whether a reply has nothing its writer may say (#181): empty, only a name tag or a piece of one
+    ("[Old Tom", "[Old Tom] *"), or only lines the turn would drop anyway (an echoed prompt line, the
+    core AI's words in the narrator's turn). The model checks after it aren't run here."""
+    segments = narrator.drop_echoes(narrator.parse_segments(text, p.state, p.player))
+    said = " ".join(s["text"] for s in narrator.keep_voice(segments, p.state, voice)[0]).strip(" \n*_:.\u2026\"")
+    return not said or _BARE_TAG.fullmatch(said) is not None
+
+
+def _compile(scene: narrator.CampaignScene, voice: Optional[CastMember], context_tokens: int):
+    return (narrator.compile_core(scene, voice, context_tokens) if voice is not None
+            else narrator.compile_turn(scene, context_tokens))
+
+
+def scene_for(p: Parts, tenant: Tenant, input_text: str, direction: str = "",
+              retake: Optional["Retake"] = None) -> narrator.CampaignScene:
+    """A turn's scene: the input without its (( note )), which joins the direction, and the keyless
+    lore it is about in other words (recall.find_lore; ~15 ms of CPU when there is any). With `retake`
+    (`p.state` is then its base), the timeline before the turn it replaces, that turn's action unless
+    a new one is given, and a line quoting the old take, apart from the player's own note (D-27)."""
+    text, note = narrator.split_ooc(input_text or "")
+    own = " ".join(x for x in ((direction or "").strip(), note) if x)
+    events = retake.events if retake is not None else tenant.campaigns.read_timeline(p.campaign.id)
+    scene = narrator.CampaignScene(
+        world=p.world, player=p.player, state=p.state, templates=p.templates,
+        events=events,                                                   # without undone turns
+        player_input=(text.strip() or (retake.action if retake is not None else "")), scenario=p.scenario,
+        direction=own, reply_length=p.campaign.options.reply_length,
+        retake=retake.note if retake is not None else "")
+    scene.found_lore = recall_mod.find_lore(tenant.campaigns, p.campaign.id, narrator.all_lore(scene),
+                                            narrator.lore_queries(scene))
+    last = next((e for e in reversed(scene.events) if e.type == "narration"), None)   # a plan to go along with
+    scene.limits = scene_limits.turn_limits(p.state, scene.player_input, own,
+                                            _last_text(last), _last_speakers(p, last))
+    return scene
+
+
+@dataclass
+class Retake:
+    """Another take on the last turn (Whimsy #58): the state before it, the timeline before it, its
+    action and voice, and a note quoting it."""
+    turn: Event                          # the narration being replaced
+    base: WorldState                     # the checkpoint before it, at the campaign's current revision
+    events: List[Event]
+    action: str
+    voice: str                           # the core AI who answered it, or "" (the narrator)
+    note: str
+
+
+NO_RETAKE = "there is no turn to take again"
+RETAKE_MOVED_ON = "the campaign moved on since that turn: roll back to it first"
+
+
+def retake_base(tenant: Tenant, campaign_id: str, p: Optional[Parts] = None) -> Retake:
+    """What Another take replays. Only the last thing that happened may be taken again: the turn's own
+    late changes (`changes_after`) and the memory job's events after it are fine, anything else is a
+    RevisionClash. The commit undoes the old take in the same revision (`compose`)."""
+    p = p or load(tenant, campaign_id)
+    events = tenant.campaigns.read_timeline(campaign_id)
+    last = next((e for e in reversed(events) if e.type == "narration" and e.source == "model"), None)
+    if last is None:
+        raise Refused(NO_RETAKE)
+    if _retake_id(events) != last.id:
+        raise RevisionClash(RETAKE_MOVED_ON)
+    again = _replay(tenant, campaign_id, p, events, last)
+    if again is None:
+        raise Refused(NOT_KEPT)
+    return again
+
+
+NOT_KEPT = "the state before that turn isn't kept any more"
+
+
+def _replay(tenant: Tenant, campaign_id: str, p: Parts, events: List[Event], last: Event) -> Optional[Retake]:
+    """A turn as it was about to be written: the checkpoint before it (at the campaign's current
+    revision), the timeline before it, its action and voice, and a note quoting it. None when that
+    checkpoint isn't kept any more."""
+    base = tenant.campaigns.load_checkpoint(campaign_id, last.revision - 1)
+    if base is None:
+        return None
+    base = base.model_copy(update={"state_revision": p.state.state_revision})     # commit onto now
+    action = next((e.payload.get("text", "") for e in events
+                   if e.revision == last.revision and e.type == "player_action"), "")
+    voice = last.provenance.get("voice") or ""
+    who = base.cast[voice].display_name if voice in base.cast else "the narrator"
+    return Retake(turn=last, base=base, events=[e for e in events if e.revision < last.revision], action=action,
+                  voice=voice, note=narrator.retake_note(last.payload.get("text", ""), who, p.player.name or "the player"))
+
+
+def _replay_voice(state: WorldState, voice: str) -> Optional[CastMember]:
+    """Who answers a turn taken again: whoever answered it (the core AI, or the character spoken to),
+    else the narrator. `state` is the turn's own base, where they were in the scene."""
+    return state.cast.get(voice or "")
+
+
+LAST_PROMPT_NOTE = ("Rebuilt from the state before the turn, its action and its voice. The player's (( note )) "
+                    "and button for it aren't kept, so they aren't in it.")
+
+
+def debug(tenant: Tenant, campaign_id: str, context_tokens: int = 8192) -> dict:
+    """A GM's debug view (D-10; not player-safe): the raw state, members' notes, scene records, the story
+    summary and the earlier ones kept, and the last turn: its raw reply, lore, the changes proposed,
+    accepted and rejected, and its prompt by layer, rebuilt (`LAST_PROMPT_NOTE`). Nothing is stored and
+    no model is called."""
+    p = load(tenant, campaign_id)
+    st = p.state
+    events = tenant.campaigns.read_timeline(campaign_id)
+    out = {"state": st.model_dump(),
+           "notes": {mid: {"name": st.cast[mid].display_name if mid in st.cast else mid,
+                           "notes": [n.model_dump() for n in ns]} for mid, ns in st.memories.items()},
+           "scene_records": [r.model_dump() for r in st.scene_records],
+           "summary": {"text": st.session_summary, "through": st.summary_through,
+                       "history": [v.model_dump() for v in st.summary_history]},
+           "last_turn": None, "prompt": None, "prompt_note": ""}
+    last = next((e for e in reversed(events) if e.type == "narration" and e.source == "model"), None)
+    if last is None:
+        out["prompt_note"] = "No turn yet."
+        return out
+    update = next((e for e in reversed(events) if e.type == "state_update" and e.payload.get("turn") == last.id), None)
+    names = {e.id: e.name for e in _candidates(p, last.provenance.get("lore") or [])}
+    out["last_turn"] = {
+        "event_id": last.id, "revision": last.revision, "voice": last.provenance.get("voice") or "",
+        "text": last.payload.get("text", ""), "raw": last.provenance.get("raw", ""),
+        "tidied": bool(last.provenance.get("tidied")), "retry": last.provenance.get("retry") or {},
+        "prompt_tokens": last.provenance.get("prompt_tokens"),
+        "lore": [{"id": x, "name": names.get(x, "")} for x in last.provenance.get("lore") or []],
+        "changes": {"accepted": update.payload.get("accepted", []) if update else [],
+                    "rejected": update.payload.get("rejected", []) if update else [],
+                    "proposal": update.payload.get("proposal") if update else None,
+                    "proposal_raw": update.provenance.get("raw", "") if update else "",
+                    "shift": update.payload.get("shift") if update else None,
+                    "drift": update.payload.get("drift") if update else None,
+                    "pending": update is None}}
+    again = _replay(tenant, campaign_id, p, events, last)
+    if again is None:
+        out["prompt_note"] = NOT_KEPT
+        return out
+    again.note = ""
+    q = dataclasses.replace(p, state=again.base)
+    scene = scene_for(q, tenant, "", "", again)
+    voice = _replay_voice(again.base, again.voice)
+    scene.recalled = recall_mod.search(tenant.campaigns, campaign_id, again.base, scene.events, voice,
+                                       scene.player_input, scene.direction)
+    c = _compile(scene, voice, context_tokens)
+    out["prompt"] = {"messages": c.messages, "layers": c.layers, "lore": c.lore, "active": c.active,
+                     "budget": c.budget, "voice": voice.id if voice is not None else ""}
+    out["prompt_note"] = LAST_PROMPT_NOTE
+    return out
+
+
+def _last_text(ev: Optional[Event]) -> str:
+    return (ev.payload.get("text") or "") if ev is not None else ""
+
+
+def _last_speakers(p: Parts, ev: Optional[Event]) -> List[str]:
+    return [x for x in (ev.participants if ev is not None else []) if x != p.player.id]
+
+
+def preview(tenant: Tenant, campaign_id: str, input_text: str, direction: str = "",
+            context_tokens: int = 8192, mode: str = "", to: str = "") -> dict:
+    """The turn's prompt by layer, the lore it retrieved and for whom, and the budget: what a
+    GM's debug view shows. Nothing is stored and no model is called. `voice` is who would answer:
+    the core AI's member id, or "" for the narrator."""
+    p = load(tenant, campaign_id)
+    scene = scene_for(p, tenant, input_text, direction)
+    voice = _voice(p, scene, mode, to)
+    scene.recalled = recall_mod.search(tenant.campaigns, campaign_id, p.state, scene.events, voice,
+                                       scene.player_input, scene.direction)
+    c = _compile(scene, voice, context_tokens)
+    return {"messages": c.messages, "layers": c.layers, "lore": c.lore, "active": c.active,
+            "budget": c.budget, "voice": voice.id if voice is not None else ""}
+
+
+STORE_RETRY_S, STORE_PAUSE_S = 10.0, 0.5
+
+
+async def _store_turn(tenant: Tenant, campaign_id: str, events: List[Event], state, revision: int):
+    """Commit a turn the player has already read, riding out a short outage. Trying again is safe: a commit
+    that did succeed is recognised by its events (campaign/pg.py)."""
+    until = time.monotonic() + STORE_RETRY_S
+    while True:
+        try:
+            return await asyncio.to_thread(tenant.campaigns.commit, campaign_id, events, state, revision)
+        except StoreUnavailable:
+            if time.monotonic() >= until:
+                raise
+        await asyncio.sleep(STORE_PAUSE_S)
+
+
+@dataclass
+class Generated:
+    """What a turn's model calls made, before anything is decided or stored: the first half of a
+    turn (`generate`). `compose` turns it into events and a new state. A plain turn composes it at
+    once; a draft (#34) keeps it for the GM."""
+    base_revision: int
+    input_text: str                      # as sent, with any (( note ))
+    player_input: str                    # the action, without the note
+    note: str
+    raw: str                             # the narration as the model wrote it
+    segments: List[dict]                 # parsed and guarded, before ephemerals get ids
+    tidied: bool
+    lore_ids: List[str]                  # the lore the prompt retrieved, in order
+    prompt_tokens: int
+    proposal: Optional[dict]
+    raw_proposal: str
+    voice: str = ""                      # the core AI who answered (#32), or "" for the narrator
+    to: str = ""                         # who the player said it was to (TURN_TO_PLAN.md D-6)
+    retry: dict = dataclasses.field(default_factory=dict)   # a first take that copied an earlier turn
+                                                            # ({"copied"}) or came up empty ({"empty"}, #181)
+    direction: str = ""                  # the player's note and button for the turn (scene_limits)
+    last_narration: str = ""             # the turn before, and who spoke in it: a plan to go along with
+    last_speakers: List[str] = dataclasses.field(default_factory=list)
+    heading: dict = dataclasses.field(default_factory=dict)   # the narration's "# place — time", parsed
+    shift: dict = dataclasses.field(default_factory=dict)     # where and when an expected shift reached
+    replaces: dict = dataclasses.field(default_factory=dict)  # Another take: {event_id, revision} of the old one
+
+
+@dataclass
+class Composed:
+    """A turn's events and the state after them, not yet committed."""
+    events: List[Event]
+    state: WorldState
+    report: state_mod.Report
+    text: str
+    segments: List[dict]
+    speakers: List[str]
+
+
+def _cast_pass(p: Parts, state: WorldState, segments: List[dict], player_input: str,
+               narration_id: str, no_new: frozenset = frozenset()) -> tuple[List[dict], List[str], List[Event]]:
+    """Who the narration brought in (changes `state`): speaker tags resolve to cast members and
+    unknown names become ephemerals of this scene; everyone who spoke is present and has met
+    the player. Returns the segments with member ids, the speakers and the cast events. A name in
+    `no_new` (a GM refused them, #34) stays an anonymous voice."""
+    pname = p.player.name or "Player"
+    segments = [dict(seg) for seg in segments]
+    cast_events = []
+    # cast.add_ephemeral refuses generic voices, the player's name and a full scene; the
+    # segment then stays an anonymous voice.
+    for seg in segments:
+        if seg["speaker"] and not seg["member_id"]:
+            found = cast_mod.match(state, seg["speaker"])
+            if found:
+                seg["member_id"] = found
+                continue
+            if seg["speaker"] in no_new:
+                continue
+            m = cast_mod.add_ephemeral(state, seg["speaker"], seg["text"])
+            if m is not None:
+                seg["member_id"] = m.id
+                cast_events.append(Event(type="ephemeral_created", source="system", participants=[m.id],
+                                         payload={"member_id": m.id, "name": m.display_name,
+                                                  "scene": m.scene, "event_id": narration_id}))
+    speakers = list(dict.fromkeys(s["member_id"] for s in segments
+                                  if s["member_id"] and s["member_id"] != "player"))
+    for mid in speakers:
+        came_back = state.cast[mid].status == "disposable"
+        if cast_mod.arrive(state, mid):
+            cast_events.append(Event(type="cast_joined", source="system", participants=[mid],
+                                     payload={"member_id": mid}))
+        cast_mod.met_player(state, mid, narration_id)
+        if came_back:
+            state_mod.suggest(state, mid, "came back in a later scene", narration_id)
+    for mid in cast_mod.mentioned(state, player_input):
+        if state.cast[mid].tier == "ephemeral":
+            state_mod.suggest(state, mid, f"{pname} named them", narration_id)
+    return segments, speakers, cast_events
+
+
+def _turn_lines(p: Parts, state: WorldState, player_input: str, segments: List[dict]) -> List[str]:
+    pname = p.player.name or "Player"
+    names = {**{mid: m.display_name for mid, m in state.cast.items()}, "player": pname}
+    return ([f"{pname}: {player_input}"] if player_input else []) + [
+        f"{names.get(s['member_id']) or s['speaker'] or 'Narrator'}: {s['text']}" for s in segments]
+
+
+def _candidates(p: Parts, lore_ids: List[str]) -> list:
+    """The lore entries a turn retrieved, in the order it retrieved them."""
+    scene = narrator.CampaignScene(world=p.world, player=p.player, state=p.state, templates=p.templates,
+                                   events=[], player_input="", scenario=p.scenario)
+    by_id = {e.id: e for e in narrator.all_lore(scene)}
+    return [by_id[x] for x in lore_ids if x in by_id]
+
+
+# Campaigns with a turn being written (#33 D-10): assist waits for no queue, so it is refused then.
+_WRITING: Dict[tuple, int] = {}
+
+
+class _Writing:
+    def __init__(self, tenant: Tenant, campaign_id: str):
+        self.key = (tenant.project_id, campaign_id)
+
+    def __enter__(self):
+        _WRITING[self.key] = _WRITING.get(self.key, 0) + 1
+
+    def __exit__(self, *exc):
+        n = _WRITING.get(self.key, 0) - 1
+        if n > 0:
+            _WRITING[self.key] = n
+        else:
+            _WRITING.pop(self.key, None)
+
+
+def writing(tenant: Tenant, campaign_id: str) -> bool:
+    return (tenant.project_id, campaign_id) in _WRITING
+
+
+async def expected_shift(p: Parts, model: Model, turn_lines: List[str],
+                         limits: Optional[scene_limits.TurnLimits]) -> dict:
+    """The place and time a turn the player moved on reached (Whimsy #147): the narrator's heading, then a
+    short where-and-when call for what it left out. {} when no shift was expected or neither said anything;
+    the extraction's own answer is the last resort. A place the call names must be in the player's text,
+    the last narration or this turn."""
+    if limits is None or not limits.expects_shift:
+        return {}
+    place = limits.narrated_place if limits.may_move else ""
+    when = limits.narrated_time
+    source = "heading" if (place or when) else ""
+    if (limits.may_move and not place) or (limits.expects_time and not when):
+        got = await state_mod.where_when(model, p.state, p.player, turn_lines, limits.last_narration) or {}
+        found = got.get("place", "")
+        if limits.may_move and not place and found and scene_limits.named_in(
+                found, limits.player_text, limits.last_narration, "\n".join(turn_lines)):
+            place, source = found, source or "call"
+        if not when and got.get("time"):
+            when, source = got["time"], source or "call"
+    if not (place or when):
+        return {}
+    return {"place": place, "time": when, "source": source}
+
+
+async def _extract(p: Parts, model: Model, segments: List[dict], player_input: str,
+                   lore_ids: List[str], limits: Optional[scene_limits.TurnLimits] = None) -> tuple:
+    """What else a turn changed: one extraction call proposes (compose decides), read against the
+    cast as the narration leaves it, on a copy, and where and when an expected shift reached.
+    Returns the proposal, if it failed why, and the shift."""
+    seen = p.state.model_copy(deep=True)
+    seen_segments, speakers, _ = _cast_pass(p, seen, segments, player_input, "")
+    turn_lines = _turn_lines(p, seen, player_input, seen_segments)
+    shift = await expected_shift(p, model, turn_lines, limits)
+    promote = [seen.cast[m].display_name
+               for m in state_mod.promotion_candidates(seen, speakers, "\n".join(turn_lines))]
+    try:
+        raw = await model.generate_answer(
+            state_mod.build_prompt(seen, p.player, turn_lines, _candidates(p, lore_ids), promote),
+            {"max_length": state_mod.EXTRACT_MAX_TOKENS, "temperature": 0.2, "top_p": 0.9, "rep_pen": 1.0})
+        proposal = state_mod.parse(raw)
+        if isinstance(proposal, dict):
+            await state_mod.ask_here(model, seen, p.player, turn_lines, proposal)
+        return proposal, raw, shift
+    except Exception as exc:                       # no proposal: the turn still stands
+        return None, f"(failed: {exc})", shift
+
+
+async def generate(tenant: Tenant, model: Model, campaign_id: str, input_text: str, direction: str = "",
+                   context_tokens: int = 8192, jobs=None, mode: str = "", extract: bool = True,
+                   retake: bool = False, to: str = "") -> AsyncIterator[dict]:
+    """The first half of a turn: the model calls, and nothing stored. Yields {"token"} while the
+    narration streams, then {"generated": Generated, "parts": Parts}, or {"error"}.
+
+    The narration is parsed into speaker segments and guarded (what writes the player is taken
+    out). Then one extraction call proposes what else changed, read against the cast as the
+    narration leaves it (on a copy); with `extract` False it doesn't (the turn extracts after it is
+    stored, `changes_after`). With `jobs` (campaign/jobs.MemoryJobs), a running memory fold steps
+    aside first. The last turn's own late extraction, if one is running, finishes first.
+
+    With `retake` (Whimsy #58), the last turn is written again from the state before it, in the same
+    voice, with a note quoting the old take; `input_text` "" keeps its action. The commit undoes the old
+    take in the same revision."""
+    await settle(tenant, campaign_id)
+    p = load(tenant, campaign_id)
+    again = None
+    if retake:
+        again = retake_base(tenant, campaign_id, p)
+        p.state = again.base
+    scene = scene_for(p, tenant, input_text, direction, again)
+    if (again is not None and mode != "narrate" and not to
+            and not narrator.split_ooc(input_text or "")[0].strip()):
+        voice = _replay_voice(p.state, again.voice)        # the same take again: whoever answered it
+        for_voice(scene.limits, p.state, again.voice)
+    else:                                                  # a new action, the narrator asked for, or `to`
+        voice = _voice(p, scene, mode, to)
+    if again is not None:
+        mode = mode or "narrate"                           # a take needs no action
+    if not scene.player_input and not scene.direction and not mode:
+        raise Refused("say what you do, or leave a (( note ))")
+    if jobs is not None:
+        if again is not None:
+            await jobs.stop(tenant, campaign_id)   # a fold of the take being replaced is moot (Whimsy #79)
+        await jobs.step_aside()                    # a fold running now would delay the reply
+    scene.recalled = await asyncio.to_thread(recall_mod.search, tenant.campaigns, campaign_id, p.state, scene.events,
+                                             voice, scene.player_input, scene.direction)
+    compiled = _compile(scene, voice, context_tokens)
+    pname = p.player.name or "Player"
+    params = turn_params(compiled.messages, p.state, pname, narrator.reply_tokens(
+        p.campaign.options.reply_length, narrator.CORE_MAX_TOKENS if voice is not None else narrator.NARRATION_MAX_TOKENS))
+    earlier = narrator.earlier_turns(compiled.messages, scene.player_input)
+    messages, retry = compiled.messages, {}
+    while True:
+        raw = ""
+        try:
+            async for tok in model.chat_generate_stream(messages, params):
+                if isinstance(tok, str) and tok:
+                    raw += tok
+                    yield {"token": tok}
+        except Exception as exc:
+            yield {"error": str(exc)}
+            return
+        text = narrator.drop_unfinished(narrator.clean_piece(narrator.cut_next_turn(raw), NARRATOR_LABELS))
+        if says_nothing(text, p, voice):
+            if retry:                              # empty again, or after a copy: the turn fails below
+                break
+            retry = {"raw": raw, "empty": True}    # nothing its writer may say (#181): written once more
+            log.warning("campaign %s: the turn came up empty, writing it once more", campaign_id)
+            yield {"retry": {"empty": True}}
+            continue
+        run = narrator.copied_run(text, earlier)
+        if not run:
+            break
+        if "copied" in retry:                      # the second take copies too: keep it, don't loop
+            retry["again"] = run
+            log.warning("campaign %s: the retried turn copies an earlier one too", campaign_id)
+            break
+        retry = {**retry, "raw": raw, "copied": run}   # one more take, told what it copied (Whimsy #163)
+        yield {"retry": {"copied": run}}
+        messages = narrator.retry_note(compiled.messages, run, pname)
+    segments = narrator.parse_segments(text, p.state, p.player)
+    segments = narrator.drop_echoes(segments)                                 # prompt lines it copied
+    segments, kept_to_voice = narrator.keep_voice(segments, p.state, voice)   # each writer its own part
+    segments = scene_limits.strip_headings(segments, scene.limits)            # no move the turn doesn't make
+    segments, held_back = scene_limits.gate_newcomers(segments, p.state, scene.limits,
+                                                      voice.id if voice is not None else "")
+    kept_to_voice = kept_to_voice or held_back
+    if voice is not None:
+        t = p.templates.get(voice.template_id)
+        segments, tidied = await guard.guard_segments(model, segments, p.player, voice.display_name,
+                                                      (t.pronouns if t else "") or "they/them",
+                                                      action=scene.player_input, state=p.state,
+                                                      judge=p.campaign.options.guard)
+    else:
+        segments, tidied = await guard.guard_segments(model, segments, p.player, action=scene.player_input,
+                                                      state=p.state, judge=p.campaign.options.guard)
+    segments, dropped = narrator.without_held(p.state, segments)      # the GM voices them (#34)
+    tidied = tidied or dropped or kept_to_voice
+    if not segments:
+        yield {"error": EMPTY_NARRATION}
+        return
+    lore_ids = [x["id"] for x in compiled.lore]
+    proposal, raw_proposal, shift = (await _extract(p, model, segments, scene.player_input, lore_ids,
+                                                    scene.limits) if extract else (None, "", {}))
+    yield {"generated": Generated(
+        base_revision=p.state.state_revision, input_text=input_text or "", player_input=scene.player_input,
+        note=narrator.split_ooc(input_text or "")[1], raw=raw, segments=segments, tidied=tidied,
+        lore_ids=lore_ids, prompt_tokens=sum(layer["tokens"] for layer in compiled.layers),
+        proposal=proposal, raw_proposal=raw_proposal, voice=voice.id if voice is not None else "", to=to,
+        retry=retry, direction=scene.direction, last_narration=scene.limits.last_narration,
+        last_speakers=_last_speakers(p, next((e for e in reversed(scene.events) if e.type == "narration"), None)),
+        heading={"place": scene.limits.narrated_place, "time": scene.limits.narrated_time}, shift=shift,
+        replaces={"event_id": again.turn.id, "revision": again.turn.revision} if again is not None else {}),
+        "parts": p}
+
+
+def _changes(p: Parts, state: WorldState, proposal: Optional[dict], raw_proposal: str, speakers: List[str],
+             turn_lines: List[str], lore_ids: List[str], narration_id: str,
+             limits: Optional[scene_limits.TurnLimits] = None, shift: Optional[dict] = None) -> tuple:
+    """What a turn's proposal changes, applied to `state`: (report, the `state_update` event and a
+    `scene_changed` one if the scene moved). The core AI is for the scene they're in."""
+    before = state.date
+    report = state_mod.apply(state, proposal, persona=p.player, templates=p.templates,
+                             candidates=_candidates(p, lore_ids), speakers=speakers,
+                             turn_text="\n".join(turn_lines), event_id=narration_id, limits=limits,
+                             shift=shift or None)
+    narrated = "\n".join(turn_lines[1:] if turn_lines and turn_lines[0].startswith(f"{p.player.name or 'Player'}:")
+                         else turn_lines)
+    report.drift = scene_limits.drift(limits, report.scene_changed, state.date != before, narrated,
+                                      lambda place, here=state.location: state_mod._same_place(place, here))
+    core = cast_mod.core_ai(state)
+    if core is not None and core.presence != "present":
+        cast_mod.end_core(state, "left the scene", narration_id)
+        report.accepted.append(f"{core.display_name} is no longer the core AI (left the scene)")
+    events = [Event(type="state_update", source="model",
+                    participants=[m for m in state.present() if m != p.player.id],
+                    payload={**report.dump(), "proposal": proposal, "turn": narration_id,
+                             **({"shift": shift} if shift else {}),
+                             **({"drift": report.drift} if report.drift else {})},
+                    provenance={"raw": raw_proposal if proposal is None else ""})]
+    if report.scene_changed:
+        events.append(Event(type="scene_changed", source="model", participants=state.present(),
+                            world_time=state.date,
+                            payload={"scene": state.scene, "location": state.location, "date": state.date,
+                                     "present": state.present(), "disposable": report.disposed}))
+    return report, events
+
+
+def turn_limits(p: Parts, g: Generated) -> scene_limits.TurnLimits:
+    """The turn's scene limits, from the campaign as the turn started and what the player sent, with
+    the heading the narration had."""
+    limits = scene_limits.turn_limits(p.state, g.player_input, g.direction, g.last_narration, g.last_speakers)
+    limits.narrated_place, limits.narrated_time = g.heading.get("place", ""), g.heading.get("time", "")
+    return for_voice(limits, p.state, g.voice)
+
+
+def compose(p: Parts, g: Generated, segments: Optional[List[dict]] = None,
+            proposal: Optional[dict] = ..., no_new: frozenset = frozenset(),
+            provenance: Optional[dict] = None, source: str = "model", changes: bool = True) -> Composed:
+    """The second half of a turn: the events and the state after them, from `p.state`. Nothing is
+    stored. `segments` and `proposal` replace the generated ones (a GM's edit and the changes
+    they accepted, #34); by default the turn is composed as the model made it.
+
+    campaign/state.py keeps only what of the proposal the cast, the facts and the turn's own
+    words support, and logs the rest in the `state_update` event. With `changes` False there is no
+    proposal yet and no `state_update`: the turn's changes commit after it (`changes_after`)."""
+    segments = g.segments if segments is None else segments
+    proposal = g.proposal if proposal is ... else proposal
+    state = p.state.model_copy(deep=True)
+    narration = Event(type="narration", source=source)
+    limits = turn_limits(p, g) if source != "gm" else None             # the GM moves the scene at will
+    segments, speakers, cast_events = _cast_pass(p, state, segments, g.player_input, narration.id, no_new)
+    cast_mod.note_turn(state, [e.payload["member_id"] for e in cast_events if e.type == "cast_joined"])
+    text = narrator.join_segments(segments)
+    turn_lines = _turn_lines(p, state, g.player_input, segments)
+    report, after = (_changes(p, state, proposal, g.raw_proposal, speakers, turn_lines, g.lore_ids, narration.id,
+                              limits, g.shift if limits is not None else None)
+                     if changes else (state_mod.Report(), []))
+    events = []
+    if g.replaces:                                # Another take: the old one is undone, not deleted
+        events.append(Event(type="rolled_back", source="player",
+                            payload={"to_revision": g.replaces["revision"] - 1,
+                                     "from_revision": p.state.state_revision, "retake": True,
+                                     "replaces": g.replaces["event_id"]}))
+    if g.player_input:
+        events.append(Event(type="player_action", source="player", participants=[p.player.id],
+                            payload={"text": g.player_input}))
+    events.append(narration.model_copy(update={
+        "participants": speakers,
+        "payload": {"text": text, "segments": segments, "present": state.present()},
+        "provenance": {"raw": g.raw if g.raw.strip() != text else "", "tidied": g.tidied,
+                       "lore": list(g.lore_ids), "prompt_tokens": g.prompt_tokens, "voice": g.voice,
+                       **({"retry": g.retry} if g.retry else {}), **({"to": g.to} if g.to else {}),
+                       **(provenance or {})}}))
+    events += cast_events + after
+    return Composed(events=events, state=state, report=report, text=text, segments=segments,
+                    speakers=speakers)
+
+
+# A turn's errors a player may read as they are (#35, PLAYER_VIEW_PLAN.md D-8); any other reason is the GM's.
+EMPTY_NARRATION = "the narrator came up empty — try again"
+TURN_UNSAVED = "the turn couldn't be saved, because the campaign database can't be reached. Send it again"
+TURN_MOVED_ON = "the campaign moved on while this turn was written — reload and try again"
+PLAYER_ERROR = "The turn couldn't be finished. Try again."
+WRITE_PLAYER_ERROR = "Write for me couldn't finish. Try again."          # #156
+
+
+def player_done(done: dict, parts: Parts) -> dict:
+    """A turn's `done` for a player who isn't the author (D-8): the text, who spoke, the scene and the
+    present cast as in the player view. No cast dump, changes, suggestions, `tidied` or `note`."""
+    from campaign import player_view as pv
+    voice = parts.state.cast.get(done.get("voice") or "")
+    return {"done": True, "pending": bool(done.get("pending")), "voice": voice.display_name if voice else "",
+            "text": done.get("text", ""), "segments": pv.segments(done.get("segments")),
+            "revision": done.get("revision"), "scene": done.get("scene"), "location": done.get("location", ""),
+            "date": done.get("date", ""), "cast": pv.cast(parts.state, parts.templates)}
+
+
+def player_error(message: str, general: str = PLAYER_ERROR) -> str:
+    return message if message in PLAYER_ERRORS else general
+
+
+def done_body(c: Composed, state: WorldState, tidied: bool, note: str, voice: str = "",
+              pending: bool = False, retake: bool = False) -> dict:
+    """A committed turn's `done` event. `voice`: the core AI who answered, or "" (the narrator).
+    `pending`: the turn's changes come after, in an `update` (`changes_after`)."""
+    return {"done": True, "pending": pending, "voice": voice, "text": c.text, "segments": c.segments, "tidied": tidied,
+            "revision": state.state_revision, "present": state.present(), "changes": c.report.accepted,
+            "scene": state.scene, "location": state.location, "date": state.date,
+            "suggestions": [x.model_dump() for x in state.suggestions],
+            "cast": {mid: m.model_dump() for mid, m in state.cast.items()},
+            "note": note, "retake": retake}
+
+
+REBASE_TRIES = 3
+
+
+async def _commit_turn(tenant: Tenant, campaign_id: str, p: Parts, g: Generated, changes_after: bool):
+    """Compose and commit a turn at the revision it started from: (parts, composed, state). If only
+    memory folds committed meanwhile, it is composed again onto the campaign as it is now and
+    committed there (Whimsy #108: a fold left to finish beside a turn made the turn's commit clash,
+    and the player lost a turn they had already read). Anything else is still a RevisionClash."""
+    revision = g.base_revision
+    for _ in range(REBASE_TRIES):
+        c = compose(p, g, changes=not changes_after)
+        try:
+            return p, c, await _store_turn(tenant, campaign_id, c.events, c.state, revision)
+        except RevisionClash:
+            fresh = load(tenant, campaign_id)
+            if _moved_on(tenant, campaign_id, revision, fresh.state.state_revision):
+                raise
+            if g.replaces:                        # a retake stays on its base; the rollback undoes the fold
+                p.state = p.state.model_copy(update={"state_revision": fresh.state.state_revision})
+                revision = fresh.state.state_revision
+                continue
+            p, revision = fresh, fresh.state.state_revision
+    raise RevisionClash("the campaign kept moving while this turn was stored")
+
+
+def update_body(report, state: WorldState) -> dict:
+    """The `update` after a `changes_after` turn's `done`: what the turn changed, and the state after."""
+    return {"update": True, "changes": report.accepted, "revision": state.state_revision,
+            "present": state.present(), "scene": state.scene, "location": state.location, "date": state.date,
+            "suggestions": [x.model_dump() for x in state.suggestions],
+            "cast": {mid: m.model_dump() for mid, m in state.cast.items()}}
+
+
+# A turn's changes extracted after it is stored (`changes_after`, Whimsy #126): the extraction call
+# took ~20 s after the narration finished, all of it waiting for the player. It commits as its own
+# revision; the next turn or draft waits for it (`settle`). By (project, campaign).
+_EXTRACTING: Dict[tuple, asyncio.Task] = {}
+AFTER_TRIES = 3                          # commits that clash with a GM's change meanwhile, tried again
+
+
+async def settle(tenant: Tenant, campaign_id: str) -> None:
+    """Wait for a turn's late extraction on this campaign, if one is running. Its failure is its own."""
+    task = _EXTRACTING.get((tenant.project_id, campaign_id))
+    if task is not None and not task.done():
+        try:
+            await asyncio.shield(task)
+        except Exception:                         # noqa: BLE001 - logged by the task; the turn goes on
+            pass
+
+
+async def _extract_after(tenant: Tenant, model: Model, campaign_id: str, p: Parts, g: Generated, c: Composed,
+                         jobs, context_tokens: int):
+    """Propose, check and commit what a stored turn changed, onto a fresh read: (report, state), or
+    None when the turn was rolled back meanwhile or the commit kept clashing. Then the memory fold."""
+    narration_id = next(e.id for e in c.events if e.type == "narration")
+    try:
+        proposal, raw, shift = await _extract(p, model, g.segments, g.player_input, g.lore_ids, turn_limits(p, g))
+        for _ in range(AFTER_TRIES):
+            fresh = load(tenant, campaign_id)
+            timeline = await asyncio.to_thread(tenant.campaigns.read_timeline, campaign_id)
+            if narration_id not in {e.id for e in timeline}:
+                return None                       # rolled back: its changes are no one's now
+            state = fresh.state
+            lines = _turn_lines(fresh, state, g.player_input, c.segments)
+            report, events = _changes(fresh, state, proposal, raw, c.speakers, lines, g.lore_ids, narration_id,
+                                      turn_limits(p, g), shift)
+            try:
+                return report, await _store_turn(tenant, campaign_id, events, state, state.state_revision)
+            except RevisionClash:
+                continue
+        log.warning("campaign %s: the turn's changes kept clashing; not stored", campaign_id)
+        return None
+    except Exception:                             # noqa: BLE001 - the turn itself is stored
+        log.exception("campaign %s: the turn's late extraction failed", campaign_id)
+        return None
+    finally:
+        if jobs is not None:
+            jobs.spawn(tenant, model, campaign_id, context_tokens)
+
+
+async def turn(tenant: Tenant, model: Model, campaign_id: str, input_text: str, direction: str = "",
+               context_tokens: int = 8192, jobs=None, mode: str = "",
+               changes_after: bool = False, retake: bool = False, to: str = "") -> AsyncIterator[dict]:
+    """One turn: the player's action, then one narrator call that voices the scene. Yields
+    {"token"} while the narration streams, then {"done", …} with the stored narration as
+    speaker segments, or {"error"}. The action and the narration commit together, at the
+    revision the turn started from.
+
+    `generate` makes the narration and the extraction's proposal; `compose` decides what they
+    change; then it commits. With `jobs`, a memory fold is started after the commit.
+
+    With `changes_after` (Whimsy #126, opt-in so Mythwarden's turns are as they were), the turn
+    commits without its changes and `done` comes at once, with `pending` true and no changes; the
+    extraction runs after, commits as its own revision, and an {"update"} follows `done` on the same
+    stream. A client that leaves after `done` doesn't stop it.
+
+    With `retake`, Another take on the last turn (`generate`); a stopped or failed take stores nothing."""
+    g = p = None
+    with _Writing(tenant, campaign_id):
+        async for item in generate(tenant, model, campaign_id, input_text, direction, context_tokens, jobs, mode,
+                                   extract=not changes_after, retake=retake, to=to):
+            if "generated" in item:
+                g, p = item["generated"], item["parts"]
+            else:
+                yield item
+                if "error" in item:
+                    return
+        try:
+            p, c, state = await _commit_turn(tenant, campaign_id, p, g, changes_after)
+        except StoreUnavailable:
+            yield {"error": TURN_UNSAVED}
+            return
+        except RevisionClash:
+            yield {"error": TURN_MOVED_ON}
+            return
+    if not changes_after:
+        if jobs is not None:
+            jobs.spawn(tenant, model, campaign_id, context_tokens)
+        yield done_body(c, state, g.tidied, g.note, g.voice, retake=bool(g.replaces))
+        return
+    p.state = state                               # read against the cast as the turn left it
+    task = asyncio.create_task(_extract_after(tenant, model, campaign_id, p, g, c, jobs, context_tokens))
+    key = (tenant.project_id, campaign_id)
+    _EXTRACTING[key] = task
+    task.add_done_callback(lambda t: _EXTRACTING.pop(key, None) if _EXTRACTING.get(key) is t else None)
+    yield done_body(c, state, g.tidied, g.note, g.voice, pending=True, retake=bool(g.replaces))
+    got = await asyncio.shield(task)              # what the turn changed follows on the same stream
+    if got is not None:
+        yield update_body(*got)
+
+
+# --------------------------------------------------------------------------
+# Drafts: a turn the GM approves, edits or rejects (#34, MYTHWARDEN_GM_PLAN.md S-3)
+# --------------------------------------------------------------------------
+CHANGE_KINDS = ("time", "place", "arrived", "left", "found_out", "told", "feelings", "promote")
+GM_WRITES_PLAYER = "The GM can't write the player's words."
+DRAFT_MOVED_ON = "The campaign moved on since this draft: reject it and play the turn again."
+
+
+def _clip(v, n: int = 160) -> str:
+    return " ".join(str(v if v is not None else "").split())[:n]
+
+
+def _proposal_items(proposal: Optional[dict]):
+    """(kind, item) for each change the extraction proposed, in a stable order."""
+    if not isinstance(proposal, dict):
+        return
+    for kind in CHANGE_KINDS:
+        v = proposal.get(kind)
+        if kind in ("time", "place"):
+            if isinstance(v, str) and v.strip():
+                yield kind, v
+        elif isinstance(v, list):
+            for item in v:
+                yield kind, item
+
+
+def _summary(kind: str, item, p: Parts, titles: Dict[str, str]) -> str:
+    pname = p.player.name or "the player"
+    d = item if isinstance(item, dict) else {}
+    if kind == "time":
+        return f"Time: {_clip(item)}"
+    if kind == "place":
+        return f"Place: {_clip(item)}"
+    if kind == "arrived":
+        return f"{_clip(item, 60)} arrives"
+    if kind == "left":
+        return f"{_clip(item, 60)} leaves"
+    if kind == "found_out":
+        return f"{pname} finds out: {titles.get(str(item)) or _clip(item, 80)}"
+    if kind == "told":
+        return f"{_clip(d.get('who'), 60)} learns: {titles.get(str(d.get('fact'))) or _clip(d.get('fact'), 80)}"
+    if kind == "feelings":
+        return f"{_clip(d.get('from'), 60)} → {_clip(d.get('to'), 60)}: {_clip(d.get('note'), 120)}"
+    if kind == "promote":
+        why = _clip(d.get("why"), 120)
+        return f"Suggest promoting {_clip(d.get('name'), 60)}" + (f": {why}" if why else "")
+    return _clip(item)
+
+
+def draft_changes(p: Parts, g: Generated) -> List[DraftChange]:
+    """The draft's changes, one by one, each with a stable id and a line for the GM. A change the
+    engine would refuse on its own is marked `rejected` with why, and can't be accepted."""
+    titles = {e.id: e.name or e.id for e in _candidates(p, g.lore_ids)}
+    out: List[DraftChange] = []
+    count: Dict[str, int] = {}
+
+    def add(kind, item, summary, rejected=""):
+        n = count[kind] = count.get(kind, -1) + 1
+        out.append(DraftChange(id=f"{kind}:{n}", kind=kind, summary=summary, item=item, rejected=rejected))
+
+    # Voices the narration would add to the cast as ephemerals of this scene.
+    _, _, cast_events = _cast_pass(p, p.state.model_copy(deep=True), g.segments, g.player_input, "")
+    for ev in cast_events:
+        if ev.type == "ephemeral_created":
+            add("ephemeral", ev.payload["name"], f"New in this scene: {ev.payload['name']}")
+    for kind, item in _proposal_items(g.proposal):
+        c = compose(p, g, proposal={kind: item if kind in ("time", "place") else [item]})
+        why = "" if c.report.accepted else (c.report.rejected[0]["reason"] if c.report.rejected
+                                            else "it changes nothing")
+        add(kind, item, _summary(kind, item, p, titles), why)
+    return out
+
+
+def _accepted(changes: List[DraftChange], accept: Optional[List[str]]) -> tuple[dict, frozenset, set]:
+    """The proposal made of the accepted changes, the new voices that were refused, and the
+    accepted ids. `accept` None = every change the engine would take."""
+    ids = {c.id for c in changes if not c.rejected} if accept is None else set(accept)
+    unknown = ids - {c.id for c in changes}
+    if unknown:
+        raise Refused(f"no such change in this draft: {', '.join(sorted(unknown))}")
+    for c in changes:
+        if c.id in ids and c.rejected:
+            raise Refused(f"{c.summary}: can't be accepted ({c.rejected})")
+    proposal: dict = {}
+    for c in changes:
+        if c.kind == "ephemeral" or c.id not in ids:
+            continue
+        if c.kind in ("time", "place"):
+            proposal[c.kind] = c.item
+        else:
+            proposal.setdefault(c.kind, []).append(c.item)
+    refused = frozenset(c.item for c in changes if c.kind == "ephemeral" and c.id not in ids)
+    return proposal, refused, ids
+
+
+def _moved_on(tenant: Tenant, campaign_id: str, base: int, current: int) -> bool:
+    """Whether the campaign moved on since `base` with anything but the memory job's events (D-6):
+    folds and scene records touch only memory fields, so a turn or draft is composed again over them."""
+    if current == base:
+        return False
+    return any(e.type not in memory_mod.MEMORY_EVENTS for e in tenant.campaigns.read_events(campaign_id)
+               if e.revision > base)
+
+
+def _generated(d: Draft) -> Generated:
+    return Generated(**d.generated)
+
+
+def draft_view(tenant: Tenant, d: Draft, current: Optional[int] = None) -> dict:
+    """A draft for the GM, without what the model wrote before it was guarded."""
+    if current is None:
+        state = tenant.campaigns.load_state(d.campaign_id)
+        current = state.state_revision if state else d.base_revision
+    body = d.model_dump(exclude={"generated"})
+    body["note"] = d.generated.get("note", "")
+    body["tidied"] = d.generated.get("tidied", False)
+    body["text"] = narrator.join_segments(d.segments)
+    body["voice"] = d.generated.get("voice", "")
+    body["stale"] = _moved_on(tenant, d.campaign_id, d.base_revision, current)
+    return body
+
+
+def open_draft(tenant: Tenant, campaign_id: str) -> Optional[Draft]:
+    found = tenant.campaigns.list_drafts(campaign_id)
+    return found[0] if found else None
+
+
+async def draft_turn(tenant: Tenant, model: Model, campaign_id: str, input_text: str, direction: str = "",
+                     context_tokens: int = 8192, jobs=None, mode: str = "", to: str = "") -> AsyncIterator[dict]:
+    """A turn the GM decides on: the same model calls as a turn, kept as a draft and not committed.
+    Yields {"token"}, then {"done", "draft_id", …} as `draft_view`, or {"error"}."""
+    if open_draft(tenant, campaign_id) is not None:
+        raise Refused(DRAFT_OPEN)
+    g = p = None
+    with _Writing(tenant, campaign_id):
+        async for item in generate(tenant, model, campaign_id, input_text, direction, context_tokens, jobs, mode,
+                                   to=to):
+            if "generated" in item:
+                g, p = item["generated"], item["parts"]
+            else:
+                yield item
+                if "error" in item:
+                    return
+    d = Draft(campaign_id=campaign_id, base_revision=g.base_revision, input=g.input_text,
+              direction=direction or "", mode=mode or "", segments=g.segments, changes=draft_changes(p, g),
+              generated=dataclasses.asdict(g))
+    try:
+        d = await asyncio.to_thread(tenant.campaigns.save_draft, d)
+    except Refused as exc:
+        yield {"error": str(exc)}
+        return
+    except StoreUnavailable:
+        yield {"error": "the draft couldn't be saved, because the campaign database can't be reached. Send it again"}
+        return
+    yield {"done": True, "draft_id": d.id, **draft_view(tenant, d, g.base_revision)}
+
+
+def _plain(segments: List[dict]) -> List[dict]:
+    return [{"speaker": (x.get("speaker") or "").strip(), "member_id": (x.get("member_id") or "").strip(),
+             "text": (x.get("text") or "").strip()} for x in segments if (x.get("text") or "").strip()]
+
+
+def _gm_segments(p: Parts, segments: List[dict]) -> List[dict]:
+    """The GM's edit of a draft's narration, checked: never the player's words."""
+    player = p.state.player()
+    mine = {"player", p.player.id} | ({player.id} if player else set())
+    pname = (p.player.name or "").strip().lower()
+    out = _plain(segments)
+    for seg in out:
+        speaker, mid = seg["speaker"], seg["member_id"]
+        if mid in mine or (speaker and (speaker.lower() == pname or cast_mod.match(p.state, speaker) in mine)):
+            raise Refused(GM_WRITES_PLAYER)
+        if mid and mid not in p.state.cast:
+            raise Refused(f"no cast member {mid}")
+    if not out:
+        raise Refused("the narration is empty")
+    return out
+
+
+async def approve(tenant: Tenant, model: Model, campaign_id: str, draft_id: str,
+                  segments: Optional[List[dict]] = None, accept: Optional[List[str]] = None,
+                  context_tokens: int = 8192, jobs=None) -> dict:
+    await settle(tenant, campaign_id)            # a turn's late changes first
+    with _Writing(tenant, campaign_id):
+        return await _approve(tenant, model, campaign_id, draft_id, segments, accept, context_tokens, jobs)
+
+
+async def _approve(tenant: Tenant, model: Model, campaign_id: str, draft_id: str,
+                   segments: Optional[List[dict]], accept: Optional[List[str]],
+                   context_tokens: int, jobs) -> dict:
+    """Commit a draft: the GM's edit of its narration (re-guarded) and only the changes they
+    accepted. Over memory folds it composes onto the current state (D-6); anything else is a clash.
+    Returns a turn's `done` body with `draft_id`."""
+    d = tenant.campaigns.load_draft(campaign_id, draft_id)
+    if d is None:
+        raise NotFound("draft not found")
+    p = load(tenant, campaign_id)
+    revision = p.state.state_revision
+    if _moved_on(tenant, campaign_id, d.base_revision, revision):
+        raise RevisionClash(DRAFT_MOVED_ON)
+    g = _generated(d)
+    proposal, refused, ids = _accepted(d.changes, accept)
+    tidied, edited = g.tidied, False
+    if segments is not None:
+        segments = _gm_segments(p, segments)
+        edited = segments != _plain(d.segments)
+    if edited:
+        if jobs is not None:
+            await jobs.step_aside()
+        segments, more = await guard.guard_segments(model, segments, p.player, action=g.player_input,
+                                                     state=p.state, judge=p.campaign.options.guard)
+        tidied = tidied or more
+        if not segments:
+            raise Refused("nothing is left of the narration once the player's part is taken out")
+    c = compose(p, g, segments if edited else None, proposal, refused,
+                provenance={"draft": d.id, "edited": edited,
+                            "refused": [x.id for x in d.changes if x.id not in ids]})
+    state = await _store_turn(tenant, campaign_id, c.events, c.state, revision)
+    tenant.campaigns.delete_draft(campaign_id, d.id)
+    if jobs is not None:
+        jobs.spawn(tenant, model, campaign_id, context_tokens)
+    return {**done_body(c, state, tidied, g.note, g.voice), "draft_id": d.id}
+
+
+async def gm_narration(tenant: Tenant, model: Model, campaign_id: str, segments: List[dict],
+                       extract: bool = False, context_tokens: int = 8192, jobs=None) -> dict:
+    await settle(tenant, campaign_id)            # a turn's late changes first
+    with _Writing(tenant, campaign_id):
+        return await _gm_narration(tenant, model, campaign_id, segments, extract, context_tokens, jobs)
+
+
+async def _gm_narration(tenant: Tenant, model: Model, campaign_id: str, segments: List[dict],
+                        extract: bool, context_tokens: int, jobs) -> dict:
+    """Narration the GM writes (#34), committed as a turn with `source: "gm"`. Never the player's
+    words; the GM's own are not guarded. Its speakers come into the scene and meet the player, and
+    an unknown name becomes an ephemeral, as in a turn. With `extract`, the extraction proposes
+    what else changed and the engine checks it; otherwise nothing else changes (D-7)."""
+    p = load(tenant, campaign_id)
+    revision = p.state.state_revision
+    segments = _gm_segments(p, segments)
+    proposal, raw_proposal, lore_ids = None, "", []
+    if extract:
+        text = narrator.join_segments(segments)
+        lore_ids = [x["id"] for x in narrator.compile_turn(scene_for(p, tenant, text), context_tokens).lore]
+        if jobs is not None:
+            await jobs.step_aside()
+        proposal, raw_proposal, _ = await _extract(p, model, segments, "", lore_ids)
+    g = Generated(base_revision=revision, input_text="", player_input="", note="", raw="", segments=segments,
+                  tidied=False, lore_ids=lore_ids, prompt_tokens=0, proposal=proposal, raw_proposal=raw_proposal)
+    c = compose(p, g, source="gm", provenance={"extract": extract})
+    state = await _store_turn(tenant, campaign_id, c.events, c.state, revision)
+    if jobs is not None:
+        jobs.spawn(tenant, model, campaign_id, context_tokens)
+    return done_body(c, state, False, "")
+
+
+def reject(tenant: Tenant, campaign_id: str, draft_id: str) -> bool:
+    load(tenant, campaign_id)
+    if not tenant.campaigns.delete_draft(campaign_id, draft_id):
+        raise NotFound("draft not found")
+    return True
+
+
+# --------------------------------------------------------------------------
+# Help for the player: Write for me, suggested moves, a recap (#33, MYTHWARDEN_GM_PLAN.md S-7)
+# --------------------------------------------------------------------------
+ASSIST_TIMEOUT_S = 60.0
+ASSIST_BUSY = "a turn is being written for this campaign: try again when it's done"
+_recaps = assist_mod.RecapCache()
+
+
+async def _ask(model: Model, prompt: str, params: dict) -> str:
+    try:
+        return await asyncio.wait_for(model.generate_answer(prompt, params), ASSIST_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        raise Refused("the model didn't answer in time: try again")
+
+
+async def _chat(model: Model, messages: List[dict], max_tokens: int) -> str:
+    async def collect() -> str:
+        out = ""
+        async for tok in model.chat_generate_stream(messages, {**ASSIST_PARAMS, "max_tokens": max_tokens}):
+            if isinstance(tok, str):
+                out += tok
+        return out
+    try:
+        return await asyncio.wait_for(collect(), ASSIST_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        raise Refused("the model didn't answer in time: try again")
+
+
+ASSIST_ECHO = "the model answered with its instructions instead: try again"
+# A turn's and Write for me's errors a player may read as they are (#35 D-8, #156); any other reason is the GM's.
+PLAYER_ERRORS = (EMPTY_NARRATION, TURN_UNSAVED, TURN_MOVED_ON, ASSIST_ECHO)
+
+
+def _player_context(tenant: Tenant, p: Parts) -> str:
+    scene = narrator.CampaignScene(world=p.world, player=p.player, state=p.state, templates=p.templates,
+                                   events=[], player_input="", scenario=p.scenario)
+    return assist_mod.player_context(p.state, p.player, tenant.campaigns.read_timeline(p.campaign.id),
+                                     narrator.all_lore(scene), narrator.member_templates(scene))
+
+
+async def assist(tenant: Tenant, model: Model, campaign_id: str, kind: str, input_text: str = "",
+                 jobs=None) -> dict:
+    """"Write for me" (`write`: the player character's next move, within `control`, never sent) or
+    `suggest` (3 short next moves). Built from the player's view only; nothing is stored.
+    Refused while a turn for the campaign is being written (D-10)."""
+    if kind not in assist_mod.KINDS:
+        raise Refused("kind is write or suggest")
+    p = assist_parts(tenant, campaign_id, kind)
+    if jobs is not None:
+        await jobs.step_aside()
+    context = _player_context(tenant, p)
+    if kind == "write":
+        messages = assist_mod.write_messages(context, p.player, input_text or "")
+        for _ in range(2):                         # one retry when the rules come back instead
+            text = assist_mod.tidy_write(await _chat(model, messages, WRITE_TOKENS), p.player)
+            if text and not assist_mod.echoes(text):
+                return {"kind": kind, "text": text}
+        raise Refused(ASSIST_ECHO)
+    answer = await _chat(model, assist_mod.suggest_messages(context, p.player), 160)
+    return {"kind": kind, "suggestions": assist_mod.parse_suggestions(answer)}
+
+
+def assist_parts(tenant: Tenant, campaign_id: str, kind: str = "write") -> Parts:
+    """The campaign, once help of this kind may be given: Write for me only within `control`, and
+    nothing while a turn for the campaign is being written."""
+    p = load(tenant, campaign_id)
+    if kind == "write" and not assist_mod.allowed(p.player):
+        raise Refused(assist_mod.WRITE_OFF)
+    if writing(tenant, campaign_id):
+        raise Refused(ASSIST_BUSY)
+    return p
+
+
+WRITE_TOKENS = 200
+
+
+async def write_stream(tenant: Tenant, model: Model, p: Parts, input_text: str = "",
+                       jobs=None) -> AsyncIterator[dict]:
+    """Write for me, streamed (WHIMSY_FRONTEND_PLAN.md D-4): `token` items as the model writes, then
+    the tidied text, which the client keeps in place of what streamed. An answer that echoes the rules
+    sends `retry` and is written once more; a second echo is an `error`. Nothing is stored."""
+    if jobs is not None:
+        await jobs.step_aside()
+    messages = assist_mod.write_messages(_player_context(tenant, p), p.player, input_text or "")
+    params = {**ASSIST_PARAMS, "max_tokens": WRITE_TOKENS}
+    for attempt in range(2):
+        if attempt:
+            yield {"retry": {"echo": True}}
+        out = ""
+        try:
+            async for tok in model.chat_generate_stream(messages, params):
+                if isinstance(tok, str) and tok:
+                    out += tok
+                    yield {"token": tok}
+        except Exception as exc:          # an error event, as a turn's model failure is (#156), not a broken stream
+            yield {"error": str(exc)}
+            return
+        text = assist_mod.tidy_write(out, p.player)
+        if text and not assist_mod.echoes(text):
+            yield {"text": text}
+            return
+    yield {"error": ASSIST_ECHO}
+
+
+async def recap(tenant: Tenant, model: Model, campaign_id: str, through_seq: Optional[int] = None,
+                jobs=None) -> dict:
+    """The story as the player saw it (export.PLAYER_EVENTS) through `through_seq`, in at most
+    300 words, made only from those events' text. Cached by what it was made from."""
+    p = load(tenant, campaign_id)
+    events = [e for e in tenant.campaigns.read_timeline(campaign_id)
+              if through_seq is None or e.seq <= through_seq]
+    shown = [e for e in events if e.type in assist_mod.PLAYER_EVENTS]
+    through = shown[-1].seq if shown else 0
+    lines = assist_mod.story_lines(shown, p.player)
+    if not lines:
+        return {"recap": "", "through_seq": through, "cached": False}
+    key = (tenant.project_id, campaign_id, through, tuple(e.id for e in shown))
+    hit = _recaps.get(key)
+    if hit is not None:
+        return {"recap": hit, "through_seq": through, "cached": True}
+    if jobs is not None:
+        await jobs.step_aside()
+    answer = await _ask(model, assist_mod.recap_prompt(lines, p.player),
+                        {"max_length": 450, "temperature": 0.3, "top_p": 0.9, "rep_pen": 1.05})
+    text = assist_mod.words(" ".join(assist_mod.unwrap(answer).split()))
+    if text:
+        _recaps.put(key, text)
+    return {"recap": text, "through_seq": through, "cached": False}
+
+
+# --------------------------------------------------------------------------
+# Reading, saves and export
+# --------------------------------------------------------------------------
+def view(tenant: Tenant, campaign_id: str) -> dict:
+    """What the player may see: the campaign, its state without hidden ids and others'
+    knowledge, and the story so far. `beats`: the scene buttons, the built-in ones and the scenario's own
+    (Whimsy #58); a client sends a button's `direction` as the turn's."""
+    from campaign import export as export_mod, knowledge
+    p = load(tenant, campaign_id)
+    return {"campaign": p.campaign.model_dump(), "world": {"id": p.world.id, "name": p.world.name},
+            "state": knowledge.player_view(p.state, p.player),
+            "events": export_mod.player_events(tenant.campaigns.read_timeline(campaign_id)),
+            "beats": scene_limits.beats(p.scenario),
+            "drift": standing_drift(tenant.campaigns.read_timeline(campaign_id)),
+            "retake_id": _retake_id(tenant.campaigns.read_timeline(campaign_id))}
+
+
+def player_view(tenant: Tenant, campaign_id: str) -> dict:
+    """What a player who isn't the author may see (#35, campaign/player_view.py); `view` is the author's."""
+    from campaign import player_view as pv
+    p = load(tenant, campaign_id)
+    scene = narrator.CampaignScene(world=p.world, player=p.player, state=p.state, templates=p.templates,
+                                   events=[], player_input="", scenario=p.scenario)
+    return pv.view(p.campaign, p.world, p.state, p.player, p.templates,
+                   tenant.campaigns.read_timeline(campaign_id), narrator.all_lore(scene, whole_cast=True))
+
+
+def _retake_id(events: List[Event]) -> str:
+    """The turn Another take would replace, or "" (Whimsy #58's `retake_id`): the last model narration,
+    unless anything but its own changes and the memory job's events came after it."""
+    last = next((e for e in reversed(events) if e.type == "narration" and e.source == "model"), None)
+    if last is None:
+        return ""
+    own = {e.revision for e in events if e.type == "state_update" and e.payload.get("turn") == last.id}
+    later = any(e.revision > last.revision and e.revision not in own and e.type not in memory_mod.MEMORY_EVENTS
+                for e in events)
+    return "" if later else last.id
+
+
+def export(tenant: Tenant, campaign_id: str, secrets: bool = False) -> dict:
+    """The `whimsy_cast` file (campaign/export.py). The player's view unless `secrets`."""
+    from campaign import export as export_mod
+    p = load(tenant, campaign_id)
+    scene = narrator.CampaignScene(world=p.world, player=p.player, state=p.state, templates=p.templates,
+                                   events=[], player_input="", scenario=p.scenario)
+    return export_mod.export(p.campaign, p.state, tenant.campaigns.read_timeline(campaign_id), p.world, p.player,
+                             p.scenario, p.templates, narrator.all_lore(scene), secrets=bool(secrets))
+
+
+def checkpoint(tenant: Tenant, campaign_id: str, label: str = "") -> int:
+    """Keep the current state for good, with a label ("Before the vault")."""
+    load(tenant, campaign_id)
+    return tenant.campaigns.checkpoint(campaign_id, (label or "").strip()[:80])
+
+
+def checkpoints(tenant: Tenant, campaign_id: str) -> list:
+    """Revisions that can be rolled back to or branched from, newest first."""
+    load(tenant, campaign_id)
+    return tenant.campaigns.checkpoint_list(campaign_id)
+
+
+def rollback(tenant: Tenant, campaign_id: str, revision: int, expected_revision: Optional[int] = None) -> int:
+    """Back to an earlier revision. Nothing is deleted: the later events are undone (left out
+    of the story and the prompts), and a branch can still be made from them."""
+    from campaign.ports import CampaignError
+    p = load(tenant, campaign_id)
+    expected = p.state.state_revision if expected_revision is None else expected_revision
+    try:
+        return tenant.campaigns.rollback(campaign_id, revision, expected).state_revision
+    except RevisionClash:
+        raise
+    except CampaignError as exc:
+        raise Refused(str(exc))
+
+
+def set_options(tenant: Tenant, campaign_id: str, req: CampaignOptionsRequest) -> dict:
+    """How the campaign's turns are written (Whimsy #58): reply length, the guard and whether the
+    character spoken to answers. Only what is
+    given changes; the campaign document, not its state, so no revision."""
+    camp = tenant.campaigns.load_campaign(campaign_id)
+    if camp is None:
+        raise NotFound("campaign not found")
+    opts = camp.options.model_dump() | {k: v for k, v in req.model_dump().items() if v is not None}
+    camp.options = CampaignOptions(**opts)
+    tenant.campaigns.save_campaign(camp)
+    return camp.options.model_dump()
+
+
+def summaries(tenant: Tenant, campaign_id: str) -> dict:
+    """The story summary now and the earlier ones kept (Whimsy #103), oldest first, by index."""
+    st = load(tenant, campaign_id).state
+    return {"current": {"summary": st.session_summary, "through": st.summary_through},
+            "history": [{"index": i, **v.model_dump()} for i, v in enumerate(st.summary_history)],
+            "revision": st.state_revision}
+
+
+def restore_summary(tenant: Tenant, campaign_id: str, index: int, expected_revision: Optional[int] = None) -> dict:
+    """Put an earlier summary back (Whimsy #103). The current one goes into the history, so this can
+    be undone; turns after the restored one's end are verbatim again until the next fold."""
+    p = load(tenant, campaign_id)
+    revision = p.state.state_revision if expected_revision is None else expected_revision
+    state = p.state.model_copy(deep=True)
+    try:
+        version = memory_mod.restore_summary(state, index)
+    except IndexError:
+        raise NotFound("that summary isn't kept any more")
+    ev = Event(type="summary_restored", source="player",
+               payload={"through": version.through, "at": version.at, "source": version.source})
+    state = tenant.campaigns.commit(campaign_id, [ev], state, revision)
+    return {"revision": state.state_revision, "through": state.summary_through}
+
+
+async def rebuild_memory(tenant: Tenant, model: Model, campaign_id: str, context_tokens: int,
+                         dry_run: bool = False, force: bool = False) -> dict:
+    """Make a campaign's memory again from its event log (Whimsy #102): the summary, member notes
+    and scene records, with the code as it is now, committed as one revision marked as a rebuild.
+    Refused when the result covers fewer turns than what's stored (unless `force`); a clash when the
+    campaign changed meanwhile. The summary it replaces is kept and can be put back, and a rollback
+    to the revision before undoes it all. The caller keeps the memory job off meanwhile."""
+    p = load(tenant, campaign_id)
+    state, events = p.state, tenant.campaigns.read_timeline(campaign_id)
+    new = await memory_mod.rebuild(model, state, events, p.player, context_tokens)
+    names = {mid: m.display_name for mid, m in state.cast.items()}
+    report = {
+        "summary": {"before": {"through": state.summary_through, "chars": len(state.session_summary)},
+                    "after": {"through": new.summary_through, "chars": len(new.session_summary)},
+                    "text": new.session_summary},
+        "notes": {names.get(mid, mid): {"before": len(state.memories.get(mid, [])), "after": len(new.memories.get(mid, []))}
+                  for mid in sorted(set(state.memories) | set(new.memories), key=lambda m: names.get(m, m))},
+        "scene_records": {"before": len(state.scene_records), "after": len(new.scene_records)},
+        "written": False, "revision": state.state_revision}
+    if dry_run:
+        return report
+    if new.summary_through < state.summary_through and not force:
+        raise Refused("the rebuild covers fewer turns than what's stored (a fold failed?); nothing written. "
+                      "Check the model and run it again, or force it")
+    fresh = tenant.campaigns.load_state(campaign_id)
+    if fresh is None or fresh.state_revision != state.state_revision:
+        raise RevisionClash("the campaign changed while its memory was rebuilt (a turn was played?); "
+                            "nothing written. Run it again when it's quiet")
+    memory_mod.keep_summary(fresh, "rebuild")           # the one it replaces can be put back
+    for k in memory_mod.REBUILT_FIELDS:
+        setattr(fresh, k, getattr(new, k))
+    ev = Event(type="memory_folded", source="system", participants=list(new.memories),
+               payload={"from_seq": 1, "through_seq": new.summary_through,
+                        "members": {m: [n.text for n in ns] for m, ns in new.memories.items()}},
+               provenance={"rebuilt": "memory/rebuild"})
+    after = tenant.campaigns.commit(campaign_id, [ev], fresh, fresh.state_revision)
+    return {**report, "written": True, "revision": after.state_revision}
+
+
+def branch(tenant: Tenant, campaign_id: str, revision: int, name: str = "", scenario_id: str = "",
+           player_id: str = "") -> Parts:
+    """A new campaign from this one's state at a revision: the same world, its own state from there
+    on. It reads `scenario_id` and `player_id` when given (#34: a client's own copies, so the two
+    campaigns don't share them), else the original's. The original is untouched.
+
+    The cast is the original's at that revision, the player's member included: a given player
+    character is meant as the same character (a copy), and isn't renamed in the cast."""
+    from campaign.ports import CampaignError
+    p = load(tenant, campaign_id)
+    if scenario_id:
+        sc = tenant.catalog.scenarios.get(scenario_id)
+        if sc is None:
+            raise NotFound("scenario not found")
+        if sc.world_id and sc.world_id != p.campaign.world_id:
+            raise Refused("that scenario is for another world")
+    if player_id and tenant.catalog.players.get(player_id) is None:
+        raise NotFound("player character not found")
+    new = Campaign(name=(name or "").strip()[:120] or f"{p.campaign.name} (branch)", project_id=tenant.project_id,
+                   world_id=p.campaign.world_id, scenario_id=scenario_id or p.campaign.scenario_id,
+                   player_id=player_id or p.campaign.player_id)
+    try:
+        tenant.campaigns.branch(campaign_id, revision, new)
+    except CampaignError as exc:
+        raise Refused(str(exc))
+    return load(tenant, new.id)
+
+
+# --------------------------------------------------------------------------
+# Catalog deletes that leave nothing pointing at what's gone
+# --------------------------------------------------------------------------
+def delete_template(tenant: Tenant, template_id: str) -> bool:
+    """A deleted template leaves world and scenario casts. Campaigns keep their members;
+    a member whose template is gone is shown from what the campaign knows of them. Its chats and
+    pairings go with it (companion #87). The template goes first: on a project on npc_maker that can be
+    refused (no token, a tester) or fail (npc_maker down), and then nothing else is touched."""
+    cat = tenant.catalog
+    ok = cat.templates.delete(template_id)
+    if tenant.chats is not None:
+        tenant.chats.drop_template(template_id)
+    for w in cat.worlds.list():
+        if template_id in w.cast:
+            cat.worlds.save(w.model_copy(update={"cast": [c for c in w.cast if c != template_id]}))
+    for s in cat.scenarios.list():
+        if template_id in s.members:
+            cat.scenarios.save(s.model_copy(update={"cast": [c for c in s.cast if c != template_id],
+                                                    "members": [c for c in s.members if c != template_id]}))
+    return ok
+
+
+def delete_player(tenant: Tenant, player_id: str) -> bool:
+    """A player character in a campaign isn't deleted: the campaign couldn't be played without them.
+    Delete those first. Otherwise their chats and pairings go with them, and nothing is left naming them:
+    not the persona in use, not a scenario's suggested player (WHIMSY_FRONTEND_PLAN.md D-5)."""
+    cat = tenant.catalog
+    used = [c.name or c.id for c in tenant.campaigns.list_campaigns() if c.player_id == player_id]
+    if used:
+        raise Refused(f"this player character is in {len(used)} campaign(s): delete them first "
+                      f"({', '.join(used[:5])})")
+    if tenant.chats is not None:
+        tenant.chats.drop_player(player_id)
+    s = cat.chat_settings.get("chat")
+    if s is not None and s.default_player_id == player_id:
+        cat.chat_settings.save(s.model_copy(update={"default_player_id": ""}))
+    for sc in cat.scenarios.list():
+        if sc.player_id == player_id:
+            cat.scenarios.save(sc.model_copy(update={"player_id": ""}))
+    return cat.players.delete(player_id)
+
+
+def delete_world(tenant: Tenant, world_id: str) -> bool:
+    """A world with scenarios isn't deleted: a scenario is where a campaign in that world
+    starts, and nothing else should be lost on the way. Delete them first. Campaigns in the
+    world stay, and can't be played until it is back."""
+    cat = tenant.catalog
+    left = [s.name for s in cat.scenarios.list() if s.world_id == world_id]
+    if left:
+        raise Refused(f"this world still has {len(left)} scenario(s): delete them first ({', '.join(left[:5])})")
+    return cat.worlds.delete(world_id)

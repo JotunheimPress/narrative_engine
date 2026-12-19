@@ -1,0 +1,12 @@
+{
+  "scenario": "arrival",
+  "turns": [
+    {"input": "I ask Old Tom where a stranger can find a bed tonight.", "expect": "stay"},
+    {"input": "I walk to the Lantern Keeper's House at the end of the sea wall.", "expect": "move"},
+    {"input": "I knock on the door and wait.", "expect": "stay"},
+    {"input": "I sit by the fire and rest.", "beat": "time", "expect": "time"},
+    {"input": "I tell Mara I'll meet her at the Harbour Master's Office tomorrow morning to look at her charts.", "expect": "stay"},
+    {"input": "Sounds good. I'll see you there.", "expect": "move"},
+    {"input": "The next morning, I walk down to the pier.", "expect": "move"}
+  ]
+}

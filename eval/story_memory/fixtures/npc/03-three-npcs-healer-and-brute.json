@@ -1,0 +1,31 @@
+{
+  "name": "three-npcs-healer-and-brute",
+  "why": "Three NPCs. Tamsin heals, Grell threatens, and Pell \u2014 named two messages ago \u2014 has left the scene and is not in the reply. Pell should not move at all.",
+  "mode": "rpg",
+  "player": "Dace",
+  "npcs": [
+    "Tamsin",
+    "Grell",
+    "Pell"
+  ],
+  "warm": "Tamsin",
+  "hostile": "Grell",
+  "uninvolved": [
+    "Pell"
+  ],
+  "history": [
+    [
+      "narrator",
+      "Pell the scout waves goodbye and slips off into the forest to check the road ahead, leaving you at the camp with Tamsin and the mercenary Grell."
+    ],
+    [
+      "narrator",
+      "The fire crackles. Grell watches you from across the flames, sharpening his axe."
+    ],
+    [
+      "player",
+      "I ask Tamsin if she can look at my wound."
+    ]
+  ],
+  "reply": "Tamsin kneels beside you at once, her hands gentle as she cleans the cut. 'Hold still, I've got you,' she says with a warm smile, binding it with fresh linen. 'There. You were brave today. I'm glad you're with us.' She squeezes your shoulder with obvious care before sitting close beside you.\n\nAcross the fire Grell spits into the flames. 'Coddle the whelp, then,' he snarls, running his thumb along the axe's edge. 'Next time you slow us down, Dace, I'll leave you for the wolves myself. Maybe I'll help them.' His glare is full of contempt and menace."
+}

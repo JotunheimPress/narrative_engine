@@ -1,0 +1,60 @@
+{
+  "why": "Inputs for the prompt-size check (finding 8). Two scenarios: the shipped default (one NPC, short lore) and a furnished one (three NPCs with full cards, longer lore) — the second is what an imported-from-Pantheon cast looks like. The summary is a realistic fold result near memory.summarize's 400-token cap. Narrator replies are NOT written here: they are sampled once from the live model at default settings into prompt_size_replies.json (--refresh-replies), so the window is filled with real-length prose, and later runs are deterministic.",
+  "default_scenario": {
+    "name": "The Wanderer's Tale",
+    "world": {
+      "name": "Eldara", "genre": "fantasy", "tone": "dark and adventurous", "time_period": "Medieval",
+      "description": "A medieval fantasy realm where magic is rare and dangerous, empires crumble, and old gods stir in their ancient tombs.",
+      "lore": "The Sundering War ended three centuries ago but its wounds still fester. Magic-users are mistrusted by common folk. The Iron Throne claims dominion but its reach grows thin at the borders."
+    },
+    "characters": [
+      {"name": "The Wanderer", "is_player": true, "role": "protagonist",
+       "description": "A scarred, grey-cloaked traveler with a hidden past and a reputation for solving problems others cannot.",
+       "personality": "Stoic, pragmatic, secretly compassionate. Slow to trust but fiercely loyal once earned.",
+       "speaking_style": "Terse and measured. Rarely uses more words than necessary."},
+      {"name": "Lyria", "role": "supporting",
+       "description": "A young mage apprentice searching for her missing mentor in the ruins of the old magic colleges.",
+       "personality": "Curious, impulsive, brave to the point of recklessness. Genuinely kind.",
+       "appearance": "Red hair cropped short, ink-stained fingers, blue apprentice robes, a cracked crystal pendant.",
+       "speaking_style": "Enthusiastic, asks many questions, occasionally slips in arcane terminology."}
+    ],
+    "narrator": {"persona": "An omniscient storyteller in the tradition of classic dark fantasy novels",
+                 "style": "descriptive and cinematic", "perspective": "third",
+                 "voice": "Rich, evocative prose that dwells on atmosphere and sensory detail."},
+    "generation": {"paragraphs": 3},
+    "opening_scene": "The crossroads at the edge of Thornwood Forest feel heavier than usual today. A weathered signpost points in four directions: to the north, the capital city of Valdris; east, the haunted Ashfen Moors; west, the merchant port of Cresthollow; south, the road you came from. Somewhere in the forest, a raven calls twice and falls silent."
+  },
+  "furnished_extra": {
+    "lore_append": " The old magic colleges of Ilvarre were sealed after the war and their libraries drowned when the dams broke. The Ash Wardens, a militant order sworn to the Iron Throne, hunt unlicensed mages and anyone who shelters them; their captain, Seraphine Vael, is said to have survived a sorcerer's fire that left her sword hand scarred. In the marsh villages the old gods are still given offerings at crossroads shrines, and the bells of Gallowmere are rung at midnight to keep the drowned dead from walking. Coin is short, roads are dangerous, and every lord on the border keeps his own army.",
+    "characters": [
+      {"name": "Seraphine Vael", "role": "antagonist",
+       "description": "Captain of the Ash Wardens, a tall, disciplined soldier in grey plate whose sword hand was burned in a sorcerer's fire. She believes magic must be leashed or destroyed, and she is very good at her job. She is not cruel for its own sake, which makes her more dangerous, not less.",
+       "personality": "Cold, patient, relentless, principled in a way that leaves no room for mercy. Respects courage, despises deceit.",
+       "appearance": "Grey plate armour, close-cropped silver hair, a ridged burn scar over the back of her right hand.",
+       "speaking_style": "Clipped, formal, never raises her voice. Asks questions she already knows the answers to."},
+      {"name": "Hesk", "role": "supporting",
+       "description": "A smuggler and moneylender in Gallowmere who knows every channel through the Ashfen. Friendly, generous with loans and utterly ruthless about collecting them. He has a gold tooth, three boats and a long memory.",
+       "personality": "Charming, mercenary, superstitious, oddly sentimental about debts honestly repaid.",
+       "appearance": "Thin, weather-beaten, oilskin coat, a gold front tooth, rings on every finger.",
+       "speaking_style": "Easy, joking, full of marsh slang; turns quiet and precise when money is mentioned."}
+    ]
+  },
+  "summary": "- Wren promised Lyria to find her missing mentor, Master Corvane, who vanished in the Ashfen three weeks ago.\n- Old Tobin the ferryman gave Wren a brass astrolabe Corvane had left for whoever came looking.\n- Tobin warned of the Ash Wardens and their captain Seraphine Vael (burned hand); the Gallowmere bell rings every midnight with nobody in the tower.\n- Wren borrowed 40 gold from Hesk the smuggler for passage and promised to repay him on return.\n- Ash Wardens ambushed the ferry at dusk; Tobin was killed by a crossbow bolt. Wren's sword shattered on a Warden shield; Lyria's fire spell let them escape. Wren took a Warden's spear.\n- They camped in a ruined chapel on the moor; Lyria grieved Tobin and revealed her cracked pendant is linked to Corvane.\n- Vael was seen watching the camp before dawn and withdrew without attacking.\n- Lyria's pendant glows toward the northeast; it led them to a stone causeway and the half-sunk Drowned Library.\n- The astrolabe's rings aligned with the Library spire; Lyria says it is Corvane's design, a key or part of one.\n- In the Library they found Corvane's journal: the Ninth Door opens only for the astrolabe-bearer; do not trust the Wardens' captain.\n- A falling shelf broke Lyria's left arm; Wren splinted it with the spear shaft and is now armed only with a knife.\n- A corridor holds doors one to eight; the ninth is a blank wall. Wardens entered the Library searching for the astrolabe-bearer; Wren and Lyria hid.\n- Unresolved: the midnight bell, what lies behind the Ninth Door, the debt to Hesk, Vael's intentions.\nWhere things stand: Wren and Lyria are hiding in a side alcove of the Drowned Library beside the blank wall, waiting for midnight while Vael's Wardens search the halls.",
+  "player_inputs": [
+    "I take the east road toward the Ashfen Moors.",
+    "I ask the old woman at the shrine what she knows about the missing mage.",
+    "I give her a coin and thank her.",
+    "We push on through the reeds until dusk and look for somewhere to camp.",
+    "I keep watch while Lyria sleeps.",
+    "I draw my knife and call out to whoever is moving in the fog.",
+    "I step between Lyria and the stranger.",
+    "I ask what they want with us.",
+    "I agree to let them guide us across the marsh, but I keep my hand on my knife.",
+    "I watch the guide closely as we walk.",
+    "When we reach the causeway I tell Lyria to stay behind me.",
+    "I examine the carvings on the door.",
+    "I press the astrolabe into the hollow in the stone.",
+    "I step through the doorway first, torch raised.",
+    "I search the room for any sign of Corvane."
+  ]
+}

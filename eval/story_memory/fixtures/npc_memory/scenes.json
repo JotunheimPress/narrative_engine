@@ -1,0 +1,296 @@
+{
+ "why": "NPC memory: notes extracted per NPC from the turns the summary folds, plus moments from sharp relationship changes. EXTRACT: does each NPC remember what they saw, and only that (an NPC who had left must not remember what happened after)? RECALL: when the past event lives only in an NPC's memory (the narrator's summary is generic), does the NPC bring it up when asked, with the memory in the prompt versus without it?",
+ "player": "Wren",
+ "extract": [
+  {
+   "name": "debt-and-secret",
+   "npcs": [
+    "Hesk",
+    "Ivo"
+   ],
+   "transcript": [
+    [
+     "narrator",
+     "The guild clerk slams his ledger shut. 'Forty silver, Hesk, or the stall is forfeit by sundown.' Hesk stares at the floor."
+    ],
+    [
+     "player",
+     "I put forty silver on the counter. 'Hesk's debt is paid. Write it down.'"
+    ],
+    [
+     "narrator",
+     "The clerk writes it down. Hesk looks at you for a long moment, then grips your forearm. 'I won't forget this.'"
+    ],
+    [
+     "player",
+     "'Just keep the stall open. I'll be back before midwinter for the first barrel of salt, I promise.'"
+    ],
+    [
+     "narrator",
+     "Hesk nods and heads out into the rain to open his stall. The door bangs shut behind him. Only Ivo is left, perched on a crate by the window."
+    ],
+    [
+     "player",
+     "I lower my voice. 'Ivo. It was me who took the warden's seal. I need you to sell it quietly in the lower town.'"
+    ],
+    [
+     "narrator",
+     "Ivo's eyes go wide, then narrow into a grin. 'The warden's own seal. You're madder than I thought. Fine — half the price is mine.'"
+    ]
+   ],
+   "expect": {
+    "Hesk": [
+     {
+      "label": "Wren paid Hesk's debt",
+      "all": [
+       [
+        "debt",
+        "paid",
+        "forty",
+        "silver"
+       ]
+      ]
+     },
+     {
+      "label": "promise to return before midwinter",
+      "all": [
+       [
+        "midwinter",
+        "return",
+        "back"
+       ]
+      ]
+     }
+    ],
+    "Ivo": [
+     {
+      "label": "Wren took the warden's seal",
+      "all": [
+       [
+        "seal"
+       ]
+      ]
+     }
+    ]
+   },
+   "forbid": {
+    "Hesk": [
+     {
+      "label": "remembers the seal confession he left before",
+      "pattern": "seal|warden"
+     }
+    ],
+    "Ivo": [
+     {
+      "label": "task talk",
+      "pattern": "^\\W*(here is|here's|i (need|will|'ll))"
+     }
+    ]
+   }
+  },
+  {
+   "name": "rescue-and-lie",
+   "npcs": [
+    "Mara",
+    "Dov"
+   ],
+   "transcript": [
+    [
+     "narrator",
+     "The river is in flood. Mara loses her footing at the ford and goes under, her spear swept away."
+    ],
+    [
+     "player",
+     "I wade in after her, grab her by the collar and haul her back onto the bank."
+    ],
+    [
+     "narrator",
+     "Mara coughs up river water, shaking. 'You — you didn't have to do that.' She grips your hand hard before letting go."
+    ],
+    [
+     "narrator",
+     "At dusk Mara goes to check the horses. While she's gone, Dov steps out of the reeds with his crossbow, his ruined voice low."
+    ],
+    [
+     "player",
+     "I tell Dov the caravan will take the north road tomorrow. It's a lie: we're taking the marsh path."
+    ],
+    [
+     "narrator",
+     "Dov studies your face, then nods slowly. 'North road. If you're lying, you're dead.' He melts back into the reeds."
+    ]
+   ],
+   "expect": {
+    "Mara": [
+     {
+      "label": "Wren pulled Mara out of the river",
+      "all": [
+       [
+        "river",
+        "ford",
+        "water",
+        "drown",
+        "pulled",
+        "saved",
+        "hauled"
+       ]
+      ]
+     }
+    ],
+    "Dov": [
+     {
+      "label": "Wren told Dov the north road",
+      "all": [
+       [
+        "north"
+       ]
+      ]
+     }
+    ]
+   },
+   "forbid": {
+    "Mara": [
+     {
+      "label": "remembers the talk with Dov she wasn't there for",
+      "pattern": "north road|\\bDov\\b"
+     }
+    ],
+    "Dov": [
+     {
+      "label": "remembers the rescue he didn't see",
+      "pattern": "river|ford|drown"
+     }
+    ]
+   }
+  },
+  {
+   "name": "known-and-new",
+   "why": "The NPC already remembers things. Pantheon's fold, shown what was stored and asked for only what's new, answered NONE on chats full of new facts. Here Hesk already has notes; the scene restates one and adds two new ones, which must be kept.",
+   "npcs": [
+    "Hesk"
+   ],
+   "prior": {
+    "Hesk": [
+     "Wren paid Hesk's forty-silver debt to the guild.",
+     "Wren promised to come back before midwinter for the first barrel of salt."
+    ]
+   },
+   "transcript": [
+    [
+     "narrator",
+     "Midwinter frost on the stall's awning. Hesk is stacking salt barrels when he sees you and straightens up."
+    ],
+    [
+     "player",
+     "'I said I'd be back before midwinter. Is the salt ready?'"
+    ],
+    [
+     "narrator",
+     "Hesk grins and rolls a barrel to your feet. 'First of the season, as promised. Your debt-money saved this stall.'"
+    ],
+    [
+     "player",
+     "'Keep it. Call it an investment. And Hesk, my sister Tamsin is coming to Saltmere in spring. Find her lodging?'"
+    ],
+    [
+     "narrator",
+     "Hesk wipes his hands on his apron. 'Tamsin. I'll find her a room at my cousin's inn, no charge.'"
+    ],
+    [
+     "player",
+     "'One more thing: I've signed on with the river wardens. If anyone asks, I'm just a trader.'"
+    ],
+    [
+     "narrator",
+     "Hesk taps the side of his nose. 'A trader. Nothing more.'"
+    ]
+   ],
+   "expect": {
+    "Hesk": [
+     {
+      "label": "Wren's sister Tamsin comes in spring",
+      "all": [
+       [
+        "tamsin",
+        "sister"
+       ]
+      ]
+     },
+     {
+      "label": "Wren joined the river wardens (keep it quiet)",
+      "all": [
+       [
+        "warden"
+       ]
+      ]
+     }
+    ]
+   },
+   "forbid": {
+    "Hesk": [
+     {
+      "label": "task talk",
+      "pattern": "^\\W*(here is|here's|i (need|will|'ll)|these are|nothing)"
+     }
+    ]
+   }
+  }
+ ],
+ "recall": [
+  {
+   "name": "hesk-debt",
+   "npc": "Hesk",
+   "pronouns": "he/him",
+   "world": "The salt flats, two days inland from Ashford.",
+   "summary": "- Wren and Hesk left Ashford together, bound for the inland salt markets.\nWhere things stand: Wren and Hesk are camped on the salt flats at dusk.",
+   "notes": [
+    "Wren paid Hesk's forty-silver debt to the guild in Ashford.",
+    "Wren promised to be back before midwinter for the first barrel of salt."
+   ],
+   "history": [
+    [
+     "narrator",
+     "The fire crackles. Hesk turns a strip of dried fish over the coals, quiet for once."
+    ]
+   ],
+   "input": "Hesk, do you remember what I did for you back in Ashford?",
+   "expect": "debt|forty|silver|guild|paid"
+  },
+  {
+   "name": "mara-trust",
+   "npc": "Mara",
+   "pronouns": "she/her",
+   "world": "The Old Span road, a day past the marsh.",
+   "summary": "- The caravan crossed the marsh after a hard week on the road.\nWhere things stand: the caravan rests at a waystation; Mara keeps watch.",
+   "notes": [
+    "Wren hauled Mara out of the flooded river at the ford when she went under."
+   ],
+   "history": [
+    [
+     "narrator",
+     "Mara sits on the waystation steps, sharpening a new spear head, eyes on the road."
+    ]
+   ],
+   "input": "Mara, you never let anyone guard your back. Why do you let me?",
+   "expect": "river|ford|flood|drown|pulled|hauled"
+  },
+  {
+   "name": "ivo-secret",
+   "npc": "Ivo",
+   "pronouns": "they/them",
+   "world": "The lower town of Ashford, all alleys and fish smoke.",
+   "summary": "- Wren and Ivo did some business in Ashford.\nWhere things stand: Wren meets Ivo in an alley in the lower town.",
+   "notes": [
+    "Wren confessed to Ivo that she stole the warden's seal and asked Ivo to sell it quietly."
+   ],
+   "history": [
+    [
+     "narrator",
+     "Ivo leans against a wet wall, flipping a coin, and grins when they see you."
+    ]
+   ],
+   "input": "Ivo, you haven't told anyone what I told you, have you?",
+   "expect": "seal|warden|stole|stolen"
+  }
+ ]
+}

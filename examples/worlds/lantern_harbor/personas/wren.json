@@ -1,0 +1,24 @@
+{
+  "id": "wren",
+  "name": "Wren Hale",
+  "pronouns": "she/her",
+  "age": "24",
+  "origin": "Inland, the river towns",
+  "personality": [
+    "Curious",
+    "Stubborn",
+    "Kind to strangers"
+  ],
+  "description": "A cartographer come to map the bay.",
+  "appearance": {
+    "hair": "Short, salt-stiff",
+    "build": "Small and wiry",
+    "clothes": "Oilskin coat full of pencils"
+  },
+  "secrets": [
+    {
+      "id": "drowned_sister",
+      "text": "Wren's sister drowned in this bay ten years ago; Wren hasn't told anyone why she really came."
+    }
+  ]
+}

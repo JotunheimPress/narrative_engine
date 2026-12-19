@@ -1,0 +1,19 @@
+data/
+models/*.gguf
+__pycache__/
+**/__pycache__/
+*.pyc
+*.flatpak
+*.log
+venv/
+.venv/
+.idea/pantheon.env
+
+# Eval results and sampled model outputs stay on the machine that ran them
+eval/story_memory/RESULTS.md
+eval/story_memory/fixtures/prompt_size_replies.json
+
+# Campaign eval results stay on the machine that ran them
+eval/campaign/results/
+# Chat eval inputs (the owner's cards and personas) and results
+eval/chat/results/

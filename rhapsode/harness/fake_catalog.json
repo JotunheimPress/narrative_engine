@@ -1,0 +1,190 @@
+{
+  "catalog_id": "harness-ashford-v1",
+  "locations": [
+    {
+      "id": "loc.ashford",
+      "name": "Ashford",
+      "tags": [
+        "town",
+        "safe",
+        "home"
+      ]
+    },
+    {
+      "id": "loc.grey_fen",
+      "name": "The Grey Fen",
+      "tags": [
+        "wilderness",
+        "dangerous"
+      ]
+    },
+    {
+      "id": "loc.reeve_hall",
+      "name": "Reeve Hall",
+      "tags": [
+        "town",
+        "hostile",
+        "interior"
+      ]
+    },
+    {
+      "id": "loc.old_span",
+      "name": "The Old Span",
+      "tags": [
+        "road",
+        "liminal",
+        "dangerous"
+      ]
+    },
+    {
+      "id": "loc.saltmarket",
+      "name": "The Salt Market",
+      "tags": [
+        "town",
+        "safe",
+        "crowded"
+      ]
+    }
+  ],
+  "npcs": [
+    {
+      "id": "npc.mira_solvig",
+      "name": "Mira Solvig",
+      "location": "loc.ashford",
+      "faction": "fac.wardens",
+      "role": "quartermaster"
+    },
+    {
+      "id": "npc.hale_brenner",
+      "name": "Hale Brenner",
+      "location": "loc.saltmarket",
+      "faction": "fac.wardens",
+      "role": "sergeant"
+    },
+    {
+      "id": "npc.aldis_venn",
+      "name": "Aldis Venn",
+      "location": "loc.reeve_hall",
+      "faction": "fac.reeve_guild",
+      "role": "reeve"
+    },
+    {
+      "id": "npc.cotter_shaw",
+      "name": "Cotter Shaw",
+      "location": "loc.saltmarket",
+      "faction": "fac.fenfolk",
+      "role": "fen guide"
+    },
+    {
+      "id": "npc.orin_solvig",
+      "name": "Orin Solvig",
+      "location": "loc.grey_fen",
+      "faction": "fac.fenfolk",
+      "role": "deserter"
+    }
+  ],
+  "items": [
+    {
+      "id": "item.rusted_seal",
+      "name": "rusted seal",
+      "tags": [
+        "quest",
+        "small"
+      ]
+    },
+    {
+      "id": "item.transfer_order",
+      "name": "transfer order",
+      "tags": [
+        "quest",
+        "paper"
+      ]
+    },
+    {
+      "id": "item.warden_token",
+      "name": "warden token",
+      "tags": [
+        "reward",
+        "small"
+      ]
+    },
+    {
+      "id": "item.fen_lantern",
+      "name": "fen lantern",
+      "tags": [
+        "quest",
+        "tool"
+      ]
+    },
+    {
+      "id": "item.lurker_gland",
+      "name": "lurker gland",
+      "tags": [
+        "quest",
+        "reagent"
+      ]
+    },
+    {
+      "id": "item.commission_writ",
+      "name": "commission writ",
+      "tags": [
+        "quest",
+        "paper"
+      ]
+    }
+  ],
+  "creatures": [
+    {
+      "id": "cre.fen_lurker",
+      "name": "fen lurker",
+      "location": "loc.grey_fen",
+      "tier": 2,
+      "faction": ""
+    },
+    {
+      "id": "cre.mire_hound",
+      "name": "mire hound",
+      "location": "loc.grey_fen",
+      "tier": 1,
+      "faction": ""
+    },
+    {
+      "id": "cre.span_wraith",
+      "name": "span wraith",
+      "location": "loc.old_span",
+      "tier": 3,
+      "faction": ""
+    },
+    {
+      "id": "cre.reeve_bravo",
+      "name": "reeve bravo",
+      "location": "loc.reeve_hall",
+      "tier": 2,
+      "faction": "fac.reeve_guild"
+    }
+  ],
+  "factions": [
+    {
+      "id": "fac.wardens",
+      "name": "The Wardens",
+      "relations": {
+        "fac.reeve_guild": "hostile",
+        "fac.fenfolk": "neutral"
+      }
+    },
+    {
+      "id": "fac.reeve_guild",
+      "name": "The Reeve Guild",
+      "relations": {
+        "fac.wardens": "hostile"
+      }
+    },
+    {
+      "id": "fac.fenfolk",
+      "name": "The Fenfolk",
+      "relations": {
+        "fac.wardens": "neutral"
+      }
+    }
+  ]
+}

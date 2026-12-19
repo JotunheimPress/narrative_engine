@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "lantern_harbor",
+  "name": "Lantern Harbor",
+  "description": "A fog-bound harbour town where the lighthouse keepers' lanterns hold the memories of the drowned.",
+  "rules": [
+    "Every lantern on the sea wall holds one drowned sailor's memories; a lit lantern can be asked one question a night.",
+    "Lantern-keeping is learned, not inherited, and it costs the keeper sleep.",
+    "There is no flying and no teleporting; the ferry is the only way across the bay."
+  ],
+  "narrator_guidance": "Quiet, salt-worn, a little wry. The fog is always there. People are kind but keep their debts to themselves.",
+  "relationship_mode": "qualitative",
+  "cast": [
+    "mara",
+    "old_tom",
+    "jory"
+  ]
+}

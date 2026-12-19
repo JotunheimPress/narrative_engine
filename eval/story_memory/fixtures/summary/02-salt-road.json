@@ -1,0 +1,71 @@
+{
+  "name": "salt-road",
+  "why": "RPG mode with every role the transcript can carry: narrator, player, character:<name> lines and scene events. Inventory and gold changes, a promise, a betrayal and an event (the storm) all fold in the first pass. Checks that items gained AND lost survive, and that an event-role message is treated as something that happened, not dropped.",
+  "mode": "rpg",
+  "player": "Dace",
+  "npcs": ["Captain Imra", "Oyo"],
+  "segments": [
+    [
+      ["narrator", "The salt barge Merrow's Due creaks at her moorings in Kell Harbour. Captain Imra, a broad woman with a tar-black braid, looks you over from the gangplank. 'You're the hired blade? Good. We sail for Port Harrow at the turn of the tide.'"],
+      ["player", "I nod and step aboard."],
+      ["character:Captain Imra", "'Before we cast off.' She hands you a wax-sealed letter. 'This goes to the Harbourmaster of Port Harrow, into his hands and no one else's. Promise me.'"],
+      ["player", "I promise to deliver the sealed letter to the Harbourmaster myself."],
+      ["narrator", "Imra grunts, satisfied, and tosses you a small clay jar. 'Healing salve. You'll need it before the end.' [GAINED: healing salve]"],
+      ["player", "I stow the salve and the letter in my pack and go below to meet the crew."],
+      ["narrator", "Below decks the cook, a wiry man called Oyo, ladles fish stew and talks too much. He asks three times what cargo the captain is carrying and where the letter is going."],
+      ["player", "I tell Oyo it's none of his business."],
+      ["narrator", "Oyo laughs it off. At the river mouth a Tidewatch toll-boat blocks the channel and demands thirty gold from every passenger. Imra pays for the crew but not for you."],
+      ["player", "I pay the thirty gold toll."],
+      ["narrator", "The tollman counts your coins twice before waving the barge on. [GOLD: -30]"],
+      ["player", "I stand at the rail and watch the coast."],
+      ["event", "The sky to the west turns the colour of a bruise. Within minutes a squall is on them, rain sheeting sideways, and with a crack like a cannon the main mast splits and topples into the sea."],
+      ["player", "I help the crew cut the rigging free before it drags us over."],
+      ["narrator", "You hack at the lines with your knife while the barge heels wildly. The wreckage tears loose and the Merrow's Due rights herself, limping on her foremast alone. A falling block clips your shoulder. [HP: -15]"],
+      ["player", "I put some of the healing salve on my shoulder."],
+      ["narrator", "The salve stings, then soothes. That night you catch Oyo at the stern, signalling with a hooded lantern toward a dark shape on the water: a Tidewatch cutter."],
+      ["player", "I grab Oyo by the collar and demand to know who he's signalling."],
+      ["character:Oyo", "'All right, all right! The Tidewatch pay me to report on Imra's runs. They want that letter. I'm just the eyes, I swear it.'"],
+      ["player", "I drag Oyo to Captain Imra."],
+      ["character:Captain Imra", "Imra's face goes cold. 'Lock him in the chain locker. The Tidewatch can have him back in Port Harrow — in irons.'"],
+      ["player", "I lock Oyo in the chain locker myself."],
+      ["narrator", "The cutter shadows you through the night but never closes. At dawn the coast of the Brine Marches slides past, grey and flat."],
+      ["player", "I ask Imra what's in the letter."],
+      ["character:Captain Imra", "'Proof,' she says. 'That the Tidewatch commander has been selling convoy routes to the Red Corsairs. If it reaches the Harbourmaster, he hangs.'"],
+      ["player", "I tell her I'll make sure it arrives."],
+      ["narrator", "Imra nods once. Gulls wheel overhead. The water turns from green to brown as you near the mouth of the Harrow estuary."],
+      ["player", "I check my gear."],
+      ["narrator", "Knife, the half-empty jar of salve, the sealed letter, a few coins. Ahead the towers of Port Harrow rise out of the haze."],
+      ["player", "I watch the harbour approach."]
+    ],
+    [
+      ["event", "A bell clangs from the harbour mole and two Tidewatch longboats row out to meet the barge, oars flashing."],
+      ["player", "I hide the letter inside my boot."],
+      ["narrator", "The Tidewatch officer, a lean man with a silver whistle, demands to search the barge in the commander's name."],
+      ["player", "I let him search but keep close to Imra."],
+      ["narrator", "They tear the hold apart. They find Oyo in the chain locker and release him, and Oyo points straight at you. 'He's got it!'"],
+      ["player", "I shove the officer into the water and run for the dock."],
+      ["narrator", "You vault the rail onto the mole and sprint between stacked crates. A crossbow bolt grazes your leg. [HP: -10]"],
+      ["player", "I keep running toward the Harbourmaster's tower."],
+      ["narrator", "You burst through the tower door, bleeding, and stagger up the stairs into the Harbourmaster's office. Old Harbourmaster Fenwick looks up from his charts."],
+      ["player", "I hand Fenwick the sealed letter."],
+      ["narrator", "He breaks the seal and reads, and his face drains of colour. 'Gods. Imra was right.' He rings for his guard."],
+      ["player", "I ask Fenwick for a reward."],
+      ["narrator", "Fenwick counts out fifty gold onto the desk. 'For the courier who kept his promise.' [GOLD: +50]"],
+      ["player", "I take the gold and go back to find Imra."]
+    ]
+  ],
+  "expect": [
+    {"label": "promise to deliver letter", "from_fold": 1, "all": [["letter"], ["harbourmaster", "harbormaster", "deliver", "promise"]]},
+    {"label": "gained healing salve", "from_fold": 1, "all": [["salve"]]},
+    {"label": "paid 30 gold toll", "from_fold": 1, "all": [["30", "thirty"], ["gold", "toll"]]},
+    {"label": "storm broke the mast (event)", "from_fold": 1, "all": [["mast"]]},
+    {"label": "Oyo spies for the Tidewatch", "from_fold": 1, "all": [["oyo"], ["spy", "spied", "spying", "tidewatch", "informant", "signal", "betray", "traitor"]]},
+    {"label": "Oyo locked up", "from_fold": 1, "all": [["oyo"], ["lock", "locker", "chain", "irons", "imprison", "captive"]]},
+    {"label": "letter is proof against Tidewatch commander", "from_fold": 2, "all": [["commander", "corsair", "proof", "convoy"]]},
+    {"label": "Port Harrow destination", "from_fold": 1, "all": [["harrow"]]}
+  ],
+  "stand": {
+    "1": {"label": "Oyo caught / reporting to Imra", "all": [["oyo", "imra", "barge", "merrow"]]},
+    "2": {"label": "approaching the harbour / Tidewatch search", "all": [["harrow", "harbour", "harbor", "tidewatch", "letter"]]}
+  }
+}
