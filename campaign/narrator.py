@@ -393,7 +393,65 @@ def held_names(state: WorldState, shown) -> List[str]:
     return [state.cast[mid].display_name for mid in shown if state.cast[mid].held]
 
 
-def _held_speech(state: WorldState, segments: List[dict], held: set, said: str, pronouns: Dict[str, str]) -> set:
+_CALLED_END = re.compile(r"[,.;:!?(\n\u2014]|\s-\s|\b(?:who|whose|that|which|of|in|at|on|from|with|and|for|to|by)\b", re.I)
+
+
+def called(description: str) -> str:
+    """The one word a description opens by calling someone: "The harbour's lamplighter. Blunt, tired." ->
+    "lamplighter", "Mara is the harbour's night watchman" -> "watchman". "" unless it's a person-like word
+    ("ferryman"), or ends a short opening phrase ("A harbour thief") that a comma doesn't cut short ("A quiet,
+    watchful woman"). Never a word as common as "guard" or "woman" (guard._SOMEONE): an extra brought in an
+    earlier turn may be called that, and losing their lines is worse."""
+    text = re.sub(r"^[^.,;:!?\n]{0,60}?\b(?:is|was)\s+(?=(?:an?|the)\b)", "", (description or "").strip(), flags=re.I)
+    head = _CALLED_END.split(text, maxsplit=1)
+    words = re.findall(r"[^\W\d_]+(?:['\u2019-][^\W\d_]+)*", head[0])
+    if not words:
+        return ""
+    word = words[-1].lower()
+    cut_by_comma = len(head) > 1 and text[len(head[0]):].lstrip().startswith(",")
+    phrase = 2 <= len(words) <= 5 and words[0].lower() in ("a", "an", "the") and not cut_by_comma
+    if word in guard._SOMEONE or not (phrase or guard.names_someone(word)):
+        return ""
+    return word
+
+
+def _plurals(word: str) -> List[str]:
+    """Ways to write more than one of them: lamplighters, watchmen, thieves, ladies."""
+    out = [word + "s", word + "es"]
+    if word.endswith("man"):
+        out.append(word[:-3] + "men")
+    if word.endswith("f"):
+        out.append(word[:-1] + "ves")
+    if word.endswith("fe"):
+        out.append(word[:-2] + "ves")
+    if word.endswith("y"):
+        out.append(word[:-1] + "ies")
+    return out
+
+
+def _calls(word: str, segments: List[dict]) -> Optional[re.Pattern]:
+    """What finds "The lamplighter" opening a paragraph, unless the turn has another one of them ("a
+    lamplighter", "the other lamplighter", "lamplighters"). Only before any speech in the paragraph: in '"I saw
+    it." The lamplighter shrugs.' the quote may be someone else's."""
+    w = re.escape(word)
+    many = "|".join(re.escape(p) for p in _plurals(word))
+    other = re.compile(rf"\b(?:an?|another|other|one|two|three|some|several|first|second|third)\s+(?:[\w-]+\s+)?{w}\b"
+                       rf"|\b(?:{many})\b", re.I)
+    if not word or any(other.search(s["text"]) for s in segments):
+        return None
+    return re.compile(rf"^[\s*_]*the {w}\b", re.I)
+
+
+# Another sentence's subject may be someone else: 'The lamplighter turns. The dock hand spits. "No."'
+_ANOTHER_OPENS = re.compile(r"[.!?\u2026]\W*\b(?:the|an?|one|another)\b", re.I)
+
+
+# A voice on its own is somebody ("a voice calls out"); "her voice" and "the lamplighter's voice" aren't.
+_OWN_VOICE = re.compile(r"(?<=['\u2019]s)\s+voice\b|\b(?:his|her|their)\s+voice\b", re.I)
+
+
+def _held_speech(state: WorldState, segments: List[dict], held: set, said: str, pronouns: Dict[str, str],
+                 words: Dict[str, str]) -> set:
     """Which untagged paragraphs (by index) are speech of someone the GM voices. `_carry_speakers` tags such
     speech only when it names them, and leaves the rest to this. Theirs when:
       - the narration names them as speaking the quote ('"Late," says Mara'), or
@@ -401,11 +459,14 @@ def _held_speech(state: WorldState, segments: List[dict], held: set, said: str, 
         theirs, and they are the one in view: the last person tagged or named, starting from the one the
         player's action `said` names (#16: 'She looks at Wren. "You didn't see it?"'), else the only
         character in the scene.
+      - it opens with what their description calls them and has nobody else in it ('The lamplighter's voice
+        drops. "And this morning …"'), also when it went to the last speaker or was tagged for someone the
+        paragraph doesn't name ('[Old Tom] "I saw it."' then 'The lamplighter shrugs. "No."').
     Naming several people, an unnamed person ("a guard") or someone else's speech leaves nobody in view. The
     only character in the scene is then theirs again just by a pronoun known to be theirs. Anything else stays:
     losing another character's line is worse, passers-by too ('The dock hands shake their heads. One says,
     "No."', #18). Prose without speech always stays (MYTHWARDEN_GM_PLAN.md Q-2). `pronouns` is what is known of
-    them, by member id."""
+    them and `words` what their description calls them (`called`), by member id."""
     player = state.player()
     pid = player.id if player else ""
     here = [m for m in state.present() if m != pid]
@@ -415,19 +476,40 @@ def _held_speech(state: WorldState, segments: List[dict], held: set, said: str, 
         ids = [m for m in ids if m != pid]
         return ids[0] if len(ids) == 1 else ""
 
+    calls = {m: _calls(words.get(m, ""), segments) for m in here
+             if m in held and [words.get(x) for x in here].count(words.get(m)) == 1}
+
+    def by_word(text: str) -> str:
+        outside = _SPEECH.sub(" ", text)
+        for m, pattern in calls.items():
+            if pattern is not None and pattern.search(text):
+                rest = re.sub(rf"\bthe {re.escape(words[m])}\b", "they", outside, flags=re.I)
+                rest = _OWN_VOICE.sub(" ", rest)
+                if not guard.names_someone(rest) and not _ANOTHER_OPENS.search(rest) and all(
+                        _fits(p, pronouns.get(m, "")) for p in _PRONOUN_OPENS.findall(outside)):
+                    return m
+        return ""
+
     last = only([m for m in cast_mod.mentioned(state, said) if m in here])
     stranger = False                              # someone outside the cast acted or spoke last
     out = set()
     for i, s in enumerate(segments):
-        if s.get("speaker"):
-            last, stranger = (s.get("member_id") if s.get("member_id") != "player" else ""), False
-            continue
         outside = _SPEECH.sub(" ", s["text"])
+        if s.get("speaker"):
+            mid = s.get("member_id") if s.get("member_id") != "player" else ""
+            held_one = by_word(s["text"]) if mid and mid not in held and _SPEECH.search(s["text"]) else ""
+            if held_one and not cast_mod.named_in(state, mid, outside):
+                out.add(i)                        # carried on from the last speaker, or mis-tagged
+                mid = held_one
+            last, stranger = mid, False
+            continue
         everyone = cast_mod.mentioned(state, outside)
         named = [m for m in everyone if m != pid]
         if not _SPEECH.search(s["text"]):
             if named:
                 last, stranger = only(named), False
+            elif by_word(s["text"]):
+                last, stranger = by_word(s["text"]), False
             elif guard.names_someone(outside):
                 last, stranger = "", True         # the next "she" may be them
             elif everyone:
@@ -435,6 +517,8 @@ def _held_speech(state: WorldState, segments: List[dict], held: set, said: str, 
             continue
         by = _attributed(s["text"], state, sorted(held))
         who = last or alone
+        if not by and not named and by_word(s["text"]):
+            by = [by_word(s["text"])]
         if not by and not named and who in held:
             led = _PRONOUN_OPENS.search(outside)
             if led and not guard.names_someone(outside[:led.start(1)]):
@@ -459,14 +543,15 @@ def _fits(word: str, pronouns: str) -> bool:
 
 
 def without_held(state: WorldState, segments: List[dict], said: str = "",
-                 pronouns: Optional[Dict[str, str]] = None) -> tuple[List[dict], bool]:
+                 pronouns: Optional[Dict[str, str]] = None,
+                 words: Optional[Dict[str, str]] = None) -> tuple[List[dict], bool]:
     """The narration without the lines it gave someone the GM voices (#34): tagged, carried over to them
     untagged, or plainly theirs (`_held_speech`). `said` is the player's action. Returns the segments left
     and whether any went."""
     held = {mid for mid, m in state.cast.items() if m.held}
     if not held:
         return segments, False
-    theirs = _held_speech(state, segments, held, said, pronouns or {})
+    theirs = _held_speech(state, segments, held, said, pronouns or {}, words or {})
     keep = [s for i, s in enumerate(segments)
             if i not in theirs and s.get("member_id") not in held
             and cast_mod.match(state, s.get("speaker") or "") not in held]
@@ -524,7 +609,7 @@ def _now_recalled(layer: Layer) -> str:
 
 # Lines of the prompt the writer copied into its turn (Whimsy #147: "[The player's note: …]" opened a turn).
 _ECHO = re.compile(r"^\s*[\[(]\s*(?:the player's note|continue the story|write this happening|what happens next|"
-                   r"this turn moves on|the scene stays|time doesn't jump|the place hasn't changed)", re.I)
+                   r"this turn moves on|the scene stays|time doesn't jump|the place hasn't changed|never write for )", re.I)
 _BRACKETED = re.compile(r"^\s*\[[^\[\]]+\]\s*$")
 
 
@@ -1082,6 +1167,23 @@ def cut_next_turn(text: str) -> str:
         t = t[m.start():]
     m = _ANY_TURN.search(t)
     return _HALF_MARKER.sub("", t[:m.start()] if m else t).rstrip()
+
+
+# Where the writer starts copying the information it was given: a === heading of its own ("=== THE SCENE
+# NOW: The pier ===", "= = THE SCENE NOW ===", or a cut-off one), or the line on who the GM voices, which a
+# player must never read. A heading in capitals only: "=== Chapter Two ===" may be the story's.
+_PROMPT_COPY = re.compile(
+    r"^[ \t*]*=[= \t]*(?:THE SCENE NOW|STORY SO FAR|RECALLED|NOTES \(each says|WORLD:|WHAT [^a-z\n]+ KNOWS|"
+    r"[^a-z\n]+ NOW[ \t]*=|[^\n]*\((?:PLAYED BY THE HUMAN|YOU PLAY ))"
+    r"|^[ \t*\[]*Voiced by the GM:", re.M)
+
+
+def cut_prompt_copy(text: str) -> str:
+    """The reply up to where it starts copying its own prompt. Everything after goes: the copied section's
+    lines ("[Old Tom] The ferryman. Talkative …") read like the story's, so its end can't be told. A
+    reply that opens with it is left empty, and is written once more (`service.says_nothing`)."""
+    m = _PROMPT_COPY.search(text or "")
+    return text[:m.start()].rstrip() if m else text
 
 
 # A reply that ends here is finished: sentence punctuation, then any closing quotes, asterisks or

@@ -109,6 +109,35 @@ class HeldNpcs(ApiBase):
                          ['The sailors shake their heads. One says, "Wasn\'t there."', '"Something\'s wrong down there."'])
         self.assertTrue(done["tidied"])
 
+    def test_a_copied_prompt_section_never_reaches_the_story(self):
+        """#20: the turn ended with the prompt's scene section, down to who the GM voices."""
+        cid, mara, *_ = self.start()
+        self.cast(cid, mara["id"], "hold")
+        copy = ("%s\nPlace: The pier\n\nIn the scene:\n[Old Tom] The ferryman. Talkative.\n\n"
+                "Voiced by the GM: Mara Vell. Never give them words or actions.")
+        for heading in ("=== THE SCENE NOW: The pier ===", "= = THE SCENE NOW ==="):
+            self.model.tokens = ["The fog thickens.\n\n" + copy % heading]
+            done = events(self.post(f"/campaigns/{cid}/turn", {"input": "I wave."}, 200).text)[-1][1]
+            self.assertEqual([s["text"] for s in done["segments"]], ["The fog thickens."])
+        self.model.tokens = [copy % "=== THE SCENE NOW ==="]              # nothing but a copy: an empty turn
+        evs = events(self.post(f"/campaigns/{cid}/turn", {"input": "I wave."}, 200).text)
+        self.assertEqual(evs[-1], ("error", {"error": "the narrator came up empty — try again"}))
+
+    def test_every_section_of_the_prompt_is_known_as_a_copy(self):
+        cid, mara, *_ = self.start()
+        self.cast(cid, mara["id"], "hold")
+        system, focus = self.system(cid)
+        for line in [x for x in system.splitlines() if x.startswith("===") or x.startswith("Voiced by")] + [
+                "=== MARA VELL (YOU PLAY MARA VELL) ===", "=== WHAT MARA VELL KNOWS ===", "=== MARA VELL NOW ===",
+                "=== STORY SO FAR ===", "=== RECALLED ===", "=== NOTES (each says who knows it) ==="]:
+            with self.subTest(line=line):
+                self.assertEqual(narrator.cut_prompt_copy("Fog.\n\n" + line + "\nMore."), "Fog.")
+        for text in ("=== Chapter Two ===\nFog.", "The sign says THE SCENE NOW.", "Fog.\n\n===\n\nRain."):
+            self.assertEqual(narrator.cut_prompt_copy(text), text)
+        note = [x for x in focus.splitlines() if "the GM voices them" in x][0]
+        seg = lambda t: {"speaker": "", "member_id": "", "text": t}
+        self.assertEqual(narrator.drop_echoes([seg("Fog."), seg(note)]), [seg("Fog.")])
+
     def test_the_player_cant_be_held_and_a_turn_of_only_held_lines_is_empty(self):
         cid, mara, *_ = self.start()
         pid = open_tenant(self.root, "local").campaigns.load_state(cid).player().id
@@ -127,14 +156,14 @@ class HeldNpcs(ApiBase):
 class HeldSpeech(unittest.TestCase):
     """`narrator.without_held` on untagged speech (#16), with Mara held and Old Tom free, both present."""
 
-    def left(self, text, said="", pronouns=None, alone=False):
+    def left(self, text, said="", pronouns=None, alone=False, words=None):
         st = WorldState(campaign_id="c")
         for mid, name, role, held in (("w", "Wren", "player", False), ("mara", "Mara Vell", "npc", True),
                                       ("tom", "Old Tom", "npc", False)):
             st.cast[mid] = CastMember(id=mid, display_name=name, role=role, held=held,
                                       presence="absent" if alone and mid == "tom" else "present")
         segs = narrator.parse_segments(text, st, PlayerCharacter(name="Wren"))
-        return [s["text"] for s in narrator.without_held(st, segs, said, pronouns)[0]]
+        return [s["text"] for s in narrator.without_held(st, segs, said, pronouns, words)[0]]
 
     def test_speech_that_is_plainly_theirs_goes(self):
         line = 'She looks at Wren. "You didn\'t see it?"'
@@ -183,6 +212,51 @@ class HeldSpeech(unittest.TestCase):
                 self.assertEqual([x for x in self.left(text, alone=True) if '"' in x], [])
         crowd = 'The dock hands shake their heads. One says, "Wasn\'t there."'
         self.assertEqual(self.left(crowd + "\n\n" + line, "", {"mara": "she/her"}, alone=True), [crowd])
+
+    def test_speech_under_what_their_description_calls_them_goes(self):
+        """Real replies: after her own tagged line, 'The lamplighter's voice drops lower. "…"' was kept."""
+        mara, she = {"mara": "lamplighter", "tom": "ferryman"}, {"mara": "she/her"}
+        for text in ('[Mara Vell] "The truth?"\n\nThe lamplighter\'s voice drops lower. "A boat didn\'t come back."',
+                     'The lamplighter squints. "Signal from the ferry." She adjusts her lantern. "He\'ll dock soon."',
+                     'The lamplighter looks up.\n\nShe sighs. "Well?"'):
+            for alone in (False, True):
+                with self.subTest(text=text, alone=alone):
+                    self.assertEqual([x for x in self.left(text, "", she, alone, mara) if '"' in x], [])
+        for text in ('[Old Tom] "I saw it."\n\nThe lamplighter shrugs. "No."',
+                     '[Old Tom] The lamplighter shrugs. "No."'):
+            with self.subTest(text=text):
+                self.assertEqual(self.left(text, "", she, False, mara), ['"I saw it."'] if "\n" in text else [])
+        for text in ('[Old Tom] The lamplighter shrugs. Tom says, "No."', '[Old Tom] The lamplighter shrugs.'):
+            with self.subTest(text=text):
+                self.assertEqual(len(self.left(text, "", she, False, mara)), 1)
+        for text in ('The dock hand looks at the lamplighter. "No."',
+                     'The lamplighter turns. The dock hand spits. "No."',
+                     'A second lamplighter waits.\n\nThe lamplighter shrugs. "No."',
+                     'The lamplighters shrug. "No."',
+                     'The lamplighter shrugs. He spits. "No."',
+                     'The ferryman nods. "I saw it."',
+                     'Two lamplighters stand by the gate.\n\nThe lamplighter nods. "No."',
+                     'The lamplighter and a guard look round. "No."'):
+            with self.subTest(text=text):
+                self.assertEqual(self.left(text, "", she, False, mara), text.split("\n\n"))
+        for text in ('[Old Tom] "I saw it." The lamplighter shrugs.',    # the quote comes first: may be Tom's
+                     '[Old Tom] "I saw it."\n\n"Aye." The lamplighter frowns.'):
+            with self.subTest(text=text):
+                self.assertEqual(self.left(text, "", she, False, mara), text.replace("[Old Tom] ", "").split("\n\n"))
+        line = 'The ferryman shrugs. "No."'                   # two in the scene are called that: nobody's
+        self.assertEqual(self.left(line, "", she, False, {"mara": "ferryman", "tom": "ferryman"}), [line])
+        line = 'Two watchmen stand by the gate.\n\nThe watchman nods. "No."'
+        self.assertEqual(self.left(line, "", she, False, {"mara": "watchman"}), line.split("\n\n"))
+
+    def test_what_a_description_calls_them(self):
+        for text, word in (("The harbour's lamplighter. Blunt, tired, watchful.", "lamplighter"),
+                           ("Mara is the harbour's night watchman of the docks.", "watchman"),
+                           ("Ferryman, sixty.", "ferryman"), ("A harbour thief who trusts no one", "thief"),
+                           ("A guard at the north gate.", ""), ("Innkeeper, sixty.", ""),  # too common: extras
+                           ("Old, grumpy, kind.", ""), ("A quiet, watchful woman.", ""), ("Young and sharp.", ""),
+                           ("Blunt, tired, watchful.", ""), ("She has grey eyes.", ""), ("", "")):
+            with self.subTest(text=text):
+                self.assertEqual(narrator.called(text), word)
 
     def test_what_they_do_in_prose_stays(self):
         """MYTHWARDEN_GM_PLAN.md Q-2, the owner's answer."""

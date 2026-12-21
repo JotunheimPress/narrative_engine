@@ -832,7 +832,8 @@ async def generate(tenant: Tenant, model: Model, campaign_id: str, input_text: s
         except Exception as exc:
             yield {"error": str(exc)}
             return
-        text = narrator.drop_unfinished(narrator.clean_piece(narrator.cut_next_turn(raw), NARRATOR_LABELS))
+        text = narrator.drop_unfinished(narrator.clean_piece(
+            narrator.cut_prompt_copy(narrator.cut_next_turn(raw)), NARRATOR_LABELS))
         if says_nothing(text, p, voice):
             if retry:                              # empty again, or after a copy: the turn fails below
                 break
@@ -868,7 +869,9 @@ async def generate(tenant: Tenant, model: Model, campaign_id: str, input_text: s
                                                       state=p.state, judge=p.campaign.options.guard)
     segments, dropped = narrator.without_held(                        # the GM voices them (#34)
         p.state, segments, scene.player_input,
-        {m.id: p.templates[m.template_id].pronouns for m in p.state.cast.values() if m.template_id in p.templates})
+        {m.id: p.templates[m.template_id].pronouns for m in p.state.cast.values() if m.template_id in p.templates},
+        {m.id: narrator.called(p.templates[m.template_id].description if m.template_id in p.templates else m.profile)
+         for m in p.state.cast.values()})
     tidied = tidied or dropped or kept_to_voice
     if not segments:
         yield {"error": EMPTY_NARRATION}
