@@ -158,7 +158,8 @@ def _quiet(prose: str) -> bool:
 def names_someone(prose: str) -> bool:
     """Whether the prose has a person word in it ("a guard", "the ferryman")."""
     words = [re.sub(r"['\u2019]s?$", "", w).lower() for w in re.findall(r"[A-Za-z'\u2019-]+", prose)]
-    return any(w in _SOMEONE or w.endswith(_SOMEONE_ENDS) for w in words)
+    return any(w in _SOMEONE or w.removesuffix("s") in _SOMEONE or w.removesuffix("s").endswith(_SOMEONE_ENDS)
+               for w in words)
 
 
 def guard_candidates(reply: str, persona: PlayerCharacter,

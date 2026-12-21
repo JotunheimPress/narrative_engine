@@ -127,11 +127,12 @@ class HeldNpcs(ApiBase):
 class HeldSpeech(unittest.TestCase):
     """`narrator.without_held` on untagged speech (#16), with Mara held and Old Tom free, both present."""
 
-    def left(self, text, said="", pronouns=None):
+    def left(self, text, said="", pronouns=None, alone=False):
         st = WorldState(campaign_id="c")
         for mid, name, role, held in (("w", "Wren", "player", False), ("mara", "Mara Vell", "npc", True),
                                       ("tom", "Old Tom", "npc", False)):
-            st.cast[mid] = CastMember(id=mid, display_name=name, role=role, held=held, presence="present")
+            st.cast[mid] = CastMember(id=mid, display_name=name, role=role, held=held,
+                                      presence="absent" if alone and mid == "tom" else "present")
         segs = narrator.parse_segments(text, st, PlayerCharacter(name="Wren"))
         return [s["text"] for s in narrator.without_held(st, segs, said, pronouns)[0]]
 
@@ -158,6 +159,30 @@ class HeldSpeech(unittest.TestCase):
             with self.subTest(text=text, said=said):
                 self.assertEqual(self.left(text, said, pronouns), text.split("\n\n"))
         self.assertEqual(self.left('They look at Wren. "No."', "I look to Mara.", {"mara": "they/them"}), [])
+
+    def test_passers_by_keep_their_speech_when_the_held_npc_is_alone(self):
+        """#18: with only the held NPC in the scene, everyone's untagged speech was taken for theirs."""
+        crowd = 'The dock hands shake their heads. One says, "Wasn\'t there."'
+        she = {"mara": "she/her"}
+        for text, pronouns in (
+                (crowd, None), (crowd, she), (crowd + '\n\n"Nor me."', she),
+                ('The innkeeper frowns. "No," he says.', None),
+                ('The guards look round. She spits. "No."', None),
+                ('A guard steps up.\n\nHe looks at Wren. "Move."', None),
+                ('A guard steps up.\n\nHe looks at Wren. "Move."', she)):
+            with self.subTest(text=text, pronouns=pronouns):
+                self.assertEqual(self.left(text, "I look to Mara.", pronouns, alone=True), text.split("\n\n"))
+        self.assertEqual(self.left('[Mara Vell] "Late."\n\n' + crowd, alone=True), [crowd])
+
+    def test_the_held_npc_alone_still_gets_no_lines(self):
+        line = 'She looks at Wren. "You didn\'t see it?"'
+        for text in (line, '"Late again."', '"Sit," she says. "Tea?"', 'Wren waits.\n\n' + line,
+                     'The bell stops. She turns. "Well?"', 'Mara looks at Wren. "Well?"',
+                     '[Mara Vell] "Late."\n\n"And soaked, too."'):
+            with self.subTest(text=text):
+                self.assertEqual([x for x in self.left(text, alone=True) if '"' in x], [])
+        crowd = 'The dock hands shake their heads. One says, "Wasn\'t there."'
+        self.assertEqual(self.left(crowd + "\n\n" + line, "", {"mara": "she/her"}, alone=True), [crowd])
 
     def test_what_they_do_in_prose_stays(self):
         """MYTHWARDEN_GM_PLAN.md Q-2, the owner's answer."""
