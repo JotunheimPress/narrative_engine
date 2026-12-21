@@ -398,23 +398,48 @@ _CALLED_END = re.compile(r"[,.;:!?(\n\u2014]|\s-\s|\b(?:who|whose|that|which|of|
 
 def called(description: str) -> str:
     """The one word a description opens by calling someone: "The harbour's lamplighter. Blunt, tired." ->
-    "lamplighter", "Mara is a retired guard captain of the watch" -> "captain". "" unless it's a word for
-    a person, or ends a short opening phrase ("A harbour thief")."""
+    "lamplighter", "Mara is the harbour's night watchman" -> "watchman". "" unless it's a person-like word
+    ("ferryman"), or ends a short opening phrase ("A harbour thief") that a comma doesn't cut short ("A quiet,
+    watchful woman"). Never a word as common as "guard" or "woman" (guard._SOMEONE): an extra brought in an
+    earlier turn may be called that, and losing their lines is worse."""
     text = re.sub(r"^[^.,;:!?\n]{0,60}?\b(?:is|was)\s+(?=(?:an?|the)\b)", "", (description or "").strip(), flags=re.I)
-    words = re.findall(r"[^\W\d_]+(?:['\u2019-][^\W\d_]+)*", _CALLED_END.split(text, maxsplit=1)[0])
-    phrase = 2 <= len(words) <= 5 and words[0].lower() in ("a", "an", "the")
-    return words[-1].lower() if words and (phrase or guard.names_someone(words[-1])) else ""
+    head = _CALLED_END.split(text, maxsplit=1)
+    words = re.findall(r"[^\W\d_]+(?:['\u2019-][^\W\d_]+)*", head[0])
+    if not words:
+        return ""
+    word = words[-1].lower()
+    cut_by_comma = len(head) > 1 and text[len(head[0]):].lstrip().startswith(",")
+    phrase = 2 <= len(words) <= 5 and words[0].lower() in ("a", "an", "the") and not cut_by_comma
+    if word in guard._SOMEONE or not (phrase or guard.names_someone(word)):
+        return ""
+    return word
+
+
+def _plurals(word: str) -> List[str]:
+    """Ways to write more than one of them: lamplighters, watchmen, thieves, ladies."""
+    out = [word + "s", word + "es"]
+    if word.endswith("man"):
+        out.append(word[:-3] + "men")
+    if word.endswith("f"):
+        out.append(word[:-1] + "ves")
+    if word.endswith("fe"):
+        out.append(word[:-2] + "ves")
+    if word.endswith("y"):
+        out.append(word[:-1] + "ies")
+    return out
 
 
 def _calls(word: str, segments: List[dict]) -> Optional[re.Pattern]:
     """What finds "The lamplighter" opening a paragraph, unless the turn has another one of them ("a
-    lamplighter", "the other lamplighter", "lamplighters")."""
+    lamplighter", "the other lamplighter", "lamplighters"). Only before any speech in the paragraph: in '"I saw
+    it." The lamplighter shrugs.' the quote may be someone else's."""
     w = re.escape(word)
+    many = "|".join(re.escape(p) for p in _plurals(word))
     other = re.compile(rf"\b(?:an?|another|other|one|two|three|some|several|first|second|third)\s+(?:[\w-]+\s+)?{w}\b"
-                       rf"|\b{w}s\b", re.I)
+                       rf"|\b(?:{many})\b", re.I)
     if not word or any(other.search(s["text"]) for s in segments):
         return None
-    return re.compile(rf"^\W*the {w}\b", re.I)
+    return re.compile(rf"^[\s*_]*the {w}\b", re.I)
 
 
 # Another sentence's subject may be someone else: 'The lamplighter turns. The dock hand spits. "No."'
@@ -454,9 +479,10 @@ def _held_speech(state: WorldState, segments: List[dict], held: set, said: str, 
     calls = {m: _calls(words.get(m, ""), segments) for m in here
              if m in held and [words.get(x) for x in here].count(words.get(m)) == 1}
 
-    def by_word(outside: str) -> str:
+    def by_word(text: str) -> str:
+        outside = _SPEECH.sub(" ", text)
         for m, pattern in calls.items():
-            if pattern is not None and pattern.search(outside):
+            if pattern is not None and pattern.search(text):
                 rest = re.sub(rf"\bthe {re.escape(words[m])}\b", "they", outside, flags=re.I)
                 rest = _OWN_VOICE.sub(" ", rest)
                 if not guard.names_someone(rest) and not _ANOTHER_OPENS.search(rest) and all(
@@ -471,7 +497,7 @@ def _held_speech(state: WorldState, segments: List[dict], held: set, said: str, 
         outside = _SPEECH.sub(" ", s["text"])
         if s.get("speaker"):
             mid = s.get("member_id") if s.get("member_id") != "player" else ""
-            held_one = by_word(outside) if mid and mid not in held and _SPEECH.search(s["text"]) else ""
+            held_one = by_word(s["text"]) if mid and mid not in held and _SPEECH.search(s["text"]) else ""
             if held_one and not cast_mod.named_in(state, mid, outside):
                 out.add(i)                        # carried on from the last speaker, or mis-tagged
                 mid = held_one
@@ -482,8 +508,8 @@ def _held_speech(state: WorldState, segments: List[dict], held: set, said: str, 
         if not _SPEECH.search(s["text"]):
             if named:
                 last, stranger = only(named), False
-            elif by_word(outside):
-                last, stranger = by_word(outside), False
+            elif by_word(s["text"]):
+                last, stranger = by_word(s["text"]), False
             elif guard.names_someone(outside):
                 last, stranger = "", True         # the next "she" may be them
             elif everyone:
@@ -491,8 +517,8 @@ def _held_speech(state: WorldState, segments: List[dict], held: set, said: str, 
             continue
         by = _attributed(s["text"], state, sorted(held))
         who = last or alone
-        if not by and not named and by_word(outside):
-            by = [by_word(outside)]
+        if not by and not named and by_word(s["text"]):
+            by = [by_word(s["text"])]
         if not by and not named and who in held:
             led = _PRONOUN_OPENS.search(outside)
             if led and not guard.names_someone(outside[:led.start(1)]):

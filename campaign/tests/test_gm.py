@@ -217,7 +217,7 @@ class HeldSpeech(unittest.TestCase):
         """Real replies: after her own tagged line, 'The lamplighter's voice drops lower. "…"' was kept."""
         mara, she = {"mara": "lamplighter", "tom": "ferryman"}, {"mara": "she/her"}
         for text in ('[Mara Vell] "The truth?"\n\nThe lamplighter\'s voice drops lower. "A boat didn\'t come back."',
-                     '"Signal from the ferry." The lamplighter squints. She adjusts her lantern. "He\'ll dock soon."',
+                     'The lamplighter squints. "Signal from the ferry." She adjusts her lantern. "He\'ll dock soon."',
                      'The lamplighter looks up.\n\nShe sighs. "Well?"'):
             for alone in (False, True):
                 with self.subTest(text=text, alone=alone):
@@ -235,16 +235,25 @@ class HeldSpeech(unittest.TestCase):
                      'The lamplighters shrug. "No."',
                      'The lamplighter shrugs. He spits. "No."',
                      'The ferryman nods. "I saw it."',
+                     'Two lamplighters stand by the gate.\n\nThe lamplighter nods. "No."',
                      'The lamplighter and a guard look round. "No."'):
             with self.subTest(text=text):
                 self.assertEqual(self.left(text, "", she, False, mara), text.split("\n\n"))
-        line = 'The guard shrugs. "No."'                      # two in the scene are called that: nobody's
-        self.assertEqual(self.left(line, "", she, False, {"mara": "guard", "tom": "guard"}), [line])
+        for text in ('[Old Tom] "I saw it." The lamplighter shrugs.',    # the quote comes first: may be Tom's
+                     '[Old Tom] "I saw it."\n\n"Aye." The lamplighter frowns.'):
+            with self.subTest(text=text):
+                self.assertEqual(self.left(text, "", she, False, mara), text.replace("[Old Tom] ", "").split("\n\n"))
+        line = 'The ferryman shrugs. "No."'                   # two in the scene are called that: nobody's
+        self.assertEqual(self.left(line, "", she, False, {"mara": "ferryman", "tom": "ferryman"}), [line])
+        line = 'Two watchmen stand by the gate.\n\nThe watchman nods. "No."'
+        self.assertEqual(self.left(line, "", she, False, {"mara": "watchman"}), line.split("\n\n"))
 
     def test_what_a_description_calls_them(self):
         for text, word in (("The harbour's lamplighter. Blunt, tired, watchful.", "lamplighter"),
-                           ("Mara is a retired guard captain of the watch.", "captain"),
-                           ("Innkeeper, sixty.", "innkeeper"), ("A harbour thief who trusts no one", "thief"),
+                           ("Mara is the harbour's night watchman of the docks.", "watchman"),
+                           ("Ferryman, sixty.", "ferryman"), ("A harbour thief who trusts no one", "thief"),
+                           ("A guard at the north gate.", ""), ("Innkeeper, sixty.", ""),  # too common: extras
+                           ("Old, grumpy, kind.", ""), ("A quiet, watchful woman.", ""), ("Young and sharp.", ""),
                            ("Blunt, tired, watchful.", ""), ("She has grey eyes.", ""), ("", "")):
             with self.subTest(text=text):
                 self.assertEqual(narrator.called(text), word)
