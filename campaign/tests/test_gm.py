@@ -8,7 +8,9 @@ from __future__ import annotations
 import json
 import unittest
 
+from campaign import narrator
 from campaign.files import open_tenant
+from campaign.models import CastMember, PlayerCharacter, WorldState
 from campaign.narrator import system_text
 from campaign.tests.test_api import ApiBase, events
 
@@ -94,6 +96,19 @@ class HeldNpcs(ApiBase):
         done = events(self.post(f"/campaigns/{cid}/turn", {"input": "I wave."}, 200).text)[-1][1]
         self.assertEqual([s["member_id"] for s in done["segments"]], [mara["id"]])
 
+    def test_a_held_npcs_untagged_speech_goes_when_it_names_the_player(self):
+        """#16: 'She looks at Wren. "…"' was kept when anyone but the held NPC was in the scene too."""
+        cid, mara, tom, *_ = self.start()
+        self.post(f"/campaigns/{cid}/narration", {"segments": [{"member_id": tom["id"], "text": '"Evening."'}]}, 200)
+        self.cast(cid, mara["id"], "hold")
+        self.model.tokens = ['She looks at Wren. "You didn\'t see it?"\n\nThe sailors shake their heads. One says, '
+                             '"Wasn\'t there."\n\n[Old Tom] "Something\'s wrong down there."']
+        done = events(self.post(f"/campaigns/{cid}/turn", {"input": "I ask the sailors, and look to Mara."},
+                                200).text)[-1][1]
+        self.assertEqual([s["text"] for s in done["segments"]],
+                         ['The sailors shake their heads. One says, "Wasn\'t there."', '"Something\'s wrong down there."'])
+        self.assertTrue(done["tidied"])
+
     def test_the_player_cant_be_held_and_a_turn_of_only_held_lines_is_empty(self):
         cid, mara, *_ = self.start()
         pid = open_tenant(self.root, "local").campaigns.load_state(cid).player().id
@@ -107,6 +122,47 @@ class HeldNpcs(ApiBase):
         done = self.post(f"/campaigns/{cid}/narration",
                          {"segments": [{"member_id": mara["id"], "text": '"Late again."'}]}, 200).json()
         self.assertEqual([s["member_id"] for s in done["segments"]], [mara["id"]])
+
+
+class HeldSpeech(unittest.TestCase):
+    """`narrator.without_held` on untagged speech (#16), with Mara held and Old Tom free, both present."""
+
+    def left(self, text, said="", pronouns=None):
+        st = WorldState(campaign_id="c")
+        for mid, name, role, held in (("w", "Wren", "player", False), ("mara", "Mara Vell", "npc", True),
+                                      ("tom", "Old Tom", "npc", False)):
+            st.cast[mid] = CastMember(id=mid, display_name=name, role=role, held=held, presence="present")
+        segs = narrator.parse_segments(text, st, PlayerCharacter(name="Wren"))
+        return [s["text"] for s in narrator.without_held(st, segs, said, pronouns)[0]]
+
+    def test_speech_that_is_plainly_theirs_goes(self):
+        line = 'She looks at Wren. "You didn\'t see it?"'
+        self.assertEqual(self.left("[Mara Vell] \"Late.\"\n\n" + line), [])
+        self.assertEqual(self.left("Mara sets down her lantern.\n\n" + line), ["Mara sets down her lantern."])
+        self.assertEqual(self.left(line, said="I look to Mara."), [])
+        self.assertEqual(self.left(line + '\n\n"Answer me."', said="I look to Mara."), [])
+        self.assertEqual(self.left('"You\'re late," says Mara, and Old Tom looks at Wren.'), [])
+
+    def test_speech_that_may_be_someone_elses_stays(self):
+        line = 'She looks at Wren. "You didn\'t see it?"'
+        for text, said, pronouns in (
+                (line, "", None),                                                    # nobody in view
+                (line, "I look to Old Tom.", None),
+                (line, "I look to Mara and Old Tom.", None),
+                (line, "I look to Mara.", {"mara": "he/him"}),
+                ('They look at Wren. "No."', "I look to Mara.", None),
+                ('The sailors look at Wren. "No."', "I look to Mara.", None),
+                ('A guard steps up to Wren.\n\n' + line, "I look to Mara.", None),
+                ('Wren waits.\n\n' + line, "I look to Mara.", None),
+                ('The sailors look at Wren. "No."\n\n' + line, "I look to Mara.", None)):
+            with self.subTest(text=text, said=said):
+                self.assertEqual(self.left(text, said, pronouns), text.split("\n\n"))
+        self.assertEqual(self.left('They look at Wren. "No."', "I look to Mara.", {"mara": "they/them"}), [])
+
+    def test_what_they_do_in_prose_stays(self):
+        """MYTHWARDEN_GM_PLAN.md Q-2, the owner's answer."""
+        text = "Her hand moves to one of the lanterns. She looks at Wren."
+        self.assertEqual(self.left(text, said="I look to Mara."), [text])
 
 
 if __name__ == "__main__":

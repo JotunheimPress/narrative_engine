@@ -117,6 +117,7 @@ The specs' open points are answered by D-5, D-7, D-10 and D-11; #32's by the own
   **Answered 2026-12-08 (owner): later, as its own issue: #45.**
 - **Q-2 (owner): should a held NPC's actions in plain prose be caught?** In S-8 the narrator never gave a held Mara a tagged line, but wrote her actions in untagged prose ("Her hand moves to one of the lanterns"). Code only drops tagged lines (D-8); catching prose would need a model call per turn, like the guard makes for the player's character. Proposed: leave it, since the GM approves drafts and can edit such a line out, and file an issue if Mythwarden's play shows it matters. Nothing in this plan waits on it.
   **Answered 2026-12-08 (owner): leave it.**
+  - 2026-12-21 (#16): this is about actions only. Untagged *speech* that is plainly a held NPC's is taken out in code (`narrator._held_speech`), with no model call; speech that could be someone else's stays.
 
 ## Steps
 

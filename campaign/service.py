@@ -866,7 +866,9 @@ async def generate(tenant: Tenant, model: Model, campaign_id: str, input_text: s
     else:
         segments, tidied = await guard.guard_segments(model, segments, p.player, action=scene.player_input,
                                                       state=p.state, judge=p.campaign.options.guard)
-    segments, dropped = narrator.without_held(p.state, segments)      # the GM voices them (#34)
+    segments, dropped = narrator.without_held(                        # the GM voices them (#34)
+        p.state, segments, scene.player_input,
+        {m.id: p.templates[m.template_id].pronouns for m in p.state.cast.values() if m.template_id in p.templates})
     tidied = tidied or dropped or kept_to_voice
     if not segments:
         yield {"error": EMPTY_NARRATION}
