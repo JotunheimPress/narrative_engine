@@ -394,43 +394,56 @@ def held_names(state: WorldState, shown) -> List[str]:
 
 
 def _held_speech(state: WorldState, segments: List[dict], held: set, said: str, pronouns: Dict[str, str]) -> set:
-    """Which untagged paragraphs (by index) are speech of someone the GM voices, where `_carry_speakers`
-    left them nobody's: it forgets who was speaking at any line that names the player, so 'She looks at Wren.
-    "You didn't see it?"' stayed when anyone else was in the scene (#16). Theirs when:
+    """Which untagged paragraphs (by index) are speech of someone the GM voices. `_carry_speakers` tags such
+    speech only when it names them, and leaves the rest to this. Theirs when:
       - the narration names them as speaking the quote ('"Late," says Mara'), or
-      - it opens with a pronoun that can be theirs (or is only the quote), names nobody but the player, and
-        they were the last person tagged or named, starting from the one the player's action `said` names.
-    Naming several people, an unnamed person ("a guard") or someone else's speech leaves nobody in view, and
-    then the paragraph stays: losing another character's line is worse. Prose without speech always stays
-    (MYTHWARDEN_GM_PLAN.md Q-2). `pronouns` is what is known of them, by member id."""
+      - it names nobody but the player, is only the quote or has a sentence opening with a pronoun that can be
+        theirs, and they are the one in view: the last person tagged or named, starting from the one the
+        player's action `said` names (#16: 'She looks at Wren. "You didn't see it?"'), else the only
+        character in the scene.
+    Naming several people, an unnamed person ("a guard") or someone else's speech leaves nobody in view. The
+    only character in the scene is then theirs again just by a pronoun known to be theirs. Anything else stays:
+    losing another character's line is worse, passers-by too ('The dock hands shake their heads. One says,
+    "No."', #18). Prose without speech always stays (MYTHWARDEN_GM_PLAN.md Q-2). `pronouns` is what is known of
+    them, by member id."""
     player = state.player()
     pid = player.id if player else ""
+    here = [m for m in state.present() if m != pid]
+    alone = here[0] if len(here) == 1 else ""
 
     def only(ids: List[str]) -> str:
         ids = [m for m in ids if m != pid]
         return ids[0] if len(ids) == 1 else ""
 
-    last = only(cast_mod.mentioned(state, said))
+    last = only([m for m in cast_mod.mentioned(state, said) if m in here])
+    stranger = False                              # someone outside the cast acted or spoke last
     out = set()
     for i, s in enumerate(segments):
         if s.get("speaker"):
-            last = s.get("member_id") if s.get("member_id") != "player" else ""
+            last, stranger = (s.get("member_id") if s.get("member_id") != "player" else ""), False
             continue
         outside = _SPEECH.sub(" ", s["text"])
         everyone = cast_mod.mentioned(state, outside)
         named = [m for m in everyone if m != pid]
         if not _SPEECH.search(s["text"]):
             if named:
-                last = only(named)
-            elif everyone or guard.names_someone(outside):
-                last = ""                         # about the player, or a stranger: the next "she" may be them
+                last, stranger = only(named), False
+            elif guard.names_someone(outside):
+                last, stranger = "", True         # the next "she" may be them
+            elif everyone:
+                last = ""                         # about the player: the next line may be theirs
             continue
         by = _attributed(s["text"], state, sorted(held))
-        if not by and not named and last in held:
-            led = _PRONOUN_LED.match(outside)
-            if _fits(led.group(1), pronouns.get(last, "")) if led else not re.search(r"\w", outside):
-                by = [last]
-        last = by[0] if by else ""
+        who = last or alone
+        if not by and not named and who in held:
+            led = _PRONOUN_OPENS.search(outside)
+            if led and not guard.names_someone(outside[:led.start(1)]):
+                known = pronouns.get(who, "")
+                if _fits(led.group(1), known) and (known or not stranger):
+                    by = [who]
+            elif not re.search(r"\w", outside) and not stranger:
+                by = [who]
+        last, stranger = (by[0] if by else ""), not by and not named
         if by:
             out.add(i)
     return out
@@ -831,6 +844,9 @@ def parse_segments(text: str, state: WorldState, pc: PlayerCharacter) -> List[di
 _SPEECH = re.compile(r'["\u201c][^"\u201c\u201d]{3,}["\u201d]')
 _PRONOUN_LED = re.compile(r"^\W*(he|she|they|his|her|their)\b", re.I)
 
+# The same, opening any sentence: 'The bell stops. She turns. "Well?"'
+_PRONOUN_OPENS = re.compile(r"(?:^|[.!?\u2026])\W*\b(he|she|they|his|her|their)\b", re.I)
+
 
 # Who the narration says is speaking, right beside the quote (#168): '"…" Harry's tone is…', '"…" Harry
 # says', '"…," says Harry.', 'Harry says, "…"'. Anywhere else ("he asks Harry", "Harry says nothing",
@@ -894,6 +910,7 @@ def _carry_speakers(segs: List[dict], state: WorldState) -> List[dict]:
       - nobody named: the character most recently tagged or named (a narration paragraph
         naming exactly one character makes them the likely speaker; naming several, nobody)
       - no clue at all: the only character in the scene, if there is just one
+    The last two don't tag someone the GM voices, whose lines are removed: `_held_speech` decides those.
     The player's character is never given a line."""
     player = state.player()
     pid = player.id if player else ""
@@ -920,6 +937,9 @@ def _carry_speakers(segs: List[dict], state: WorldState) -> List[dict]:
             who = current               # '"Weird things?" He glances at Catherine': he, not her
         if who is None and not named:
             who = current or (here[0] if len(here) == 1 else None)
+            if who and who in state.cast and state.cast[who].held:
+                current = who           # a held NPC's tag removes the line: `_held_speech` looks closer (#18)
+                continue
         if who and who in state.cast:
             s["speaker"], s["member_id"] = state.cast[who].display_name, who
             current = who
