@@ -222,6 +222,13 @@ class HeldSpeech(unittest.TestCase):
             for alone in (False, True):
                 with self.subTest(text=text, alone=alone):
                     self.assertEqual([x for x in self.left(text, "", she, alone, mara) if '"' in x], [])
+        for text in ('[Old Tom] "I saw it."\n\nThe lamplighter shrugs. "No."',
+                     '[Old Tom] The lamplighter shrugs. "No."'):
+            with self.subTest(text=text):
+                self.assertEqual(self.left(text, "", she, False, mara), ['"I saw it."'] if "\n" in text else [])
+        for text in ('[Old Tom] The lamplighter shrugs. Tom says, "No."', '[Old Tom] The lamplighter shrugs.'):
+            with self.subTest(text=text):
+                self.assertEqual(len(self.left(text, "", she, False, mara)), 1)
         for text in ('The dock hand looks at the lamplighter. "No."',
                      'The lamplighter turns. The dock hand spits. "No."',
                      'A second lamplighter waits.\n\nThe lamplighter shrugs. "No."',

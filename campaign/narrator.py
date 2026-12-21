@@ -435,7 +435,8 @@ def _held_speech(state: WorldState, segments: List[dict], held: set, said: str, 
         player's action `said` names (#16: 'She looks at Wren. "You didn't see it?"'), else the only
         character in the scene.
       - it opens with what their description calls them and has nobody else in it ('The lamplighter's voice
-        drops. "And this morning …"').
+        drops. "And this morning …"'), also when it went to the last speaker or was tagged for someone the
+        paragraph doesn't name ('[Old Tom] "I saw it."' then 'The lamplighter shrugs. "No."').
     Naming several people, an unnamed person ("a guard") or someone else's speech leaves nobody in view. The
     only character in the scene is then theirs again just by a pronoun known to be theirs. Anything else stays:
     losing another character's line is worse, passers-by too ('The dock hands shake their heads. One says,
@@ -467,10 +468,15 @@ def _held_speech(state: WorldState, segments: List[dict], held: set, said: str, 
     stranger = False                              # someone outside the cast acted or spoke last
     out = set()
     for i, s in enumerate(segments):
-        if s.get("speaker"):
-            last, stranger = (s.get("member_id") if s.get("member_id") != "player" else ""), False
-            continue
         outside = _SPEECH.sub(" ", s["text"])
+        if s.get("speaker"):
+            mid = s.get("member_id") if s.get("member_id") != "player" else ""
+            held_one = by_word(outside) if mid and mid not in held and _SPEECH.search(s["text"]) else ""
+            if held_one and not cast_mod.named_in(state, mid, outside):
+                out.add(i)                        # carried on from the last speaker, or mis-tagged
+                mid = held_one
+            last, stranger = mid, False
+            continue
         everyone = cast_mod.mentioned(state, outside)
         named = [m for m in everyone if m != pid]
         if not _SPEECH.search(s["text"]):
