@@ -155,6 +155,12 @@ def _quiet(prose: str) -> bool:
     return not any(w[0].isupper() for w in words[1:] if w != "I")
 
 
+def names_someone(prose: str) -> bool:
+    """Whether the prose has a person word in it ("a guard", "the ferryman")."""
+    words = [re.sub(r"['\u2019]s?$", "", w).lower() for w in re.findall(r"[A-Za-z'\u2019-]+", prose)]
+    return any(w in _SOMEONE or w.endswith(_SOMEONE_ENDS) for w in words)
+
+
 def guard_candidates(reply: str, persona: PlayerCharacter,
                      writer_pronouns: str = NARRATOR_PRONOUNS, action: str = "",
                      carry: bool = True) -> List[int]:

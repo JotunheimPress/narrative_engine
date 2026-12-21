@@ -28,7 +28,7 @@ from typing import Dict, List, Optional
 
 from muninn import context
 
-from campaign import recall, scene_habits, scene_limits
+from campaign import guard, recall, scene_habits, scene_limits
 from campaign import cast as cast_mod
 from campaign import knowledge, memory
 from campaign.models import (CastMember, Event, LoreEntry, PlayerCharacter, Scenario, Template, World,
@@ -393,14 +393,70 @@ def held_names(state: WorldState, shown) -> List[str]:
     return [state.cast[mid].display_name for mid in shown if state.cast[mid].held]
 
 
-def without_held(state: WorldState, segments: List[dict]) -> tuple[List[dict], bool]:
-    """The narration without the lines it gave someone the GM voices (#34): tagged, or carried
-    over to them untagged. Returns the segments left and whether any went."""
+def _held_speech(state: WorldState, segments: List[dict], held: set, said: str, pronouns: Dict[str, str]) -> set:
+    """Which untagged paragraphs (by index) are speech of someone the GM voices, where `_carry_speakers`
+    left them nobody's: it forgets who was speaking at any line that names the player, so 'She looks at Wren.
+    "You didn't see it?"' stayed when anyone else was in the scene (#16). Theirs when:
+      - the narration names them as speaking the quote ('"Late," says Mara'), or
+      - it opens with a pronoun that can be theirs (or is only the quote), names nobody but the player, and
+        they were the last person tagged or named, starting from the one the player's action `said` names.
+    Naming several people, an unnamed person ("a guard") or someone else's speech leaves nobody in view, and
+    then the paragraph stays: losing another character's line is worse. Prose without speech always stays
+    (MYTHWARDEN_GM_PLAN.md Q-2). `pronouns` is what is known of them, by member id."""
+    player = state.player()
+    pid = player.id if player else ""
+
+    def only(ids: List[str]) -> str:
+        ids = [m for m in ids if m != pid]
+        return ids[0] if len(ids) == 1 else ""
+
+    last = only(cast_mod.mentioned(state, said))
+    out = set()
+    for i, s in enumerate(segments):
+        if s.get("speaker"):
+            last = s.get("member_id") if s.get("member_id") != "player" else ""
+            continue
+        outside = _SPEECH.sub(" ", s["text"])
+        everyone = cast_mod.mentioned(state, outside)
+        named = [m for m in everyone if m != pid]
+        if not _SPEECH.search(s["text"]):
+            if named:
+                last = only(named)
+            elif everyone or guard.names_someone(outside):
+                last = ""                         # about the player, or a stranger: the next "she" may be them
+            continue
+        by = _attributed(s["text"], state, sorted(held))
+        if not by and not named and last in held:
+            led = _PRONOUN_LED.match(outside)
+            if _fits(led.group(1), pronouns.get(last, "")) if led else not re.search(r"\w", outside):
+                by = [last]
+        last = by[0] if by else ""
+        if by:
+            out.add(i)
+    return out
+
+
+def _fits(word: str, pronouns: str) -> bool:
+    """Whether a pronoun can be someone's. With theirs unknown, "they" is more often several people."""
+    sets = [{"he", "his"}, {"she", "her"}, {"they", "their"}]
+    word = word.lower()
+    known = set(re.findall(r"[a-z]+", (pronouns or "").lower()))
+    mine = [x for x in sets if x & known]
+    return any(word in x for x in mine) if mine else word not in sets[2]
+
+
+def without_held(state: WorldState, segments: List[dict], said: str = "",
+                 pronouns: Optional[Dict[str, str]] = None) -> tuple[List[dict], bool]:
+    """The narration without the lines it gave someone the GM voices (#34): tagged, carried over to them
+    untagged, or plainly theirs (`_held_speech`). `said` is the player's action. Returns the segments left
+    and whether any went."""
     held = {mid for mid, m in state.cast.items() if m.held}
     if not held:
         return segments, False
-    keep = [s for s in segments
-            if s.get("member_id") not in held and cast_mod.match(state, s.get("speaker") or "") not in held]
+    theirs = _held_speech(state, segments, held, said, pronouns or {})
+    keep = [s for i, s in enumerate(segments)
+            if i not in theirs and s.get("member_id") not in held
+            and cast_mod.match(state, s.get("speaker") or "") not in held]
     return keep, len(keep) != len(segments)
 
 
@@ -773,7 +829,7 @@ def parse_segments(text: str, state: WorldState, pc: PlayerCharacter) -> List[di
 
 
 _SPEECH = re.compile(r'["\u201c][^"\u201c\u201d]{3,}["\u201d]')
-_PRONOUN_LED = re.compile(r"^\W*(?:he|she|they|his|her|their)\b", re.I)
+_PRONOUN_LED = re.compile(r"^\W*(he|she|they|his|her|their)\b", re.I)
 
 
 # Who the narration says is speaking, right beside the quote (#168): '"…" Harry's tone is…', '"…" Harry
