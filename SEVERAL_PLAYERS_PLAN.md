@@ -370,6 +370,15 @@ Read on 2026-12-22 at `484f958`.
   - One real turn with two actions uses the GPU, so it needs the owner's OK.
 - Needs: S-10, Q-1
 - Ticket: #32
+- Partly done 2026-12-22, with the owner's yes, check still off:
+  - `stack db backup jotunheim` → `postgres/backups/jotunheim-20261222-095412.dump` (every narrative_engine table
+    listed in it);
+  - rollback image `localhost/narrative_engine:rollback-pre-members`;
+  - `./run-podman.sh --rebuild` from `feature/several-players`, with bifrost from `../bifrost`: healthy, schema at
+    0005, `campaign_members` empty, row counts unchanged (9 campaigns, 302 events, 146 records, 4 chats);
+  - all 9 campaigns answer 200, Whimsy's two among them; Whimsy and Mythwarden are healthy, and Mythwarden sees
+    narrative_engine.
+  Turning the check on (part 3) and the sign-in checks wait for Q-1. The tick waits too.
 
 ### [ ] S-12: Records
 - `README.md`, `openapi/v1.json`.
