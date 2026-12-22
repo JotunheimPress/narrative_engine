@@ -760,6 +760,7 @@ def merge(state: WorldState, member_id: str, into: str, *, event_id: str = "") -
         if key in seen:
             prev = next(x for x in knowledge if (x.character_id, x.fact_id) == key)
             prev.revealed_to_player = prev.revealed_to_player or k.revealed_to_player
+            prev.revealed_to = list(dict.fromkeys(prev.revealed_to + k.revealed_to))
             continue
         seen.add(key)
         knowledge.append(k)

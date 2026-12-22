@@ -892,7 +892,8 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
     chosen = select_lore(scene)
     notes, lore_out = [], []
     for e in chosen:
-        note = knowledge.annotation(e, state, member_templates(scene), player, names)
+        note = knowledge.annotation(e, state, member_templates(scene), player, names,
+                                    pcs(scene) if several(scene) else None)
         title = e.name or e.id
         notes.append((f"lore:{e.id}", _data(f"- {title}. {note}\n  {e.content.strip()}")))
         lore_out.append({"id": e.id, "name": title, "note": note})

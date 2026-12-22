@@ -134,8 +134,7 @@ def import_cast(tenant: Tenant, data: Any, *, player_id: str = "", world_id: str
                 continue
             for who in f.get("known_by") or []:
                 if who != "*" and mid(who) in cast:
-                    knowledge.append(CharacterKnowledge(character_id=mid(who), fact_id=str(f["id"]),
-                                                        revealed_to_player=mid(who) == player.id))
+                    knowledge.append(CharacterKnowledge(character_id=mid(who), fact_id=str(f["id"])))
         discovered = [str(f["id"]) for f in facts if isinstance(f, dict) and f.get("discovered") and f.get("id")]
 
         # --- state -------------------------------------------------------------------

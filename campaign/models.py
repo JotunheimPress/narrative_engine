@@ -490,7 +490,9 @@ class CharacterKnowledge(BaseModel):
     character_id: str                    # a cast member id
     fact_id: str
     event_id: str = ""                   # the event they learned it in ("" = from the start)
-    revealed_to_player: bool = False     # the player may see this record
+    revealed_to: List[str] = []          # player members who may see this record, besides its own (#7)
+    # Before #7: "the player may see this record". Read on load (knowledge.upgrade), never written again.
+    revealed_to_player: bool = Field(False, exclude=True)
 
 
 class SeedNote(BaseModel):
@@ -635,8 +637,11 @@ class WorldState(BaseModel):
     cast: Dict[str, CastMember] = {}
     flags: Dict[str, Any] = {}
     inventory: List[str] = []
-    discovered_secret_ids: List[str] = []
+    discovered_secret_ids: List[str] = []   # someone found it out (the narrator's record; D-9)
     undiscovered_secret_ids: List[str] = []
+    # 0: a state from before knowledge per character (#7), whose discoveries are its first player's. 1: each
+    # player character knows only what their own rows say. knowledge.upgrade turns 0 into 1 on load.
+    knowledge_version: int = 0
     edges: List[RelationshipEdge] = []
     knowledge: List[CharacterKnowledge] = []
     suggestions: List[PromotionSuggestion] = []
@@ -749,6 +754,7 @@ class CastChange(BaseModel):
     reason: str = ""
     into: str = ""
     toward: str = ""                     # `relation`: the player character's id, else the first one (#6)
+    fact_id: str = ""                    # `tell`: the lore entry a player character is told (#7)
     revision: Optional[int] = None
 
 

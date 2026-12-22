@@ -20,12 +20,12 @@ from pydantic import ValidationError
 
 from campaign import assist as assist_mod
 from campaign import cast as cast_mod
-from campaign import guard, narrator
+from campaign import guard, knowledge, narrator
 from campaign import memory as memory_mod
 from campaign import recall as recall_mod
 from campaign import scene_limits
 from campaign import state as state_mod
-from campaign.models import (Campaign, CampaignOptions, CampaignOptionsRequest, CastChange, CastMember, Draft, DraftChange, DriftRequest, Event, PlayerCharacter, Scenario, SceneChange,
+from campaign.models import (Campaign, CampaignOptions, CharacterKnowledge, CampaignOptionsRequest, CastChange, CastMember, Draft, DraftChange, DriftRequest, Event, PlayerCharacter, Scenario, SceneChange,
                              Template, World, WorldState)
 from campaign.ports import DRAFT_OPEN, Model, NotFound, Refused, RevisionClash, StoreUnavailable, Tenant
 from campaign.start import initial_state
@@ -93,6 +93,7 @@ def load(tenant: Tenant, campaign_id: str) -> Parts:
     if player is None:
         raise NotFound("this campaign's player character was deleted")
     players = {player.id: player}
+    knowledge.upgrade(state)                               # a state from before #7 (D-9)
     first = state.player()
     members = {player.id: first.id if first is not None else player.id}
     for pid in camp.player_ids[1:]:
@@ -242,6 +243,24 @@ def start(tenant: Tenant, world_id: str, player_id: str, scenario_id: str = "", 
     return load(tenant, camp.id)
 
 
+def _tell(tenant: Tenant, campaign_id: str, p: Parts, state: WorldState, m: CastMember, req: CastChange,
+          ev: Event, revision: int) -> dict:
+    """The GM tells a player character a fact (#7): they know it from now on, as if found out in play."""
+    if m.role != "player" or m.status != "active":
+        raise Refused("only a player character still in the campaign can be told a fact")
+    scene = narrator.CampaignScene(world=p.world, player=p.player, state=state, templates=p.templates,
+                                   events=[], player_input="", scenario=p.scenario)
+    entry = next((e for e in narrator.all_lore(scene) if e.id == req.fact_id), None) if req.fact_id else None
+    if entry is None:
+        raise NotFound("no such fact in this world")
+    if any(k.character_id == m.id and k.fact_id == entry.id for k in state.knowledge):
+        raise Refused(f"{m.display_name} already knows it")
+    state.knowledge.append(CharacterKnowledge(character_id=m.id, fact_id=entry.id, event_id=ev.id))
+    ev.payload = {"member_id": m.id, "action": "tell", "fact_id": entry.id, "name": m.display_name}
+    state = tenant.campaigns.commit(campaign_id, [ev], state, revision)
+    return {"member": state.cast[m.id].model_dump(), "revision": state.state_revision, "template_id": ""}
+
+
 def change_cast(tenant: Tenant, campaign_id: str, member_id: str, req: CastChange) -> dict:
     """Promote, demote, archive, pin, set presence, link a template, rename, note or merge a
     cast member. The caller's own call: nothing here comes from the model. The member keeps
@@ -257,6 +276,8 @@ def change_cast(tenant: Tenant, campaign_id: str, member_id: str, req: CastChang
     if m is None:
         raise NotFound("that character isn't in this campaign")
     ev = Event(type="cast_changed", source="player", participants=[member_id])
+    if req.action == "tell":
+        return _tell(tenant, campaign_id, p, state, m, req, ev, revision)
     if req.action == "merge":
         try:
             step = cast_mod.merge(state, member_id, req.into, event_id=ev.id)

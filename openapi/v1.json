@@ -191,6 +191,11 @@
             "title": "Create Template",
             "type": "boolean"
           },
+          "fact_id": {
+            "default": "",
+            "title": "Fact Id",
+            "type": "string"
+          },
           "into": {
             "default": "",
             "title": "Into",

@@ -114,6 +114,10 @@ def build_prompt(state: WorldState, persona: PlayerCharacter, turn_lines: List[s
         people.append(f"{m.display_name} ({where}{', new this scene' if m.tier == 'ephemeral' else ''})")
     known = set(state.discovered_secret_ids) | {k.fact_id for k in state.knowledge
                                                 if state.player() and k.character_id == state.player().id}
+    here = [m.id for m in state.players() if m.presence == "present"]
+    if len(state.players()) > 1:            # #7: new to any player character here is new
+        known = {e.id for e in candidates
+                 if all(knowledge.knows(e, state, mid) for mid in here)} if here else set()
     new_facts = [f"{e.id}: {e.name or e.id}" for e in candidates
                  if e.id not in known and e.visibility != "public"]
     facts = [f"{e.id}: {e.name or e.id}" for e in candidates]
@@ -442,22 +446,29 @@ def apply(state: WorldState, proposal: Optional[dict], *, persona: PlayerCharact
 
     by_id = {e.id: e for e in candidates}
     here = set(state.present()) | set(speakers)
+    # Who finds out what the turn shows: the player character, or every one of them in the scene (#7).
+    finders = [m.id for m in state.players() if m.presence == "present"] if len(state.players()) > 1 else [pid]
 
     for fid in _list(proposal, "found_out"):
         e = _fact(fid, by_id)
         if e is None:
             r.no({"found_out": fid}, "not one of this turn's facts")
-        elif knowledge.player_knows(e, state, persona, member_templates):
+        elif all(knowledge.knows(e, state, x, member_templates, persona if x == pid else None) for x in finders):
             r.no({"found_out": fid}, "the player already knows it")
         elif not (_secret_evidence(e, turn_text) if e.visibility != "public" else _evidence(e, turn_text)):
             r.no({"found_out": fid}, "the turn doesn't show it")
         else:
+            # Each player character here finds it out, and nobody else (#7, D-9).
+            new = [x for x in finders
+                   if not knowledge.knows(e, state, x, member_templates, persona if x == pid else None)]
             if fid not in state.discovered_secret_ids:
                 state.discovered_secret_ids.append(fid)
             state.undiscovered_secret_ids = [x for x in state.undiscovered_secret_ids if x != fid]
-            state.knowledge.append(CharacterKnowledge(character_id=pid, fact_id=fid, event_id=event_id,
-                                                      revealed_to_player=True))
-            r.accepted.append(f"{persona.name or 'the player'} found out: {e.name or fid}")
+            for x in new:
+                state.knowledge.append(CharacterKnowledge(character_id=x, fact_id=fid, event_id=event_id))
+            who_found = (persona.name or "the player") if new == [pid] else \
+                knowledge._joined([state.cast[x].display_name for x in new])
+            r.accepted.append(f"{who_found} found out: {e.name or fid}")
 
     for item in _list(proposal, "told"):
         if not isinstance(item, dict):
@@ -480,6 +491,7 @@ def apply(state: WorldState, proposal: Optional[dict], *, persona: PlayerCharact
         path = (knowers & (here | {pid})) - {mid}
         if pid in path and not knowledge.player_knows(e, state, persona, member_templates):
             path.discard(pid)
+        path |= {x for x in finders if x != mid and knowledge.knows(e, state, x, member_templates)}   # #7
         if not path:
             r.no(item, "nobody in the scene knew it to tell")
             continue

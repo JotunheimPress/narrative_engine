@@ -265,7 +265,7 @@ Read on 2026-12-22 at `484f958`.
 
 ### Part B: knowledge per character (#7)
 
-### [ ] S-7: Knowledge belongs to characters
+### [x] S-7: Knowledge belongs to characters
 - Files: `campaign/models.py` (`CharacterKnowledge`), `campaign/knowledge.py`, `campaign/state.py`
   (discoveries, D-9), `campaign/service.py` (load: old flags; a cast action to tell a player character a fact),
   `campaign/narrator.py` (the notes' annotations)
@@ -285,6 +285,7 @@ Read on 2026-12-22 at `484f958`.
   - The annotation golden lines for one player are unchanged.
 - Needs: S-5
 - Ticket: #28
+- Done 2026-12-22: `test_players` → 35 passed: a secret found out while Wren and Ana are there is theirs and not Bo's, with the narrator's note "Wren and Ana know it. Bo does not."; the GM tells Bo; an old state with `discovered_secret_ids` and `revealed_to_player` reads as before and upgrades to rows for its one player; `test_prompt_golden` (the one-player notes' lines among them) unchanged; whole suite passed in 8 parts. `test_state_memory`'s discovery row now has `revealed_to: []` in place of the flag (D-39).
 
 ### [ ] S-8: Every player route answers for one character
 - Files: `campaign/player_view.py`, `campaign/service.py` (`player_view`, `player_done`, assist, write,
@@ -442,3 +443,14 @@ Read on 2026-12-22 at `484f958`.
   takes player ids and maps them (`service.member_of`). Cost: two ids for one character in a branch. (Claude)
 - **D-35: a cast import makes a player character for every player member after the first**, named as in the
   file, and only the active ones play. (Claude)
+- **D-36: `WorldState.knowledge_version` says which reading a state needs.** 0 (every state before #7):
+  `discovered_secret_ids` and `revealed_to_player` belong to the first player, read so wherever the state is
+  read. `knowledge.upgrade` (in `service.load`) writes them as rows and sets 1, saved with the next commit; a
+  turn always composes on a loaded state, so a discovery never lands on a 0. Cost: one more field. (Claude)
+- **D-37: the GM tells a player character a fact as the cast action `tell` on that character's member**
+  (`POST …/cast/{member_id}` with `fact_id`), rather than `{fact_id, player_id}`: the cast route already names
+  the member. (Claude)
+- **D-38: with several players, the extraction's new facts are those not every player character here knows**,
+  and any of them who knows a fact can tell an NPC. (Claude)
+- **D-39: a discovery's row carries no reveal flag**: it is the finder's own row, which they always see. The
+  test that read the old flag now reads `revealed_to: []`. (Claude)

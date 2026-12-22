@@ -377,6 +377,82 @@ class SeveralCopied(PlayersBase):
                                                    "state_revision", "world"])
 
 
+class SeveralKnowing(PlayersBase):
+    """Knowledge belongs to characters (S-7)."""
+
+    def three(self):
+        from campaign.models import CastMember
+        from campaign.tests.test_state_memory import WREN, _state
+        st, templates = _state()
+        for pid, name, where in ((WREN.id, "Wren", "present"), ("ana", "Ana", "present"), ("bo", "Bo", "absent")):
+            st.cast[pid] = CastMember(id=pid, display_name=name, player_id=pid, tier="core", role="player",
+                                      presence=where)
+        st.knowledge_version = 1
+        return st, templates
+
+    def test_a_secret_found_out_is_theirs_who_are_there(self):
+        from campaign import knowledge
+        from campaign.tests.test_state_memory import LORE, _apply
+        st, ts = self.three()
+        r = _apply(st, ts, {"found_out": ["vault"]}, turn="Tom points at the vault door, deep under the lighthouse.")
+        self.assertEqual(r.accepted, ["Wren and Ana found out: The vault"])
+        vault = next(e for e in LORE if e.id == "vault")
+        self.assertEqual([knowledge.knows(vault, st, x) for x in ("wren", "ana", "bo")], [True, True, False])
+        self.assertIn("vault", st.discovered_secret_ids)                   # the narrator's record
+        self.assertEqual([k["fact_id"] for k in knowledge.view_for(st, "bo")["knowledge"]], [])
+        # The narrator's note says who of them knows it.
+        names = {m: x.display_name for m, x in st.cast.items()}
+        from campaign.models import PlayerCharacter
+        pcs = [PlayerCharacter(id=x, name=n) for x, n in (("wren", "Wren"), ("ana", "Ana"), ("bo", "Bo"))]
+        note = knowledge.annotation(vault, st, {}, pcs[0], names, pcs)
+        self.assertIn("Wren and Ana know it. Bo does not.", note)
+        self.assertIn("Not common knowledge", note)
+        self.assertIn("Bo can only find it out through play", note)
+        again = _apply(st, ts, {"found_out": ["vault"]}, turn="Tom points at the vault door, deep under the lighthouse.")
+        self.assertEqual(again.rejected[0]["reason"], "the player already knows it")
+
+    def test_the_gm_tells_bo(self):
+        cid, wren, (bo, cy), _ = self.started()
+        st = self.tenant().campaigns.load_state(cid)
+        secret = "debt"
+        r = self.post(f"/campaigns/{cid}/cast/{bo}", {"action": "tell", "fact_id": secret}, 200).json()
+        self.assertEqual(r["member"]["id"], bo)
+        st = self.tenant().campaigns.load_state(cid)
+        from campaign import knowledge
+        mine = [k.fact_id for k in st.knowledge if k.character_id == bo]
+        self.assertEqual(mine, [secret])
+        self.assertEqual(st.knowledge_version, 1)
+        self.assertEqual(self.post(f"/campaigns/{cid}/cast/{bo}", {"action": "tell", "fact_id": secret}, 400)
+                         .json()["detail"], "Bo already knows it")
+        self.post(f"/campaigns/{cid}/cast/{bo}", {"action": "tell", "fact_id": "nothing"}, 404)
+        mara = next(m for m, x in st.cast.items() if x.display_name == "Mara Vell")
+        self.post(f"/campaigns/{cid}/cast/{mara}", {"action": "tell", "fact_id": secret}, 400)
+        self.assertFalse(knowledge.knows(next(e for e in self.tenant().catalog.worlds.list()[0].lore if e.id == secret),
+                                         st, cy))
+
+    def test_an_old_state_gives_its_discoveries_to_its_one_player(self):
+        from campaign import knowledge
+        from campaign.models import WorldState
+        from campaign.tests.test_state_memory import LORE
+        old = WorldState.model_validate({
+            "cast": {"wren": {"id": "wren", "display_name": "Wren", "role": "player", "tier": "core"},
+                     "tom": {"id": "tom", "display_name": "Old Tom"}},
+            "discovered_secret_ids": ["vault"],
+            "knowledge": [{"character_id": "tom", "fact_id": "debt", "revealed_to_player": True}]})
+        vault = next(e for e in LORE if e.id == "vault")
+        self.assertTrue(knowledge.knows(vault, old, "wren"))                  # read as before, unsaved
+        self.assertEqual([k["fact_id"] for k in knowledge.view_for(old, "wren")["knowledge"]], ["debt"])
+        knowledge.upgrade(old)
+        self.assertEqual(old.knowledge_version, 1)
+        self.assertEqual([(k.character_id, k.fact_id, k.revealed_to) for k in old.knowledge],
+                         [("tom", "debt", ["wren"]), ("wren", "vault", [])])
+        self.assertTrue(knowledge.knows(vault, old, "wren"))
+        self.assertEqual([k["fact_id"] for k in knowledge.view_for(old, "wren")["knowledge"]], ["debt", "vault"])
+        self.assertNotIn("revealed_to_player", old.model_dump()["knowledge"][0])
+        knowledge.upgrade(old)                                               # once only
+        self.assertEqual(len(old.knowledge), 2)
+
+
 class SeveralInThePrompt(unittest.TestCase):
     """The narrator is told about every player character (S-3)."""
 
