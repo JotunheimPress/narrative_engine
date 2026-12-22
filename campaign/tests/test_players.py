@@ -323,6 +323,60 @@ class SeveralRemembered(PlayersBase):
         self.assertTrue(any("Bo: I do thing" in p for p in self.model.prompts))
 
 
+class SeveralCopied(PlayersBase):
+    """Branch, export and cast import with several players (S-6)."""
+
+    def test_a_branch_replacing_one_player(self):
+        cid, wren, (bo, cy), _ = self.started()
+        (bo2,) = self.players("Bo the Second")
+        r = self.post(f"/campaigns/{cid}/branch", {"revision": 1, "players": {bo: bo2}}, None)
+        self.assertIn(r.status_code, (200, 201), r.text)
+        new = r.json()["campaign"]["id"]
+        camp = self.tenant().campaigns.load_campaign(new)
+        self.assertEqual((camp.player_ids, camp.played_by), ([wren, bo2, cy], {bo: bo2}))
+        self.model.tokens = ["The bell rings."]
+        evs = self.turn(new, {"actions": [{"player_id": bo2, "text": "I ring the bell."}]})
+        self.assertEqual(evs[-1][0], "done", evs[-1])
+        acted = [e for e in self.tenant().campaigns.read_events(new) if e.type == "player_action"][-1]
+        self.assertEqual(acted.payload["actor"], bo)                        # the member Bo played
+        st = self.tenant().campaigns.load_state(new)
+        self.assertEqual(st.cast[bo].display_name, "Bo the Second")
+        self.assertIn("Bo the Second: I ring the bell.", "\n".join(m["content"] for m in self.model.prompts[-1][0]))
+        self.assertEqual(self.tenant().campaigns.load_campaign(cid).player_ids, [wren, bo, cy])   # untouched
+        # Bo the Second leaves the branch and comes back as the same member.
+        self.c.delete(f"{self.base}/campaigns/{new}/players/{bo2}")
+        self.assertEqual(self.post(f"/campaigns/{new}/players", {"player_id": bo2}, 200).json()["member"]["id"], bo)
+        # What is refused.
+        r = self.post(f"/campaigns/{cid}/branch", {"revision": 1, "players": {bo: cy}}, 400)
+        self.assertEqual(r.json()["detail"], "a player character can play only one part in a campaign")
+        self.post(f"/campaigns/{cid}/branch", {"revision": 1, "players": {"nobody": bo2}}, 404)
+        self.post(f"/campaigns/{cid}/branch", {"revision": 1, "players": {bo: "nobody"}}, 404)
+
+    def test_the_export_lists_every_persona_and_comes_back(self):
+        cid, wren, (bo, cy), _ = self.started()
+        out = self.c.get(f"{self.base}/campaigns/{cid}/export", params={"secrets": True}).json()
+        self.assertEqual(out["campaign"]["persona"], {"id": wren, "name": "Wren"})
+        self.assertEqual(out["campaign"]["personas"], [{"id": wren, "name": "Wren"}, {"id": bo, "name": "Bo"},
+                                                       {"id": cy, "name": "Cy"}])
+        got = self.post("/imports/whimsy-cast", out, 201).json()
+        camp = self.tenant().campaigns.load_campaign(got["campaign_id"])
+        self.assertEqual(len(camp.player_ids), 3)
+        self.assertNotIn(bo, camp.player_ids)
+        st = self.tenant().campaigns.load_state(camp.id)
+        names = [st.cast[x].display_name for x in camp.player_ids]
+        self.assertEqual(names, ["Wren", "Bo", "Cy"])
+        self.assertEqual([self.tenant().catalog.players.get(x).name for x in camp.player_ids[1:]], ["Bo", "Cy"])
+        self.assertTrue(all(st.cast[x].role == "player" and st.cast[x].player_id == x for x in camp.player_ids))
+
+    def test_a_one_player_export_is_as_before(self):
+        mara, tom, world, wren, sc = self.world()
+        cid = self.post("/campaigns", {"world_id": world["id"], "player_id": wren["id"], "scenario_id": sc["id"]},
+                        201).json()["campaign"]["id"]
+        out = self.c.get(f"{self.base}/campaigns/{cid}/export").json()
+        self.assertEqual(sorted(out["campaign"]), ["branched_from", "id", "name", "persona", "scenario",
+                                                   "state_revision", "world"])
+
+
 class SeveralInThePrompt(unittest.TestCase):
     """The narrator is told about every player character (S-3)."""
 

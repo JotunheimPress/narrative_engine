@@ -57,6 +57,16 @@ class Parts:
     scenario: Optional[Scenario]
     templates: Dict[str, Template]       # by template id: the world's cast and every linked one
     players: Dict[str, PlayerCharacter] = dataclasses.field(default_factory=dict)   # every one, first is `player`
+    members: Dict[str, str] = dataclasses.field(default_factory=dict)   # player id -> their member's id (#6)
+
+    def pcs(self) -> List[PlayerCharacter]:
+        """Every player character as the engine sees them: with their member's id (a branch's copy plays the
+        original's member, `Campaign.played_by`)."""
+        out = []
+        for pid, pc in self.players.items():
+            mid = self.members.get(pid, pid)
+            out.append(pc if mid == pc.id else pc.model_copy(update={"id": mid}))
+        return out
 
 
 PLAYERS_MAX = 8                          # SEVERAL_PLAYERS_PLAN.md D-4
@@ -83,15 +93,17 @@ def load(tenant: Tenant, campaign_id: str) -> Parts:
     if player is None:
         raise NotFound("this campaign's player character was deleted")
     players = {player.id: player}
+    first = state.player()
+    members = {player.id: first.id if first is not None else player.id}
     for pid in camp.player_ids[1:]:
-        m = state.player_member(pid)
+        m = state.player_member(member_of(camp, state, pid))
         if m is None or m.status != "active":
             continue                                       # left the campaign
         other = cat.players.get(pid)
         if other is None:
             raise NotFound("a player character in this campaign was deleted")
         m.display_name = other.name or m.display_name
-        players[pid] = other
+        players[pid], members[pid] = other, m.id
     scenario = cat.scenarios.get(camp.scenario_id) if camp.scenario_id else None
     templates = {}
     for tid in dict.fromkeys(world.cast + [m.template_id for m in state.cast.values() if m.template_id]):
@@ -102,7 +114,16 @@ def load(tenant: Tenant, campaign_id: str) -> Parts:
     if me is not None:
         me.display_name = player.name or me.display_name      # the name follows the player character
     cast_mod.fill_relations(state, templates, player)
-    return Parts(camp, state, world, player, scenario, templates, players)
+    return Parts(camp, state, world, player, scenario, templates, players, members)
+
+
+def member_of(camp: Campaign, state: WorldState, player_id: str) -> str:
+    """The member id a player character plays (#6): the first one's member, or the member `played_by` gives
+    them, else their own id."""
+    if player_id == camp.player_id:
+        first = state.player()
+        return first.id if first is not None else player_id
+    return next((mid for mid, pid in camp.played_by.items() if pid == player_id), player_id)
 
 
 def _player_member(pc: PlayerCharacter) -> CastMember:
@@ -259,7 +280,7 @@ def change_cast(tenant: Tenant, campaign_id: str, member_id: str, req: CastChang
     try:
         step = cast_mod.change(state, member_id, req.action, tier=req.tier, presence=req.presence,
                                template_id=template_id, text=req.text, reason=req.reason, event_id=ev.id,
-                               toward=req.toward)
+                               toward=member_of(p.campaign, state, req.toward) if req.toward else "")
     except cast_mod.CastError as exc:
         raise Refused(str(exc))
     ev.payload = {"member_id": member_id, "action": req.action, "from_tier": step.from_tier,
@@ -463,7 +484,7 @@ def for_voice(limits: scene_limits.TurnLimits, state: WorldState, voice: str) ->
 
 def _personas(p: Parts):
     """Who the guard keeps the narration off: the player character, or every one of them (#6)."""
-    return list(p.players.values()) if len(p.players) > 1 else p.player
+    return p.pcs() if len(p.players) > 1 else p.player
 
 
 def _own_actions(actions: Optional[List[dict]]) -> Optional[Dict[str, str]]:
@@ -509,19 +530,19 @@ def turn_actions(p: Parts, actions: List[dict], input_text: str = "") -> tuple[s
     out, note = [], ""
     for i, a in enumerate(actions):
         pid = a["player_id"]
-        m = p.state.player_member(pid)
+        m = p.state.player_member(member_of(p.campaign, p.state, pid))
         if pid not in p.campaign.player_ids or m is None or m.status != "active":
             raise NotFound(f"{pid} doesn't play in this campaign")
-        if pid not in here:
+        if m.id not in here:
             raise Refused(f"{m.display_name} isn't in the scene")
-        if any(x["actor"] == pid for x in out):
+        if any(x["actor"] == m.id for x in out):
             raise Refused(f"{m.display_name} has already acted this turn")
         text, n = narrator.split_ooc(a.get("text") or "")
         if i == len(actions) - 1:
             note = n
         elif n:
             text = (a.get("text") or "").strip()           # only the last action's note steers the turn
-        out.append({"actor": pid, "text": text.strip()[:narrator.PLAYER_INPUT_CHARS]})
+        out.append({"actor": m.id, "text": text.strip()[:narrator.PLAYER_INPUT_CHARS]})
     joined = action_lines(p.state, out) if len(p.campaign.player_ids) > 1 or len(out) > 1 else (out[0]["text"] if out else "")
     return joined + (f"\n(( {note} ))" if note else ""), out
 
@@ -541,7 +562,7 @@ def scene_for(p: Parts, tenant: Tenant, input_text: str, direction: str = "",
         player_input=(text.strip() or (retake.action if retake is not None else "")), scenario=p.scenario,
         direction=own, reply_length=p.campaign.options.reply_length,
         retake=retake.note if retake is not None else "",
-        players=list(p.players.values()) if len(p.players) > 1 else [],
+        players=p.pcs() if len(p.players) > 1 else [],
         actors=list(actors or ([a["actor"] for a in retake.actions] if retake is not None else [])))
     scene.found_lore = recall_mod.find_lore(tenant.campaigns, p.campaign.id, narrator.all_lore(scene),
                                             narrator.lore_queries(scene))
@@ -1805,7 +1826,8 @@ def add_player(tenant: Tenant, campaign_id: str, player_id: str, revision: Optio
         raise NotFound("player character not found")
     camp = p.campaign
     state = p.state.model_copy(deep=True)
-    m = state.cast.get(pc.id)
+    mid = member_of(camp, state, pc.id)                # a branch's copy comes back as the member it plays
+    m = state.cast.get(mid)
     if m is not None and m.role != "player":
         raise Refused(f"{pc.name or pc.id} can't play: the id is already in the cast")
     active = m is not None and m.status == "active"
@@ -1818,13 +1840,13 @@ def add_player(tenant: Tenant, campaign_id: str, player_id: str, revision: Optio
             state.cast[pc.id] = _player_member(pc)
         else:
             m.status, m.presence, m.display_name = "active", "present", pc.name or m.display_name
-        ev = Event(type="cast_changed", source="player", participants=[pc.id],
-                   payload={"member_id": pc.id, "action": "join", "name": pc.name or "Player"})
+        ev = Event(type="cast_changed", source="player", participants=[mid],
+                   payload={"member_id": mid, "action": "join", "name": pc.name or "Player"})
         state = tenant.campaigns.commit(campaign_id, [ev], state,
                                         p.state.state_revision if revision is None else revision)
     if pc.id not in camp.player_ids:
         tenant.campaigns.save_campaign(camp.model_copy(update={"player_ids": camp.player_ids + [pc.id]}))
-    return {"member": state.cast[pc.id].model_dump(), "revision": state.state_revision,
+    return {"member": state.cast[mid].model_dump(), "revision": state.state_revision,
             "player_ids": tenant.campaigns.load_campaign(campaign_id).player_ids}
 
 
@@ -1838,11 +1860,11 @@ def remove_player(tenant: Tenant, campaign_id: str, player_id: str, revision: Op
     if player_id not in camp.player_ids:
         raise NotFound("that player character doesn't play in this campaign")
     state = p.state.model_copy(deep=True)
-    m = state.player_member(player_id)
+    m = state.player_member(member_of(camp, state, player_id))
     if m is not None and m.status == "active":
         m.status, m.presence = "left", "absent"
-        ev = Event(type="cast_changed", source="player", participants=[player_id],
-                   payload={"member_id": player_id, "action": "leave", "name": m.display_name})
+        ev = Event(type="cast_changed", source="player", participants=[m.id],
+                   payload={"member_id": m.id, "action": "leave", "name": m.display_name})
         state = tenant.campaigns.commit(campaign_id, [ev], state,
                                         p.state.state_revision if revision is None else revision)
     tenant.campaigns.save_campaign(camp.model_copy(update={"player_ids": [x for x in camp.player_ids if x != player_id]}))
@@ -1850,13 +1872,16 @@ def remove_player(tenant: Tenant, campaign_id: str, player_id: str, revision: Op
 
 
 def branch(tenant: Tenant, campaign_id: str, revision: int, name: str = "", scenario_id: str = "",
-           player_id: str = "") -> Parts:
+           player_id: str = "", players: Optional[Dict[str, str]] = None) -> Parts:
     """A new campaign from this one's state at a revision: the same world, its own state from there
     on. It reads `scenario_id` and `player_id` when given (#34: a client's own copies, so the two
     campaigns don't share them), else the original's. The original is untouched.
 
     The cast is the original's at that revision, the player's member included: a given player
-    character is meant as the same character (a copy), and isn't renamed in the cast."""
+    character is meant as the same character (a copy), and isn't renamed in the cast.
+
+    `players` maps any of the campaign's player characters to the branch's own (#6); the copy plays the
+    original's member (`Campaign.played_by`)."""
     from campaign.ports import CampaignError
     p = load(tenant, campaign_id)
     if scenario_id:
@@ -1865,12 +1890,27 @@ def branch(tenant: Tenant, campaign_id: str, revision: int, name: str = "", scen
             raise NotFound("scenario not found")
         if sc.world_id and sc.world_id != p.campaign.world_id:
             raise Refused("that scenario is for another world")
-    if player_id and tenant.catalog.players.get(player_id) is None:
-        raise NotFound("player character not found")
-    new = Campaign(name=(name or "").strip()[:120] or f"{p.campaign.name} (branch)", project_id=tenant.project_id,
-                   world_id=p.campaign.world_id, scenario_id=scenario_id or p.campaign.scenario_id,
-                   player_id=player_id or p.campaign.player_id,
-                   player_ids=[player_id or p.campaign.player_id, *p.campaign.player_ids[1:]])
+    camp = p.campaign
+    swap = dict(players or {})
+    if player_id:
+        if swap.get(camp.player_id, player_id) != player_id:
+            raise Refused("player_id and players give the first player two copies")
+        swap[camp.player_id] = player_id
+    for old, now in swap.items():
+        if old not in camp.player_ids:
+            raise NotFound(f"{old} doesn't play in this campaign")
+        if not now or tenant.catalog.players.get(now) is None:
+            raise NotFound("player character not found")
+    ids = [swap.get(x, x) for x in camp.player_ids]
+    if len(set(ids)) != len(ids):
+        raise Refused("a player character can play only one part in a campaign")
+    played = {mid: pid for mid, pid in camp.played_by.items() if pid not in swap}
+    for old, now in swap.items():
+        if old != camp.player_id:                        # the first plays the first player member anyway
+            played[member_of(camp, p.state, old)] = now
+    new = Campaign(name=(name or "").strip()[:120] or f"{camp.name} (branch)", project_id=tenant.project_id,
+                   world_id=camp.world_id, scenario_id=scenario_id or camp.scenario_id,
+                   player_id=ids[0], player_ids=ids, played_by=played)
     try:
         tenant.campaigns.branch(campaign_id, revision, new)
     except CampaignError as exc:

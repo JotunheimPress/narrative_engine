@@ -53,6 +53,14 @@
             "title": "Player Id",
             "type": "string"
           },
+          "players": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Players",
+            "type": "object"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"

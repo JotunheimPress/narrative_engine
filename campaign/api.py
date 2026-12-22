@@ -615,7 +615,7 @@ def build_router(deps: CampaignDeps) -> APIRouter:
         """A new campaign from this one's state at a revision; the original is untouched. With
         `scenario_id` or `player_id`, the branch reads its own (e.g. copies) instead of the original's."""
         t = deps.tenant(project_id)
-        p = service.branch(t, campaign_id, body.revision, body.name, body.scenario_id, body.player_id)
+        p = service.branch(t, campaign_id, body.revision, body.name, body.scenario_id, body.player_id, body.players)
         return service.view(t, p.campaign.id)
 
     @r.get("/campaigns/{campaign_id}/scenario", operation_id="campaign_scenario")

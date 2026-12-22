@@ -455,6 +455,9 @@ class Campaign(BaseModel):
     scenario_id: str = ""
     player_id: str = ""                  # the first player character (D-3): what a one-player client reads
     player_ids: List[str] = []           # every player character, the first being `player_id` (#6)
+    # A player character who plays a member of another id (a branch given a copy, SEVERAL_PLAYERS_PLAN.md S-6):
+    # member id -> player id. A member's id is its player's everywhere else.
+    played_by: Dict[str, str] = {}
     status: str = "active"
     state_revision: int = 0
     branched_from: Dict[str, Any] = {}   # {campaign_id, revision} for a branch
@@ -856,6 +859,7 @@ class BranchRequest(BaseModel):
     name: str = ""
     scenario_id: str = ""                # the branch's own scenario (e.g. a copy); "" = the original's
     player_id: str = ""                  # the branch's own player character (e.g. a copy); "" = the original's
+    players: Dict[str, str] = {}         # old player id -> the branch's own (#6); the first may be here or in player_id
 
 
 class DriftRequest(BaseModel):

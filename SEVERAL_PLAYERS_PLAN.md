@@ -248,7 +248,7 @@ Read on 2026-12-22 at `484f958`.
 - Ticket: #26
 - Done 2026-12-22: `test_players` → 29 passed, each once (the counts given for S-2 to S-4 included tests run twice through subclassing; fixed with `PlayersBase`): an NPC meets Ana and Cy but not Bo who is away, a relation toward Bo, a departed player stays away at a scene change, a fold and a memory rebuild with two players name each one, a memory job with a removed and deleted player still folds; whole suite 1,551 passed in 6 parts.
 
-### [ ] S-6: Branch, export and cast import with several players
+### [x] S-6: Branch, export and cast import with several players
 - Files: `campaign/service.py` (`branch`), `campaign/models.py` (`BranchRequest`), `campaign/export.py`,
   `campaign/castimport.py`
 - Interfaces:
@@ -261,6 +261,7 @@ Read on 2026-12-22 at `484f958`.
   - A one-player export is byte-identical to today's.
 - Needs: S-1
 - Ticket: #27
+- Done 2026-12-22: `test_players` → 32 passed: a three-player branch with Bo replaced by a copy (who acts as Bo's member, leaves and comes back as it), the export's three personas and their import as three player characters, and a one-player export's campaign section with exactly today's keys; whole suite passed in 8 parts (1,019 tests, and 550 in the npc_maker reruns).
 
 ### Part B: knowledge per character (#7)
 
@@ -435,3 +436,9 @@ Read on 2026-12-22 at `484f958`.
   can loop `relations_due` over each player. (Claude)
 - **D-33: a scene change brings every active player character along and leaves one who left away.** The party
   moves together until Mythwarden S4 splits it. (Claude)
+- **D-34: a branch's copy plays the original's member; `Campaign.played_by` (member id -> player id) records it.**
+  The first player already worked this way (`state.player()`). Renaming the member would mean rewriting the
+  branch's copied events. Inside the engine a player character's id is its member's (`Parts.pcs()`); the API
+  takes player ids and maps them (`service.member_of`). Cost: two ids for one character in a branch. (Claude)
+- **D-35: a cast import makes a player character for every player member after the first**, named as in the
+  file, and only the active ones play. (Claude)
