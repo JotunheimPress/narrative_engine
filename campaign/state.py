@@ -351,6 +351,7 @@ def apply(state: WorldState, proposal: Optional[dict], *, persona: PlayerCharact
         proposal = {}                     # the heading or the where-and-when call still moves the scene
     player = state.player()
     pid = player.id if player else persona.id
+    pids = {m.id for m in state.cast.values() if m.role == "player"} | {pid}     # every player character (#6)
     member_templates = {mid: templates[m.template_id] for mid, m in state.cast.items()
                         if m.template_id in templates}
 
@@ -359,7 +360,7 @@ def apply(state: WorldState, proposal: Optional[dict], *, persona: PlayerCharact
         if not mid:
             r.no(item, f"{name!r} isn't in the cast")
             return None
-        if mid == pid and not allow_player:
+        if mid in pids and not allow_player:
             r.no(item, "the player's character is the player's to move and feel")
             return None
         if state.cast[mid].status == "archived":
@@ -430,7 +431,7 @@ def apply(state: WorldState, proposal: Optional[dict], *, persona: PlayerCharact
         # Who comes along: those who spoke or arrived this turn. Everyone else stays behind
         # (on the second live run nobody was ever reported leaving, so the whole cast
         # followed the player everywhere).
-        along = [m for m in state.present() if m != pid and (m in speakers or m in arrived
+        along = [m for m in state.present() if m not in pids and (m in speakers or m in arrived
                                                              or (limits is not None and m in limits.plan_by))]
         r.disposed = cast_mod.change_scene(state, place, time or None, along)
         r.scene_changed = True
@@ -508,7 +509,7 @@ def apply(state: WorldState, proposal: Optional[dict], *, persona: PlayerCharact
             e = RelationshipEdge(source=src, target=dst)
             state.edges.append(e)
         e.note = note
-        if dst == pid:
+        if dst in pids:
             e.has_met = True
         e.event_ids = (e.event_ids + [event_id])[-12:]
         r.accepted.append(f"{state.cast[src].display_name} → {state.cast[dst].display_name}: {note}")

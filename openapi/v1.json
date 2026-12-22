@@ -223,6 +223,11 @@
             "default": "",
             "title": "Tier",
             "type": "string"
+          },
+          "toward": {
+            "default": "",
+            "title": "Toward",
+            "type": "string"
           }
         },
         "required": [

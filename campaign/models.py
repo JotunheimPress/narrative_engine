@@ -745,6 +745,7 @@ class CastChange(BaseModel):
     text: str = ""
     reason: str = ""
     into: str = ""
+    toward: str = ""                     # `relation`: the player character's id, else the first one (#6)
     revision: Optional[int] = None
 
 

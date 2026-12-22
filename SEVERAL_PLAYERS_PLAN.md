@@ -230,7 +230,7 @@ Read on 2026-12-22 at `484f958`.
 - Ticket: #25
 - Done 2026-12-22: `test_players` → 29 passed (a `[Bo]` tag carries Bo's id, Bo's words go while Ana acts, Bo's control keeps her lines, a shared "she" judged for both, one player's action excuses only their own sentences); `test_prompt_golden` unchanged; whole suite 1,551 passed in 6 parts.
 
-### [ ] S-5: The story's state and memory follow each player character
+### [x] S-5: The story's state and memory follow each player character
 - Files: `campaign/state.py` (`apply`, `found_out`, `told`, the prompts' player lines), `campaign/cast.py`
   (`met_player`, relation edit), `campaign/memory.py`, `campaign/jobs.py`, `campaign/service.py`
   (`met_player` calls, participants)
@@ -246,6 +246,7 @@ Read on 2026-12-22 at `484f958`.
   - A memory job with a removed player still runs.
 - Needs: S-2
 - Ticket: #26
+- Done 2026-12-22: `test_players` → 29 passed, each once (the counts given for S-2 to S-4 included tests run twice through subclassing; fixed with `PlayersBase`): an NPC meets Ana and Cy but not Bo who is away, a relation toward Bo, a departed player stays away at a scene change, a fold and a memory rebuild with two players name each one, a memory job with a removed and deleted player still folds; whole suite 1,551 passed in 6 parts.
 
 ### [ ] S-6: Branch, export and cast import with several players
 - Files: `campaign/service.py` (`branch`), `campaign/models.py` (`BranchRequest`), `campaign/export.py`,
@@ -426,3 +427,11 @@ Read on 2026-12-22 at `484f958`.
   it ambiguous, and nobody new is made. (Claude)
 - **D-30: who has met whom (`cast.met_player`) still follows the first player until S-5**, which owns the state
   per player character. (Claude)
+- **D-31: the memory works from the cast, not the catalog.** Transcript labels, the summary's and notes' "who"
+  ("Wren, Bo and Cy") come from the active player members, so the job needs no other player records and a
+  deleted one can't stop it. (Claude)
+- **D-32: the relation the memory job works out is still toward the first player only.** The GM sets the others
+  with `relation` and `toward`. Cost: a second player's standing isn't suggested by the engine; a later change
+  can loop `relations_due` over each player. (Claude)
+- **D-33: a scene change brings every active player character along and leaves one who left away.** The party
+  moves together until Mythwarden S4 splits it. (Claude)

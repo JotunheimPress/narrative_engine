@@ -258,10 +258,12 @@ def change_cast(tenant: Tenant, campaign_id: str, member_id: str, req: CastChang
         template_id = new.id
     try:
         step = cast_mod.change(state, member_id, req.action, tier=req.tier, presence=req.presence,
-                               template_id=template_id, text=req.text, reason=req.reason, event_id=ev.id)
+                               template_id=template_id, text=req.text, reason=req.reason, event_id=ev.id,
+                               toward=req.toward)
     except cast_mod.CastError as exc:
         raise Refused(str(exc))
     ev.payload = {"member_id": member_id, "action": req.action, "from_tier": step.from_tier,
+                  **({"toward": req.toward} if req.toward else {}),
                   "to_tier": step.to_tier, "template_id": template_id, "created_template": bool(new),
                   "reason": step.reason}
     state = tenant.campaigns.commit(campaign_id, [ev], state, revision)
@@ -774,12 +776,15 @@ def _cast_pass(p: Parts, state: WorldState, segments: List[dict], player_input: 
                                                   "scene": m.scene, "event_id": narration_id}))
     speakers = list(dict.fromkeys(s["member_id"] for s in segments
                                   if s["member_id"] and not narrator.segment_player(s, state)))
+    # Who they meet: every player character in the scene, or the one player as before (#6).
+    meets = [m.id for m in state.players() if m.presence == "present"] if len(state.players()) > 1 else [""]
     for mid in speakers:
         came_back = state.cast[mid].status == "disposable"
         if cast_mod.arrive(state, mid):
             cast_events.append(Event(type="cast_joined", source="system", participants=[mid],
                                      payload={"member_id": mid}))
-        cast_mod.met_player(state, mid, narration_id)
+        for pm in meets:
+            cast_mod.met_player(state, mid, narration_id, pm)
         if came_back:
             state_mod.suggest(state, mid, "came back in a later scene", narration_id)
     for mid in cast_mod.mentioned(state, player_input):

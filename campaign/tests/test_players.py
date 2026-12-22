@@ -13,7 +13,9 @@ from campaign.models import Campaign
 from campaign.tests.test_api import ApiBase
 
 
-class SeveralPlayers(ApiBase):
+class PlayersBase(ApiBase):
+    """What the tests below share; no tests of its own, so none runs twice."""
+
     def tenant(self):
         return open_tenant(self.root, "local")
 
@@ -27,6 +29,13 @@ class SeveralPlayers(ApiBase):
                                         "scenario_id": sc["id"]}, 201).json()
         return camp["campaign"]["id"], wren["id"], more, sc
 
+    def turn(self, cid, body, status=200):
+        from campaign.tests.test_api import events
+        r = self.post(f"/campaigns/{cid}/turn", body, status)
+        return events(r.text) if status == 200 else r
+
+
+class SeveralPlayers(PlayersBase):
     def test_a_campaign_starts_with_several_players_present(self):
         cid, wren, (bo, cy), _ = self.started()
         camp = self.tenant().campaigns.load_campaign(cid)
@@ -121,13 +130,8 @@ class SeveralPlayers(ApiBase):
         self.assertEqual(self.tenant().campaigns.load_campaign(new).player_ids, [wren, bo, cy])
 
 
-class SeveralActions(SeveralPlayers):
+class SeveralActions(PlayersBase):
     """A turn takes each player's action (S-2)."""
-
-    def turn(self, cid, body, status=200):
-        from campaign.tests.test_api import events
-        r = self.post(f"/campaigns/{cid}/turn", body, status)
-        return events(r.text) if status == 200 else r
 
     def test_a_turn_with_two_actions_stores_each_then_the_narration(self):
         cid, wren, (bo, cy), _ = self.started()
@@ -218,6 +222,105 @@ class SeveralActions(SeveralPlayers):
         self.turn(cid, {"input": "I wave."})
         act = [e for e in self.tenant().campaigns.read_events(cid) if e.type == "player_action"][-1]
         self.assertEqual(act.payload, {"text": "I wave."})
+
+
+class SeveralRemembered(PlayersBase):
+    """The story's state and memory follow each player character (S-5)."""
+
+    def mara(self, cid):
+        st = self.tenant().campaigns.load_state(cid)
+        return next(m for m, x in st.cast.items() if x.display_name == "Mara Vell")
+
+    def away(self, cid, who):
+        from campaign.models import Event
+        store = self.tenant().campaigns
+        state = store.load_state(cid)
+        state.cast[who].presence = "absent"
+        store.commit(cid, [Event(type="note", payload={"text": "away"})], state, state.state_revision)
+
+    def test_an_npc_meets_who_is_there(self):
+        cid, wren, (bo, cy), _ = self.started()
+        self.away(cid, bo)
+        self.model.tokens = ['[Mara Vell] "Welcome, both of you."']
+        self.assertEqual(self.turn(cid, {"actions": [{"player_id": wren, "text": "I wave."}]})[-1][0], "done")
+        st, mara = self.tenant().campaigns.load_state(cid), self.mara(cid)
+        met = {pid: bool(st.edge(mara, pid) and st.edge(mara, pid).has_met) for pid in (wren, bo, cy)}
+        self.assertEqual(met, {wren: True, bo: False, cy: True})
+
+    def test_a_relation_toward_bo(self):
+        cid, wren, (bo, cy), _ = self.started()
+        mara = self.mara(cid)
+        self.post(f"/campaigns/{cid}/cast/{mara}", {"action": "relation", "text": "owes him a favour", "toward": bo}, 200)
+        st = self.tenant().campaigns.load_state(cid)
+        self.assertEqual((st.edge(mara, bo).relation, st.edge(mara, bo).relation_by), ("owes him a favour", "player"))
+        self.assertFalse(st.edge(mara, wren) and st.edge(mara, wren).relation)
+        r = self.post(f"/campaigns/{cid}/cast/{mara}", {"action": "relation", "text": "x", "toward": mara}, 400)
+        self.assertEqual(r.json()["detail"], "that player character isn't in this campaign")
+        self.post(f"/campaigns/{cid}/cast/{mara}", {"action": "relation", "text": "an old friend"}, 200)
+        self.assertEqual(self.tenant().campaigns.load_state(cid).edge(mara, wren).relation, "an old friend")
+
+    def test_a_scene_change_leaves_a_departed_player_away(self):
+        from campaign import cast
+        cid, wren, (bo, cy), _ = self.started()
+        self.c.delete(f"{self.base}/campaigns/{cid}/players/{cy}")
+        st = self.tenant().campaigns.load_state(cid)
+        cast.change_scene(st, "The lighthouse", None, [])
+        self.assertEqual([st.cast[x].presence for x in (wren, bo, cy)], ["present", "present", "absent"])
+
+    def test_the_memory_names_each_player(self):
+        from campaign import memory
+        from campaign.models import Event
+        cid, wren, (bo, cy), _ = self.started()
+        st = self.tenant().campaigns.load_state(cid)
+        evs = [Event(type="player_action", seq=1, payload={"text": "I keep watch.", "actor": bo}, participants=[bo]),
+               Event(type="player_action", seq=2, payload={"text": "I wave."})]
+        self.assertEqual(memory.render(evs, st, "Wren"), "Bo: I keep watch.\nWren: I wave.")
+        pc = self.tenant().catalog.players.get(wren)
+        self.assertEqual(memory.party(st, pc), "Wren, Bo and Cy")
+
+    def fold_with_two_players(self, removed=False):
+        import asyncio
+        from campaign.jobs import MemoryJobs
+        from campaign.models import Event
+        from campaign.tests.test_state_memory import Fake
+        cid, wren, (bo, cy), _ = self.started()
+        if removed:
+            self.c.delete(f"{self.base}/campaigns/{cid}/players/{cy}")
+            self.c.delete(f"{self.base}/players/{cy}")
+            self.assertIsNone(self.tenant().catalog.players.get(cy))
+        store, mara = self.tenant().campaigns, self.mara(cid)
+        st = store.load_state(cid)
+        evs = []
+        for i in range(13):
+            evs.append(Event(type="player_action", payload={"text": f"I do thing {i}.", "actor": bo},
+                             participants=[bo]))
+            evs.append(Event(type="narration", payload={"text": f"Mara Vell sees thing {i}.", "present": [mara]},
+                             participants=[mara]))
+        store.commit(cid, evs, st, st.state_revision)
+        fake = Fake()
+        ev = asyncio.run(MemoryJobs(abort_delays=()).fold(self.tenant(), fake, cid, 8192))
+        return ev, fake, cid
+
+    def test_a_fold_with_two_players_names_them(self):
+        ev, fake, _ = self.fold_with_two_players()
+        self.assertEqual(ev.type, "memory_folded")
+        notes = [p for p in fake.prompts if "will remember about" in p]
+        self.assertTrue(notes and "Bo: I do thing" in notes[0] and "Each note names which of them" in notes[0])
+        self.assertIn("will remember about Wren, Bo and Cy", notes[0])
+
+    def test_a_memory_job_with_a_removed_player_still_runs(self):
+        ev, fake, _ = self.fold_with_two_players(removed=True)
+        self.assertEqual(ev.type, "memory_folded")
+        notes = [p for p in fake.prompts if "will remember about" in p]
+        self.assertIn("will remember about Wren and Bo", notes[0])
+
+    def test_a_memory_rebuild_with_two_players(self):
+        _, _, cid = self.fold_with_two_players()
+        from campaign.tests import test_state_memory
+        self.model = test_state_memory.Fake()
+        r = self.post(f"/campaigns/{cid}/memory/rebuild", {"force": True}, None)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertTrue(any("Bo: I do thing" in p for p in self.model.prompts))
 
 
 class SeveralInThePrompt(unittest.TestCase):
