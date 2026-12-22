@@ -476,6 +476,39 @@ def _compile(scene: narrator.CampaignScene, voice: Optional[CastMember], context
             else narrator.compile_turn(scene, context_tokens))
 
 
+def action_lines(state: WorldState, actions: List[dict]) -> str:
+    """Several players' actions as one text for what reads a turn's action: "Ana: I open the door.\nBo: I wait." """
+    return "\n".join(f"{state.cast[a['actor']].display_name if a['actor'] in state.cast else 'Player'}: {a['text']}"
+                     for a in actions if a["text"])
+
+
+def turn_actions(p: Parts, actions: List[dict], input_text: str = "") -> tuple[str, List[dict]]:
+    """A turn's `actions` checked (#6, SEVERAL_PLAYERS_PLAN.md S-2): each by a player character of the campaign
+    who is in the scene, once. Returns the input the rest of the turn reads (the actions as `action_lines`, the
+    last one's (( note )) after them) and the actions as [{actor, text}], notes taken out."""
+    if input_text.strip() and actions:
+        raise Refused("send input or actions, not both")
+    here = set(p.state.present())
+    out, note = [], ""
+    for i, a in enumerate(actions):
+        pid = a["player_id"]
+        m = p.state.player_member(pid)
+        if pid not in p.campaign.player_ids or m is None or m.status != "active":
+            raise NotFound(f"{pid} doesn't play in this campaign")
+        if pid not in here:
+            raise Refused(f"{m.display_name} isn't in the scene")
+        if any(x["actor"] == pid for x in out):
+            raise Refused(f"{m.display_name} has already acted this turn")
+        text, n = narrator.split_ooc(a.get("text") or "")
+        if i == len(actions) - 1:
+            note = n
+        elif n:
+            text = (a.get("text") or "").strip()           # only the last action's note steers the turn
+        out.append({"actor": pid, "text": text.strip()[:narrator.PLAYER_INPUT_CHARS]})
+    joined = action_lines(p.state, out) if len(p.campaign.player_ids) > 1 or len(out) > 1 else (out[0]["text"] if out else "")
+    return joined + (f"\n(( {note} ))" if note else ""), out
+
+
 def scene_for(p: Parts, tenant: Tenant, input_text: str, direction: str = "",
               retake: Optional["Retake"] = None) -> narrator.CampaignScene:
     """A turn's scene: the input without its (( note )), which joins the direction, and the keyless
@@ -509,6 +542,7 @@ class Retake:
     action: str
     voice: str                           # the core AI who answered it, or "" (the narrator)
     note: str
+    actions: List[dict] = dataclasses.field(default_factory=list)   # its [{actor, text}], when it had several (#6)
 
 
 NO_RETAKE = "there is no turn to take again"
@@ -543,12 +577,14 @@ def _replay(tenant: Tenant, campaign_id: str, p: Parts, events: List[Event], las
     if base is None:
         return None
     base = base.model_copy(update={"state_revision": p.state.state_revision})     # commit onto now
-    action = next((e.payload.get("text", "") for e in events
-                   if e.revision == last.revision and e.type == "player_action"), "")
+    acts = [e for e in events if e.revision == last.revision and e.type == "player_action"]
+    actions = [{"actor": e.payload["actor"], "text": e.payload.get("text", "")} for e in acts if e.payload.get("actor")]
+    action = (action_lines(p.state, actions) if actions else
+              next((e.payload.get("text", "") for e in acts), ""))
     voice = last.provenance.get("voice") or ""
     who = base.cast[voice].display_name if voice in base.cast else "the narrator"
     return Retake(turn=last, base=base, events=[e for e in events if e.revision < last.revision], action=action,
-                  voice=voice, note=narrator.retake_note(last.payload.get("text", ""), who, p.player.name or "the player"))
+                  actions=actions, voice=voice, note=narrator.retake_note(last.payload.get("text", ""), who, p.player.name or "the player"))
 
 
 def _replay_voice(state: WorldState, voice: str) -> Optional[CastMember]:
@@ -677,6 +713,7 @@ class Generated:
     heading: dict = dataclasses.field(default_factory=dict)   # the narration's "# place — time", parsed
     shift: dict = dataclasses.field(default_factory=dict)     # where and when an expected shift reached
     replaces: dict = dataclasses.field(default_factory=dict)  # Another take: {event_id, revision} of the old one
+    actions: List[dict] = dataclasses.field(default_factory=list)   # [{actor, text}] from `actions` (#6); [] for `input`
 
 
 @dataclass
@@ -731,10 +768,13 @@ def _cast_pass(p: Parts, state: WorldState, segments: List[dict], player_input: 
     return segments, speakers, cast_events
 
 
-def _turn_lines(p: Parts, state: WorldState, player_input: str, segments: List[dict]) -> List[str]:
+def _turn_lines(p: Parts, state: WorldState, player_input: str, segments: List[dict],
+                actions: Optional[List[dict]] = None) -> List[str]:
     pname = p.player.name or "Player"
     names = {**{mid: m.display_name for mid, m in state.cast.items()}, "player": pname}
-    return ([f"{pname}: {player_input}"] if player_input else []) + [
+    acted = ([f"{names.get(a['actor']) or 'Player'}: {a['text']}" for a in actions if a["text"]] if actions else
+             [f"{pname}: {player_input}"] if player_input else [])
+    return acted + [
         f"{names.get(s['member_id']) or s['speaker'] or 'Narrator'}: {s['text']}" for s in segments]
 
 
@@ -818,7 +858,7 @@ async def _extract(p: Parts, model: Model, segments: List[dict], player_input: s
 
 async def generate(tenant: Tenant, model: Model, campaign_id: str, input_text: str, direction: str = "",
                    context_tokens: int = 8192, jobs=None, mode: str = "", extract: bool = True,
-                   retake: bool = False, to: str = "") -> AsyncIterator[dict]:
+                   retake: bool = False, to: str = "", actions: Optional[List[dict]] = None) -> AsyncIterator[dict]:
     """The first half of a turn: the model calls, and nothing stored. Yields {"token"} while the
     narration streams, then {"generated": Generated, "parts": Parts}, or {"error"}.
 
@@ -925,7 +965,9 @@ async def generate(tenant: Tenant, model: Model, campaign_id: str, input_text: s
         retry=retry, direction=scene.direction, last_narration=scene.limits.last_narration,
         last_speakers=_last_speakers(p, next((e for e in reversed(scene.events) if e.type == "narration"), None)),
         heading={"place": scene.limits.narrated_place, "time": scene.limits.narrated_time}, shift=shift,
-        replaces={"event_id": again.turn.id, "revision": again.turn.revision} if again is not None else {}),
+        replaces={"event_id": again.turn.id, "revision": again.turn.revision} if again is not None else {},
+        actions=list(actions or (again.actions if again is not None and not narrator.split_ooc(input_text or "")[0].strip()
+                                 else []))),
         "parts": p}
 
 
@@ -987,7 +1029,7 @@ def compose(p: Parts, g: Generated, segments: Optional[List[dict]] = None,
     segments, speakers, cast_events = _cast_pass(p, state, segments, g.player_input, narration.id, no_new)
     cast_mod.note_turn(state, [e.payload["member_id"] for e in cast_events if e.type == "cast_joined"])
     text = narrator.join_segments(segments)
-    turn_lines = _turn_lines(p, state, g.player_input, segments)
+    turn_lines = _turn_lines(p, state, g.player_input, segments, g.actions)
     report, after = (_changes(p, state, proposal, g.raw_proposal, speakers, turn_lines, g.lore_ids, narration.id,
                               limits, g.shift if limits is not None else None)
                      if changes else (state_mod.Report(), []))
@@ -997,7 +1039,10 @@ def compose(p: Parts, g: Generated, segments: Optional[List[dict]] = None,
                             payload={"to_revision": g.replaces["revision"] - 1,
                                      "from_revision": p.state.state_revision, "retake": True,
                                      "replaces": g.replaces["event_id"]}))
-    if g.player_input:
+    if g.actions:                                 # each player character's own event (#6, D-6)
+        events += [Event(type="player_action", source="player", participants=[a["actor"]],
+                         payload={"text": a["text"], "actor": a["actor"]}) for a in g.actions if a["text"]]
+    elif g.player_input:
         events.append(Event(type="player_action", source="player", participants=[p.player.id],
                             payload={"text": g.player_input}))
     events.append(narration.model_copy(update={
@@ -1129,7 +1174,8 @@ async def _extract_after(tenant: Tenant, model: Model, campaign_id: str, p: Part
 
 async def turn(tenant: Tenant, model: Model, campaign_id: str, input_text: str, direction: str = "",
                context_tokens: int = 8192, jobs=None, mode: str = "",
-               changes_after: bool = False, retake: bool = False, to: str = "") -> AsyncIterator[dict]:
+               changes_after: bool = False, retake: bool = False, to: str = "",
+               actions: Optional[List[dict]] = None) -> AsyncIterator[dict]:
     """One turn: the player's action, then one narrator call that voices the scene. Yields
     {"token"} while the narration streams, then {"done", …} with the stored narration as
     speaker segments, or {"error"}. The action and the narration commit together, at the
@@ -1147,7 +1193,7 @@ async def turn(tenant: Tenant, model: Model, campaign_id: str, input_text: str, 
     g = p = None
     with _Writing(tenant, campaign_id):
         async for item in generate(tenant, model, campaign_id, input_text, direction, context_tokens, jobs, mode,
-                                   extract=not changes_after, retake=retake, to=to):
+                                   extract=not changes_after, retake=retake, to=to, actions=actions):
             if "generated" in item:
                 g, p = item["generated"], item["parts"]
             else:
@@ -1306,7 +1352,8 @@ def open_draft(tenant: Tenant, campaign_id: str) -> Optional[Draft]:
 
 
 async def draft_turn(tenant: Tenant, model: Model, campaign_id: str, input_text: str, direction: str = "",
-                     context_tokens: int = 8192, jobs=None, mode: str = "", to: str = "") -> AsyncIterator[dict]:
+                     context_tokens: int = 8192, jobs=None, mode: str = "", to: str = "",
+                     actions: Optional[List[dict]] = None) -> AsyncIterator[dict]:
     """A turn the GM decides on: the same model calls as a turn, kept as a draft and not committed.
     Yields {"token"}, then {"done", "draft_id", …} as `draft_view`, or {"error"}."""
     if open_draft(tenant, campaign_id) is not None:
@@ -1314,7 +1361,7 @@ async def draft_turn(tenant: Tenant, model: Model, campaign_id: str, input_text:
     g = p = None
     with _Writing(tenant, campaign_id):
         async for item in generate(tenant, model, campaign_id, input_text, direction, context_tokens, jobs, mode,
-                                   to=to):
+                                   to=to, actions=actions):
             if "generated" in item:
                 g, p = item["generated"], item["parts"]
             else:
@@ -1554,7 +1601,7 @@ async def recap(tenant: Tenant, model: Model, campaign_id: str, through_seq: Opt
               if through_seq is None or e.seq <= through_seq]
     shown = [e for e in events if e.type in assist_mod.PLAYER_EVENTS]
     through = shown[-1].seq if shown else 0
-    lines = assist_mod.story_lines(shown, p.player)
+    lines = assist_mod.story_lines(shown, p.player, p.state)
     if not lines:
         return {"recap": "", "through_seq": through, "cached": False}
     key = (tenant.project_id, campaign_id, through, tuple(e.id for e in shown))

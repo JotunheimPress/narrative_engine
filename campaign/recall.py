@@ -157,7 +157,8 @@ def chunks(ev: Event, names: dict, player: str) -> List[str]:
     """A turn as indexed pieces, each labelled with who speaks."""
     if ev.type == "player_action":
         text = " ".join((ev.payload.get("text") or "").split())
-        return [f"{player}: {text[:CHUNK_CHARS]}"] if text else []
+        who = names.get(ev.payload.get("actor") or "") or player       # one of several players (#6)
+        return [f"{who}: {text[:CHUNK_CHARS]}"] if text else []
     segs = ev.payload.get("segments") or [{"text": ev.payload.get("text", "")}]
     out, cur = [], ""
     for sg in segs:
@@ -261,7 +262,10 @@ def _with_reply(hits: List[dict], meta: List[dict]) -> List[dict]:
     out, shown = [], {h["text"] for h in hits}
     for h in hits:
         out.append(h)
-        reply = by_seq.get((h.get("seq") or 0) + 1)
+        seq = (h.get("seq") or 0) + 1
+        while by_seq.get(seq) and by_seq[seq][0].get("speaker") == "player":   # the other players' actions (#6)
+            seq += 1
+        reply = by_seq.get(seq)
         if h.get("speaker") == "player" and reply and reply[0]["text"] not in shown:
             out.append({**reply[0], "score": h["score"]})
             shown.add(reply[0]["text"])

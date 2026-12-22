@@ -50,8 +50,9 @@ def _clip(text: str, n: int) -> str:
     return (cut or text[:n]).rstrip(",;: ") + "…"
 
 
-def story_lines(events: List[Event], player: PlayerCharacter) -> List[str]:
-    """The story as the player saw it, one line per action or narration."""
+def story_lines(events: List[Event], player: PlayerCharacter, state: Optional[WorldState] = None) -> List[str]:
+    """The story as the player saw it, one line per action or narration. An action by one of several players
+    (#6) is under its own actor's name, from `state`."""
     name = player.name or "Player"
     out = []
     for e in events:
@@ -60,7 +61,9 @@ def story_lines(events: List[Event], player: PlayerCharacter) -> List[str]:
         text = " ".join(str(e.payload.get("text") or "").split())
         if not text:
             continue
-        out.append(f"{name}: {text}" if e.type == "player_action" else text)
+        actor = e.payload.get("actor") or ""
+        who = state.cast[actor].display_name if state is not None and actor in state.cast else name
+        out.append(f"{who}: {text}" if e.type == "player_action" else text)
     return out
 
 
@@ -107,7 +110,7 @@ def player_context(state: WorldState, player: PlayerCharacter, events: List[Even
     facts = known_facts(lore, state, player, templates)
     if facts:
         parts.append(f"What {user} knows:\n" + "\n".join(facts))
-    story = _recent(story_lines(events, player), STORY_CHARS)
+    story = _recent(story_lines(events, player, state), STORY_CHARS)
     if story:
         parts.append(f"The story so far, as {user} saw it (most recent last):\n{story}")
     return "\n\n".join(parts)

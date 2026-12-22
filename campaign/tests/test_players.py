@@ -121,5 +121,99 @@ class SeveralPlayers(ApiBase):
         self.assertEqual(self.tenant().campaigns.load_campaign(new).player_ids, [wren, bo, cy])
 
 
+class SeveralActions(SeveralPlayers):
+    """A turn takes each player's action (S-2)."""
+
+    def turn(self, cid, body, status=200):
+        from campaign.tests.test_api import events
+        r = self.post(f"/campaigns/{cid}/turn", body, status)
+        return events(r.text) if status == 200 else r
+
+    def test_a_turn_with_two_actions_stores_each_then_the_narration(self):
+        cid, wren, (bo, cy), _ = self.started()
+        self.model.tokens = ["The door creaks open."]
+        evs = self.turn(cid, {"actions": [{"player_id": wren, "text": "I open the door."},
+                                          {"player_id": bo, "text": "I keep watch.\n(( make it tense ))"}]})
+        self.assertEqual(evs[-1][0], "done", evs[-1])
+        log = [e for e in self.tenant().campaigns.read_events(cid) if e.type in ("player_action", "narration")]
+        self.assertEqual([(e.type, e.payload.get("actor"), e.participants) for e in log[-3:]],
+                         [("player_action", wren, [wren]), ("player_action", bo, [bo]), ("narration", None, log[-1].participants)])
+        self.assertEqual([e.payload["text"] for e in log[-3:-1]], ["I open the door.", "I keep watch."])
+        prompt = "\n".join(m["content"] for m in self.model.prompts[-1][0])
+        self.assertIn("Wren: I open the door.\nBo: I keep watch.", prompt)
+        self.assertIn("make it tense", prompt)                       # the last action's note steers the turn
+        self.assertNotIn("(( make it tense ))", log[-2].payload["text"])
+        # The next turn's history names each actor, in one message.
+        self.model.tokens = ["Silence."]
+        self.turn(cid, {"actions": [{"player_id": cy, "text": "I listen."}]})
+        users = [m["content"] for m in self.model.prompts[-1][0] if m["role"] == "user"]
+        self.assertIn("Wren: I open the door.\nBo: I keep watch.", users)
+
+    def test_memory_recall_and_recap_name_each_actor(self):
+        from campaign import assist, memory, recall
+        from campaign.models import Event
+        cid, wren, (bo, cy), _ = self.started()
+        state = self.tenant().campaigns.load_state(cid)
+        evs = [Event(type="player_action", payload={"text": "I open the door.", "actor": wren}, participants=[wren]),
+               Event(type="player_action", payload={"text": "I keep watch.", "actor": bo}, participants=[bo]),
+               Event(type="narration", payload={"text": "Mara Vell nods.", "present": ["m"]}, participants=["m"])]
+        self.assertEqual(memory.witnessed(evs, "m", "Mara Vell"), [0, 1, 2])
+        names = {mid: m.display_name for mid, m in state.cast.items()}
+        self.assertEqual(recall.chunks(evs[1], names, "Wren"), ["Bo: I keep watch."])
+        pc = self.tenant().catalog.players.get(wren)
+        self.assertEqual(assist.story_lines(evs, pc, state)[:2], ["Wren: I open the door.", "Bo: I keep watch."])
+
+    def test_what_a_turns_actions_may_not_be(self):
+        cid, wren, (bo, cy), _ = self.started()
+        r = self.turn(cid, {"input": "I wave.", "actions": [{"player_id": bo, "text": "Hi."}]}, 400)
+        self.assertEqual(r.json()["detail"], "send input or actions, not both")
+        r = self.turn(cid, {"actions": [{"player_id": bo, "text": "A."}, {"player_id": bo, "text": "B."}]}, 400)
+        self.assertEqual(r.json()["detail"], "Bo has already acted this turn")
+        r = self.turn(cid, {"actions": [{"player_id": "nobody", "text": "A."}]}, 404)
+        self.assertEqual(r.json()["detail"], "nobody doesn't play in this campaign")
+        self.c.delete(f"{self.base}/campaigns/{cid}/players/{cy}")
+        self.turn(cid, {"actions": [{"player_id": cy, "text": "A."}]}, 404)          # left
+        from campaign.models import Event
+        store = self.tenant().campaigns
+        state = store.load_state(cid)
+        state.cast[bo].presence = "absent"                   # Bo went elsewhere
+        store.commit(cid, [Event(type="note", payload={"text": "Bo goes."})], state, state.state_revision)
+        r = self.turn(cid, {"actions": [{"player_id": bo, "text": "A."}]}, 400)
+        self.assertEqual(r.json()["detail"], "Bo isn't in the scene")
+
+    def test_another_take_keeps_every_players_action(self):
+        cid, wren, (bo, cy), _ = self.started()
+        self.model.tokens = ["The door creaks open."]
+        self.turn(cid, {"actions": [{"player_id": wren, "text": "I open the door."},
+                                    {"player_id": bo, "text": "I keep watch."}]})
+        self.model.tokens = ["The door sticks."]
+        evs = self.turn(cid, {"retake": True})
+        self.assertEqual(evs[-1][0], "done", evs[-1])
+        acts = [e for e in self.tenant().campaigns.read_timeline(cid) if e.type == "player_action"]
+        self.assertEqual([(e.payload["actor"], e.payload["text"]) for e in acts],
+                         [(wren, "I open the door."), (bo, "I keep watch.")])
+        prompt = "\n".join(m["content"] for m in self.model.prompts[-1][0])
+        self.assertIn("Wren: I open the door.\nBo: I keep watch.", prompt)
+
+    def test_a_draft_keeps_the_actions_until_the_gm_approves_it(self):
+        cid, wren, (bo, cy), _ = self.started()
+        self.model.tokens = ["The door creaks open."]
+        done = self.turn(cid, {"actions": [{"player_id": wren, "text": "I open the door."},
+                                           {"player_id": bo, "text": "I keep watch."}], "draft": True})[-1][1]
+        store = self.tenant().campaigns
+        self.assertEqual([e for e in store.read_events(cid) if e.type == "player_action"], [])
+        self.post(f"/campaigns/{cid}/drafts/{done['draft_id']}/approve", {}, 200)
+        acts = [e for e in store.read_events(cid) if e.type == "player_action"]
+        self.assertEqual([(e.payload["actor"], e.payload["text"]) for e in acts],
+                         [(wren, "I open the door."), (bo, "I keep watch.")])
+
+    def test_input_on_a_one_player_campaign_stores_exactly_todays_event(self):
+        cid, *_ = self.start()
+        self.model.tokens = ["Fog."]
+        self.turn(cid, {"input": "I wave."})
+        act = [e for e in self.tenant().campaigns.read_events(cid) if e.type == "player_action"][-1]
+        self.assertEqual(act.payload, {"text": "I wave."})
+
+
 if __name__ == "__main__":
     unittest.main()

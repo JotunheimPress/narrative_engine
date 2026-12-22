@@ -421,6 +421,9 @@ def build_router(deps: CampaignDeps) -> APIRouter:
             raise Refused('view is "" or "player"')
         if body.view == "player" and (body.draft or body.retake):
             raise Refused("drafts and Another take are the GM's, not for the player's view")
+        acts = []
+        if body.actions:
+            body.input, acts = service.turn_actions(parts, [a.model_dump() for a in body.actions], body.input)
         text, note = narrator.split_ooc(body.input or "")
         if body.retake:
             if body.draft:
@@ -444,11 +447,11 @@ def build_router(deps: CampaignDeps) -> APIRouter:
         if body.draft:
             events = service.draft_turn(t, deps.model(), campaign_id, body.input, body.direction,
                                         await context_for(deps, project_id), jobs=deps.jobs, mode=body.mode,
-                                        to=body.to)
+                                        to=body.to, actions=acts)
         else:
             events = service.turn(t, deps.model(), campaign_id, body.input, body.direction,
                                   await context_for(deps, project_id), jobs=deps.jobs, mode=body.mode,
-                                  changes_after=body.changes_after, retake=body.retake, to=body.to)
+                                  changes_after=body.changes_after, retake=body.retake, to=body.to, actions=acts)
         player = None
         if body.view == "player":
             def player(done: dict) -> dict:

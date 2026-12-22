@@ -757,10 +757,18 @@ class CampaignCreate(BaseModel):
     name: str = ""
 
 
+class TurnAction(BaseModel):
+    """What one player character does in a turn (#6, SEVERAL_PLAYERS_PLAN.md D-2)."""
+    player_id: str
+    text: str = ""
+
+
 class TurnRequest(BaseModel):
     """One turn. `input` may end with a line of its own `(( note ))`: an out-of-character
-    direction for this turn, never stored as the action."""
+    direction for this turn, never stored as the action. `actions` is instead what each player
+    character does, in order (#6); the last one may end with the note. Not both."""
     input: str = ""
+    actions: List[TurnAction] = []
     direction: str = ""
     draft: bool = False                  # keep it as a draft for the GM (#34); nothing is committed
     mode: str = ""                       # who answers (#32): "" the core AI if there is one, else the

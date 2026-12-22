@@ -812,8 +812,19 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
     # Turns the summary covers are in the memory layer; only the ones after it stay verbatim.
     turns = [e for e in scene.events if e.type in ("player_action", "narration") and event_text(e)
              and e.seq > state.summary_through]
-    history = [{"role": "user" if e.type == "player_action" else "assistant",
-                "content": _data(event_text(e))} for e in turns]
+    history = []
+    for e in turns:
+        actor = e.payload.get("actor") if e.type == "player_action" else ""
+        text = _data(event_text(e))
+        if actor:                                  # one of several players' actions (#6, D-6): named, one message
+            text = f"{_data(state.cast[actor].display_name) if actor in state.cast else 'Player'}: {text}"
+            if history and history[-1]["role"] == "user" and history[-1].get("actors"):
+                history[-1]["content"] += "\n" + text
+                continue
+        history.append({"role": "user" if e.type == "player_action" else "assistant", "content": text,
+                        **({"actors": True} if actor else {})})
+    for h in history:
+        h.pop("actors", None)
     note = _data(scene.direction.strip()[:400])
     latest = _data(scene.player_input[:PLAYER_INPUT_CHARS]) or f"({user} waits to see what happens.)"
     focus = (f"[Continue the story from {user}'s action above. Write what happens and what the "
@@ -1343,7 +1354,7 @@ def _core_self(member: CastMember, t: Template, scene: CampaignScene, known: Lis
     return _data("\n".join(lines))
 
 
-def core_history(turns: List[Event], member_id: str, also: tuple = ()) -> List[dict]:
+def core_history(turns: List[Event], member_id: str, also: tuple = (), names: Optional[Dict[str, str]] = None) -> List[dict]:
     """The core AI's witnessed turns as chat messages, where only what they wrote is theirs
     (`assistant`): the player's actions, the narrator's text and other characters' lines are
     the user side, the narrator's marked "(Narrator)" (Whimsy issue #164: another character's
@@ -1354,7 +1365,8 @@ def core_history(turns: List[Event], member_id: str, also: tuple = ()) -> List[d
     parts: List[tuple] = []
     for e in turns:
         if e.type == "player_action":
-            parts.append(("user", event_text(e)))
+            actor = e.payload.get("actor") or ""           # one of several players (#6): by name
+            parts.append(("user", f"{(names or {}).get(actor) or 'Player'}: {event_text(e)}" if actor else event_text(e)))
             continue
         segs = e.payload.get("segments")
         if not isinstance(segs, list) or not segs:
@@ -1447,7 +1459,8 @@ def compile_core(scene: CampaignScene, member: CastMember, context_tokens: int,
     turns = [e for e in scene.events if e.type in ("player_action", "narration") and event_text(e)
              and e.seq > state.summary_through]
     seen = set(memory.witnessed(turns, member.id, name, also, named=False))
-    history = core_history([e for i, e in enumerate(turns) if i in seen], member.id, also)
+    history = core_history([e for i, e in enumerate(turns) if i in seen], member.id, also,
+                           {mid: m.display_name for mid, m in state.cast.items()})
     latest = _data(scene.player_input[:PLAYER_INPUT_CHARS]) or f"({user} waits for {name}.)"
     focus = (f"[Write {name}'s response, starting with [{name}]. Only {name}: no one else's words or "
              f"actions, and nothing {user} says, does or decides.{length_line(scene.reply_length)}]")

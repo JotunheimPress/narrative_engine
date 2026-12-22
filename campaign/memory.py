@@ -171,8 +171,10 @@ def witnessed(evs: List[Event], member_id: str, name: str, also: tuple = (),
         if (ids & set(e.participants) or ids & set(e.payload.get("present") or [])
                 or (named and pat.search(e.payload.get("text", "")))):
             keep.add(i)
-            if i > 0 and evs[i - 1].type == "player_action":
-                keep.add(i - 1)
+            j = i - 1
+            while j >= 0 and evs[j].type == "player_action":     # every player's action it answered (#6)
+                keep.add(j)
+                j -= 1
     return sorted(keep)
 
 

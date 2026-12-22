@@ -165,7 +165,7 @@ Read on 2026-12-22 at `484f958`.
 - Ticket: #22
 - Done 2026-12-22: `unittest campaign.tests.test_players` → 7 passed; whole suite 1,528 passed in 6 parts (46 skipped, as before).
 
-### [ ] S-2: A turn takes the players' actions
+### [x] S-2: A turn takes the players' actions
 - Files: `campaign/models.py` (`TurnRequest`), `campaign/service.py` (`scene_for`, `commit`, `done_body`),
   `campaign/narrator.py` (history), `campaign/recall.py`, `campaign/assist.py`, `campaign/memory.py`
   (`witnessed`)
@@ -188,6 +188,7 @@ Read on 2026-12-22 at `484f958`.
   - `input` on a one-player campaign stores exactly today's event.
 - Needs: S-1
 - Ticket: #23
+- Done 2026-12-22: `unittest campaign.tests.test_players` → 20 passed (two actions stored then the narration, the next history naming each actor, memory, recall and recap, refusals, a draft approved, Another take, a one-player `input` turn's event unchanged); whole suite 1,541 passed in 6 parts.
 
 ### [ ] S-3: The narrator is told about every player character
 - Files: `campaign/narrator.py` (rules, closing note, player layers, `_ties`, `names_of`, history),
@@ -399,3 +400,13 @@ Read on 2026-12-22 at `484f958`.
   reader of the log already knows `cast_changed`, so memory, export and the player view need nothing new. (Claude)
 - **D-20: the stores' own `campaign_created` (`files.py:321`, `pg.py:176`) is left alone.** It's written only when a
   caller gives no events, and `service.start` always gives its own. (Claude)
+- **D-21: until S-3, a turn with actions reads them as one text, "Ana: I open the door.\nBo: I keep watch."**
+  (`service.action_lines`). It's the action the prompt, scene limits, the addressed voice and the extraction already
+  read, so they work with several players before each learns more in S-3 to S-5. A one-player campaign sending
+  one action reads its text alone. (Claude)
+- **D-22: actions work with drafts, Another take and `to`.** Mythwarden's Approve mode plays every turn as a draft,
+  so a table needs them there. The draft keeps the actions in `Generated.actions`, and Another take with no new
+  action replays them. (Claude)
+- **D-23: a (( note )) is read from the last action only; one in another action stays its text.** (Claude)
+- **D-24: `preview_turn` doesn't take `actions` yet.** It's the GM's debug view; S-3 adds them there with the
+  prompt changes. (Claude)

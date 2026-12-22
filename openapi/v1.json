@@ -1969,9 +1969,36 @@
         "title": "TemplatesSource",
         "type": "object"
       },
-      "TurnRequest": {
-        "description": "One turn. `input` may end with a line of its own `(( note ))`: an out-of-character\ndirection for this turn, never stored as the action.",
+      "TurnAction": {
+        "description": "What one player character does in a turn (#6, SEVERAL_PLAYERS_PLAN.md D-2).",
         "properties": {
+          "player_id": {
+            "title": "Player Id",
+            "type": "string"
+          },
+          "text": {
+            "default": "",
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "player_id"
+        ],
+        "title": "TurnAction",
+        "type": "object"
+      },
+      "TurnRequest": {
+        "description": "One turn. `input` may end with a line of its own `(( note ))`: an out-of-character\ndirection for this turn, never stored as the action. `actions` is instead what each player\ncharacter does, in order (#6); the last one may end with the note. Not both.",
+        "properties": {
+          "actions": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TurnAction"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
           "changes_after": {
             "default": false,
             "title": "Changes After",
