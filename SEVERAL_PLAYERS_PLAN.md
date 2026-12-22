@@ -1,0 +1,380 @@
+# Several players in one campaign, each seeing only what their character knows
+
+Status: approved 2026-12-22 (owner)
+
+A campaign takes up to eight player characters, who act together in one turn. What each player may see is
+their own character's: what that character learned, was told or was there for. narrative_engine enforces it
+with the caller's token, so a client bug can't show one player another's secrets. This is what Mythwarden's
+S3 table needs (up to 5 players, Mythwarden D-6; X-2 and X-3). Closes #6 and #7, and builds the
+narrative_engine part of jp-parent `docs/spec-shared-auth.md` (S-5, S-6).
+
+Whimsy doesn't change. A campaign with one player reads, prompts and answers exactly as today.
+
+Three parts, each shippable on its own: **A** several players (S-1 to S-6), **B** knowledge per character
+(S-7, S-8), **C** enforcement (S-9 to S-11). S-12 is the records.
+
+## Today
+Read on 2026-12-22 at `484f958`.
+
+- **One player, two assumptions.**
+  - `Campaign.player_id` (`campaign/models.py:456`) and `WorldState.player()` (`models.py:642`, the first member
+    with role `player`). `service.load` (`campaign/service.py:72-85`) puts that one `PlayerCharacter` in
+    `Parts.player`, and every later step reads `p.player`.
+  - Parsed narration tags the player's lines with the literal member id `"player"`
+    (`campaign/narrator.py:894-924`).
+- **Start:** `service.start` (`service.py:145-178`) and `cast.build` (`campaign/cast.py:61-77`) add one player
+  member. `CampaignCreate.player_id` (`models.py:727`).
+- **A turn:** `TurnRequest.input` (`models.py:734`) has no actor. One `player_action` event with
+  `participants=[p.player.id]` (`service.py:963`). The prompt names one `{user}` throughout (`CAMPAIGN_RULES`,
+  `narrator.py:143-166`; the closing note, `narrator.py:818-830`), and has one player layer (`about_user`,
+  `control_note`, `secrets_note`; `narrator.py:716-739`, `campaign/player.py:34-94`).
+- **The guard** (`campaign/guard.py`) protects one persona, with one name, one pronoun and one `control`
+  (`guard_candidates` 165-219, `guard_segments` 351-372).
+- **State and memory:**
+  - `state.apply` (`campaign/state.py:352`) credits discoveries to the one player, and puts them in the
+    campaign-wide `discovered_secret_ids`.
+  - `met_player` (`cast.py:631-640`) and the relation edit (`cast.py:890-904`) target the one player.
+  - `memory.witnessed` (`campaign/memory.py:159-175`) takes the one action before a narration.
+  - `jobs.py:251` loads `camp.player_id`.
+- **Knowledge:**
+  - `CharacterKnowledge.revealed_to_player: bool` (`models.py:476`).
+  - `knowledge.player_knows` and `player_view` (`campaign/knowledge.py:43-75`) take one player.
+  - `annotation` (`knowledge.py:78`) writes "{user} knows it".
+- **Player view:**
+  - `GET …/player-view` (`campaign/player_view.py`) and a turn with `view: "player"` (PLAYER_VIEW_PLAN.md) are
+    safe for one player who isn't the author.
+  - `campaign/access.py` lists what a player may reach, and `campaign/tests/test_secrecy.py` plants markers and
+    walks every route.
+- **No auth:**
+  - `/api/v1` is open. `CampaignDeps.tenant(project_id)` (`campaign/api.py:60`) sees no caller.
+  - `campaign/auth_context.py` only carries the caller's token on to npc_maker; it never verifies it.
+  - bifrost has the verifier (`bifrost/auth/jwks.py`, `tokens.py`), and jp-auth runs on this machine.
+  - Whimsy already sends its user's token (`whimsy/services/ne_client.py:59`). Mythwarden's calls to
+    narrative_engine send none.
+- **Storage:** the running copy is on Postgres (`campaign/pg.py`, `campaign/db/`, Alembic). Campaigns and states
+  are JSON documents, so adding fields to them needs no migration. A new table does.
+- **Must not change:**
+  - Everything Whimsy calls, for a campaign with one player: requests, answers, segment ids (`"player"`), and
+    the prompt, byte for byte (likely failure 1).
+  - `chat/` (1:1 chats have their own `player_id`).
+  - Adventure and seed pack formats.
+
+## Decisions
+- **D-1: Knowledge is per character, and #7 is in this plan, enforcement included.** (user, 2026-12-22)
+- **D-2: A turn carries a list of actions, `[{player_id, text}]`.** A round sends everyone's actions in one
+  turn, and free-flowing play sends one. The narrator answers them together. `input` stays as it is, as one
+  action by the only player. (user, 2026-12-22)
+- **D-3: `Campaign.player_ids: List[str]`, with `player_id` kept as the first.**
+  - An old campaign loads with `player_ids = [player_id]`, and one-player clients read `player_id` as before.
+  - Cost if wrong: a field to drop later. (Claude)
+- **D-4: At most 8 players per campaign (`PLAYERS_MAX = 8`).** Above Mythwarden's 5, so it never binds there.
+  Each player's layer gets a share of the prompt's player budget, so the limit keeps every layer useful.
+  (Claude)
+- **D-5: In a campaign with several players, segments carry the player's member id, not `"player"`.** A
+  campaign with one player keeps `"player"`, so Whimsy sees no change. Two forms cost a line in each reader,
+  `segment_player(seg, state)`. (Claude)
+- **D-6: Each action is its own `player_action` event, with `actor` (the member id) in its payload.**
+  - The turn's events are the actions in the order given, then the narration.
+  - Old events read their actor from `participants[0]`.
+  - Memory, recall, Write for me, recap and the prompt's history name each action's actor: "Ana: I open
+    the door."
+  - A campaign with one player writes the history line exactly as today, with no name (D-17). (Claude)
+- **D-7: The narrator writes for no player character.**
+  - The rules and closing note name them all: "A human plays each of Ana and Bo … never write what Ana or Bo
+    say".
+  - The guard runs once for each player character, with that character's `control`, name and pronouns.
+  - Only the acting players' own action text counts as "retelling the action" (`_user_acts`).
+  - When two player characters share a pronoun, a sentence that opens with it is a candidate for both
+    (likely failure 3). (Claude)
+- **D-8: One player layer per player character, sharing today's player budget (`SHARES["player"]`).**
+  - The acting players' layers come first, then the others, and each is cut to its share.
+  - Each layer's secrets stay narrator-only, as today. (Claude)
+- **D-9: Discoveries and revelations go to characters, not the campaign.**
+  - A discovery adds a `CharacterKnowledge` row for each player character present at the turn, and nobody
+    else. Characters elsewhere learn it only when told (Mythwarden R-35).
+  - `discovered_secret_ids` stays, as "someone found this out", for the narrator's bookkeeping. It no longer
+    makes anything visible to a player.
+  - `revealed_to_player: bool` becomes `revealed_to: List[str]`, of player member ids.
+  - An old state loads with its discoveries and `True` flags given to its one player. The rows are written
+    when the state is next saved.
+  - Cost if wrong: a party that expects shared discoveries sees them only for those present. The GM can
+    tell the others (S-7's cast action). (Claude)
+- **D-10: The inventory stays the party's, one list.** In one scene it's visible at the table. A split party
+  (Mythwarden S4) may want it per character, and that's listed under "Not doing". (Claude)
+- **D-11: A player sees the events their character witnessed (`memory.witnessed`), from the turn they joined.**
+  The same rule the NPCs' memory already uses. (Claude)
+- **D-12: The viewer is named before auth is on, and resolved from the caller after.**
+  - Until S-10 is enforced, the player routes take `player_id` (a query value, or a body field on `play_turn`,
+    `assist`, `write` and `recap`).
+  - Once enforced, a player's caller resolves to their own character (S-10), and naming another one is refused
+    (403).
+  - A campaign with one player defaults to it, so Whimsy sends nothing new. (Claude)
+- **D-13: Enforcement is jp-parent shared auth S-5 and S-6 as approved there.**
+  - A caller is required, and every route has a rule from `campaign/access.py`.
+  - A campaign's GM and players live in a `campaign_members` table here (jp-parent D-1). Invitations stay in
+    Mythwarden (Mythwarden S1B D-4): its GM's call adds a member.
+  - It is off until `NE_REQUIRE_CALLER=1` is set, so turning it on is one step (S-11) that waits for both
+    clients to send tokens. (Claude, from jp-parent's approved spec)
+- **D-14: Players join and leave during a campaign.**
+  - `POST /campaigns/{id}/players {player_id}` adds a present player member.
+  - `DELETE /campaigns/{id}/players/{player_id}` marks the member `status: "left"`. Their history and what they
+    knew stay.
+  - The first player can't be removed, since they are `player_id` (D-3). (Claude)
+- **D-15: Scenario seeds "toward the player" go to the first player.** Others start as strangers to the NPCs.
+  An opening's `{{user}}` becomes every player's name, joined with "and". (Claude)
+- **D-16: A turn's `to` may not name a player character.** Nobody's AI voices them, as today for the one
+  player. (Claude)
+- **D-17: The one-player prompt is held byte for byte against `master`.** A golden test compiles fixture
+  campaigns on both and compares. Every prompt change is behind "several players". (Claude)
+
+## Open questions
+- **Q-1 (owner, when Mythwarden's S3 plan is written):** Mythwarden must send each user's token to
+  narrative_engine, which it doesn't today. S-11 waits for that, and so does Mythwarden's use of the per-player
+  views. That work is Mythwarden's, in its own plan.
+- **Q-2 (Claude, answered while building S-9):** which jp-auth address and JWKS path the running copy should
+  use. Read from the running jp-auth; no new service.
+
+## Steps
+
+### Part A: several players
+
+### [ ] S-1: A campaign holds several player characters
+- Files: `campaign/models.py`, `campaign/service.py` (`start`, `load`, `delete_player`), `campaign/cast.py`
+  (`build`, `fill_relations`), `campaign/start.py`, `campaign/api.py`, `campaign/files.py`, `campaign/pg.py`,
+  `openapi/v1.json`, a new `campaign/tests/test_players.py`
+- Interfaces:
+  - `Campaign.player_ids: List[str]`.
+  - `CampaignCreate.player_ids: List[str] = []`, used when `player_id` is empty.
+  - `WorldState.players() -> List[CastMember]`, active ones in campaign order. `WorldState.player()` stays, as
+    the first.
+  - `WorldState.player_member(player_id) -> Optional[CastMember]`.
+  - `Parts.players: Dict[str, PlayerCharacter]`, with `Parts.player` as the first.
+  - `POST …/campaigns/{id}/players` and `DELETE …/campaigns/{id}/players/{player_id}` (D-14), operation ids
+    `add_campaign_player` and `remove_campaign_player`, both `NOT_PLAYER`.
+  - The `campaign_created` event's payload gains `player_ids`.
+- Values:
+  - `PLAYERS_MAX = 8`.
+  - Refused with 400: "a campaign has at most 8 players", "{name} already plays in this campaign", "the
+    first player can't leave".
+  - `delete_player` refuses a player in any campaign's `player_ids`.
+- Check:
+  - `test_players.py`: create with three players, add one, remove one, refusals, and an old campaign
+    document without `player_ids` loads as `[player_id]`.
+  - The full suite passes.
+- Needs: nothing
+
+### [ ] S-2: A turn takes the players' actions
+- Files: `campaign/models.py` (`TurnRequest`), `campaign/service.py` (`scene_for`, `commit`, `done_body`),
+  `campaign/narrator.py` (history), `campaign/recall.py`, `campaign/assist.py`, `campaign/memory.py`
+  (`witnessed`)
+- Interfaces:
+  - `TurnRequest.actions: List[TurnAction]`, where `TurnAction = {player_id: str, text: str}`.
+  - `input` and `actions` together are refused.
+  - `player_action` event payload `{text, actor}` (D-6).
+  - `event_actor(ev, state) -> str`.
+- Values:
+  - Each action's text is capped at today's `PLAYER_INPUT_CHARS`.
+  - Refused with 400:
+    - "{name} isn't in the scene" (not present);
+    - "{name} has already acted this turn" (a duplicate);
+    - "{id} doesn't play in this campaign".
+  - A `(( note ))` is read from the last action only.
+- Check:
+  - Tests for a turn with two actions: two events, then the narration.
+  - Memory witnessed by each NPC present includes both.
+  - Recall and recap label each action with its actor.
+  - `input` on a one-player campaign stores exactly today's event.
+- Needs: S-1
+
+### [ ] S-3: The narrator is told about every player character
+- Files: `campaign/narrator.py` (rules, closing note, player layers, `_ties`, `names_of`, history),
+  `campaign/player.py`, `campaign/service.py` (opening macros)
+- Interfaces:
+  - `compile_turn` reads `scene.players` (all of them) and `scene.actors` (who acted this turn).
+  - `CampaignScene.player` stays the first.
+- Values:
+  - The closing note with several players: "[Continue the story from the actions above: Ana's and Bo's. Write
+    what happens and what the others say and do, tagging each speaker. Leave the words, choices and feelings
+    of Ana, Bo and Cy to their players.]"
+  - "{name} waits." for a player who didn't act.
+  - The layer heading is "{NAME} (PLAYED BY A HUMAN)".
+- Check:
+  - The golden test (D-17): every fixture with one player compiles to the same bytes as `master` (fixtures
+    saved from `master` into `campaign/tests/fixtures/prompts/`).
+  - A three-player fixture names all three in the rules, has three layers within the player budget, and
+    keeps each one's secrets narrator-only.
+- Needs: S-2
+
+### [ ] S-4: The guard and the parser keep every player character the players'
+- Files: `campaign/narrator.py` (`parse_segments`, `_carry_speakers`, `without_held`, `_held_speech` and the
+  other `state.player()` exclusions), `campaign/guard.py`, `campaign/service.py` (`_gm_segments`, the GM draft
+  guard), `campaign/cast.py` (`add_ephemeral`'s name refusal, `kin_matches`)
+- Interfaces:
+  - `guard_segments(model, segments, personas: List[PlayerCharacter], …, actions: Dict[str, str])`.
+  - The one-persona form stays as a wrapper.
+  - `segment_player(seg, state) -> str` (D-5).
+- Values: a sentence opening with a pronoun two player characters share is a candidate for both (D-7).
+- Check:
+  - Tests: a narration that writes Bo's words while Ana acts loses those words.
+  - With `control.dialogue` on for Bo, Bo's narrated speech stays.
+  - "She nods." after Ana and Bo (both "she") is judged.
+  - A tag "[Bo]" in a three-player campaign carries Bo's member id.
+  - The existing guard and parsing tests pass unchanged.
+- Needs: S-3
+
+### [ ] S-5: The story's state and memory follow each player character
+- Files: `campaign/state.py` (`apply`, `found_out`, `told`, the prompts' player lines), `campaign/cast.py`
+  (`met_player`, relation edit), `campaign/memory.py`, `campaign/jobs.py`, `campaign/service.py`
+  (`met_player` calls, participants)
+- Interfaces:
+  - `met_player(state, member_id, player_member_id, …)`.
+  - The cast action `relation` takes `toward: player_id`, with the first player by default.
+  - The memory job loads every player in `player_ids`.
+- Values: a note an NPC keeps about a player names that player.
+- Check:
+  - Tests: an NPC meets Ana but not Bo.
+  - A relation edge toward Bo.
+  - A memory rebuild with two players.
+  - A memory job with a removed player still runs.
+- Needs: S-2
+
+### [ ] S-6: Branch, export and cast import with several players
+- Files: `campaign/service.py` (`branch`), `campaign/models.py` (`BranchRequest`), `campaign/export.py`,
+  `campaign/castimport.py`
+- Interfaces:
+  - `BranchRequest.players: Dict[str, str]` (old to new). `player_id` stays, for the first.
+  - The export's `persona` stays as the first, with `personas: [{id, name}]` beside it.
+  - Cast import remaps every player member.
+- Check:
+  - Tests: branch a three-player campaign, replacing one player.
+  - Export lists three personas.
+  - A one-player export is byte-identical to today's.
+- Needs: S-1
+
+### Part B: knowledge per character (#7)
+
+### [ ] S-7: Knowledge belongs to characters
+- Files: `campaign/models.py` (`CharacterKnowledge`), `campaign/knowledge.py`, `campaign/state.py`
+  (discoveries, D-9), `campaign/service.py` (load: old flags; a cast action to tell a player character a fact),
+  `campaign/narrator.py` (the notes' annotations)
+- Interfaces:
+  - `CharacterKnowledge.revealed_to: List[str]`, replacing `revealed_to_player`. The old flag is read on load.
+  - `knowledge.knows(entry, state, viewer: CastMember, templates)` replaces `player_knows`, which stays as a
+    wrapper for the first player.
+  - `knowledge.view_for(state, viewer)`.
+  - The cast action `tell {fact_id, player_id}` (the GM's).
+- Values:
+  - The annotation with several players: "Ana knows it. Bo and Cy do not." With one player, exactly today's
+    words.
+- Check:
+  - Tests: a secret found out while only Ana is present is Ana's, not Bo's.
+  - Telling Bo makes it his.
+  - An old state with `discovered_secret_ids` and `revealed_to_player` gives them to its one player.
+  - The annotation golden lines for one player are unchanged.
+- Needs: S-5
+
+### [ ] S-8: Every player route answers for one character
+- Files: `campaign/player_view.py`, `campaign/service.py` (`player_view`, `player_done`, assist, write,
+  recap), `campaign/api.py`, `campaign/access.py`, `campaign/tests/test_secrecy.py`, `openapi/v1.json`
+- Interfaces:
+  - `player_id` on `campaign_player_view` (query), and on `play_turn`, `assist_player`, `write_for_me` and
+    `recap_campaign` (body) (D-12).
+  - Each `PLAYER` entry in `access.py` names `player_id` among its `args`.
+  - `player_view.view(…, viewer)`:
+    - `cast` shows the other player characters present;
+    - `me` is the viewer;
+    - `knows` and `events` are the viewer's (D-11).
+- Values:
+  - Missing `player_id` with several players: 400 "say which player's view".
+  - An id not in the campaign: 404.
+- Check:
+  - `test_secrecy.py` gains a two-player walk. A marker known only to Ana (her secret, a fact she found out,
+    an event she alone witnessed, her own `control`) never appears in any answer for Bo, on every `PLAYER`
+    route. Ana's appear in hers.
+  - The one-player walk passes unchanged.
+- Needs: S-7
+
+### Part C: enforcement (jp-parent shared auth S-5, S-6)
+
+### [ ] S-9: narrative_engine requires a caller
+- Files: `campaign/auth_context.py` (verify, through bifrost's `JwksCache`), `campaign/api.py` (`tenant` takes
+  the caller), `campaign/access.py` (a rule per route: `catalog-read`, `catalog-change`, `create`, `gm`,
+  `player`, `public`), `main.py`, `requirements.txt` (bifrost with `[server]`'s verifier only), a new
+  `campaign/tests/test_auth.py`
+- Interfaces:
+  - `Caller {account_id, project_id, project_role}` from a verified token.
+  - `NE_REQUIRE_CALLER` (default `0`) and `NE_AUTH_JWKS_URL`.
+  - With `0`, nothing changes.
+  - With `1`, a route without a valid caller answers 401 problem+json.
+- Values: the project roles and their routes are jp-parent's table (`docs/spec-shared-auth.md`, "Routes").
+- Check:
+  - `test_auth.py` with locally minted keys walks every served route, as the route walk does.
+  - A no-role, a wrong-project and an expired token are tried on each; each is refused or allowed as the
+    table says.
+  - The whole suite passes with `NE_REQUIRE_CALLER=0`, and again with `1` and minted tokens.
+- Needs: S-8
+
+### [ ] S-10: Campaign members decide who is GM and who plays whom
+- Files: `campaign/db/migrations/versions/0005_campaign_members.py`, `campaign/db/__init__.py`, `campaign/pg.py`,
+  `campaign/files.py`, `campaign/service.py`, `campaign/api.py`
+- Interfaces:
+  - The table `campaign_members (project_id, campaign_id, account_id, role 'gm'|'player', player_id)`, with
+    primary key `(project_id, campaign_id, account_id)`.
+  - The file store keeps the same rows in `members.json`.
+  - The creator becomes GM.
+  - `GET` and `PUT …/campaigns/{id}/members/{account_id}`, and `DELETE` (GM only).
+  - A player caller's `player_id` is their membership's (D-12).
+- Values:
+  - A player naming another `player_id`: 403 "that isn't your character".
+  - A removed member's next request: 403, even with a token that is still valid.
+- Check:
+  - jp-parent's role table, cell by cell, in `test_auth.py`.
+  - Removal takes effect at once.
+  - The Alembic upgrade and downgrade run on a scratch database.
+  - Existing campaigns get their creator, the project owner, as GM when the migration runs.
+- Needs: S-9
+- Changes data when deployed: the migration runs on the running Postgres at S-11, not before.
+
+### [ ] S-11: Turn it on here (changes running services and data: ask first)
+- What:
+  1. Tag the running image as a rollback, and back up the `narrative_engine` schema.
+  2. Rebuild with the migration.
+  3. Set `NE_REQUIRE_CALLER=1` only once Whimsy and Mythwarden both send tokens (Q-1).
+  4. Check Whimsy's two campaigns and Mythwarden's health.
+- Undo: `NE_REQUIRE_CALLER=0` and rebuild. For the migration, downgrade and restore the backup.
+- Check:
+  - Sign in as a GM and as two players through jp-auth.
+  - Each player's view shows only their character's.
+  - Remove one and they are refused at once.
+  - One real turn with two actions uses the GPU, so it needs the owner's OK.
+- Needs: S-10, Q-1
+
+### [ ] S-12: Records
+- `README.md`, `openapi/v1.json`.
+- jp-parent `docs/spec-shared-auth.md`: tick S-5 and S-6, and lift the "a second player is refused" note.
+- Mythwarden `REQUIREMENTS.md` X-2 and X-3.
+- Close #6 and #7.
+- Needs: S-11
+
+## Likely failures
+1. A change for several players alters the one-player prompt or answers, and Whimsy's narration shifts
+   unnoticed → the golden prompt test (D-17, S-3), and S-2's and S-6's byte-identical checks for one player.
+2. Old campaigns in the running Postgres (no `player_ids`, `revealed_to_player`, events without `actor`) →
+   S-1, S-2 and S-7 each load an old document saved from `master` in their tests. S-11 backs up first.
+3. Two player characters with the same pronoun: the guard misses "she" for one of them, or cuts an NPC's
+   line → S-4's test for shared pronouns. Judged lines are kept when unsure, as today.
+4. A memory job or late extraction runs with no caller once auth is on, and is refused → background work
+   runs `detached` and reads the store directly, not through a route. S-9's suite run with
+   `NE_REQUIRE_CALLER=1` includes the memory job tests.
+5. jp-auth is slow or down when auth is on → the JWKS is cached (bifrost `JwksCache`). With no keys at all,
+   routes answer 503 rather than letting callers through. That's tested in S-9.
+
+## Not doing
+- Inventory per character (D-10).
+- Several scenes at once (#9), the live feed (#8) and the generation queue (#11): Mythwarden S3 and S4 use
+  those separately.
+- Pack and seed formats with several personas: a pack still has at most one persona.
+- Whispers in scene (Mythwarden R-56, X-15).
+- Mythwarden's own side: sending tokens, the table UI and rounds (its S3 plan).
+
+## Decided while building
