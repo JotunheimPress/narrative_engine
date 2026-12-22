@@ -273,5 +273,80 @@ class SeveralInThePrompt(unittest.TestCase):
         self.assertEqual(msgs[-2]["content"], "(Wren, Bo and Cy wait to see what happens.)")
 
 
+class SeveralGuarded(unittest.TestCase):
+    """The guard and the parser keep every player character the players' (S-4)."""
+
+    def setUp(self):
+        from campaign.models import CastMember, PlayerCharacter
+        from campaign.tests.test_narrator import scene
+        self.sc = scene()
+        self.ana, self.bo = (PlayerCharacter(id="ana", name="Ana", pronouns="she/her"),
+                             PlayerCharacter(id="bo", name="Bo", pronouns="she/her"))
+        for pc in (self.ana, self.bo):
+            self.sc.state.cast[pc.id] = CastMember(id=pc.id, display_name=pc.name, player_id=pc.id, tier="core",
+                                                   role="player", presence="present")
+        self.pcs = [self.sc.player, self.ana, self.bo]
+
+    def judge(self, answers):
+        class Judge:
+            def __init__(self):
+                self.prompts = []
+
+            async def generate_answer(self, prompt, params):
+                self.prompts.append(prompt)
+                return answers.pop(0) if answers else ""
+        return Judge()
+
+    def run_guard(self, segments, model, **kw):
+        import asyncio
+        from campaign import guard
+        return asyncio.run(guard.guard_segments(model, segments, self.pcs, state=self.sc.state, **kw))
+
+    def test_a_tag_carries_the_player_member_id(self):
+        from campaign import narrator
+        segs = narrator.parse_segments('[Bo] "We should go," she says.\n\n[Mara Vell] "Not yet."',
+                                       self.sc.state, self.sc.player)
+        self.assertEqual([s["member_id"] for s in segs], ["bo", "mara"])
+        self.assertEqual(narrator.segment_player(segs[0], self.sc.state), "bo")
+        self.assertEqual(narrator.segment_player(segs[1], self.sc.state), "")
+        one = narrator.parse_segments('[Wren] "Hi."', self.sc.state.model_copy(update={"cast": {
+            k: v for k, v in self.sc.state.cast.items() if k not in ("ana", "bo")}}), self.sc.player)
+        self.assertEqual(one[0]["member_id"], "player")          # one player: as before (D-5)
+
+    def test_bo_s_words_go_while_ana_acts(self):
+        segs = [{"speaker": "Bo", "member_id": "bo", "text": '"I will hold the door," Bo says.'},
+                {"speaker": "Mara Vell", "member_id": "mara", "text": '"Hurry," Mara says.'}]
+        out, tidied = self.run_guard(segs, self.judge([]), actions={"ana": "I run for the boat."})
+        self.assertTrue(tidied)
+        self.assertEqual([s["member_id"] for s in out], ["mara"])
+
+    def test_bo_s_control_keeps_her_lines(self):
+        from campaign.models import PlayerControl
+        self.bo.control = PlayerControl(actions=True, dialogue=True)
+        segs = [{"speaker": "Bo", "member_id": "bo", "text": '"I will hold the door," Bo says.'},
+                {"speaker": "Ana", "member_id": "ana", "text": '"Go," Ana says.'}]
+        out, _ = self.run_guard(segs, self.judge([]), judge=False)
+        self.assertEqual([s["member_id"] for s in out], ["bo"])
+
+    def test_a_shared_pronoun_is_judged_for_both(self):
+        from campaign import guard
+        text = "Mara Vell waves at Ana and Bo. She nods and steps aboard."
+        self.assertIn(2, guard.guard_candidates(text, self.ana))
+        self.assertIn(2, guard.guard_candidates(text, self.bo))
+        model = self.judge(["1 no", "2 yes", "2 no"])
+        out, tidied = self.run_guard([{"speaker": "", "member_id": "", "text": text}], model,
+                                     actions={"ana": "I wave back."})
+        self.assertGreaterEqual(len(model.prompts), 2)              # one judge for each who could be in it
+        self.assertTrue(tidied)
+        self.assertNotIn("She nods", out[0]["text"])
+
+    def test_each_one_s_own_action_counts_only_for_them(self):
+        text = "Ana runs for the boat. Bo runs for the boat too."
+        model = self.judge(["2 yes"])
+        out, _ = self.run_guard([{"speaker": "", "member_id": "", "text": text}], model,
+                                actions={"ana": "I run for the boat."})
+        self.assertEqual(len(model.prompts), 1)                     # Ana's retelling isn't judged; Bo's line is
+        self.assertEqual(out[0]["text"], "Ana runs for the boat.")
+
 if __name__ == "__main__":
     unittest.main()

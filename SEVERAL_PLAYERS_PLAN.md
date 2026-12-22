@@ -211,7 +211,7 @@ Read on 2026-12-22 at `484f958`.
 - Ticket: #24
 - Done 2026-12-22: `test_prompt_golden` → 16 one-player prompts (8 scenes, narrator and core AI) byte for byte as saved from `master` (`campaign/tests/fixtures/prompts/one_player.json`, made by `campaign/tests/prompt_cases.py`); `test_players` → 24 passed, with the three-player rules, closing note, layers in the player budget and secrets; whole suite 1,546 passed in 6 parts.
 
-### [ ] S-4: The guard and the parser keep every player character the players'
+### [x] S-4: The guard and the parser keep every player character the players'
 - Files: `campaign/narrator.py` (`parse_segments`, `_carry_speakers`, `without_held`, `_held_speech` and the
   other `state.player()` exclusions), `campaign/guard.py`, `campaign/service.py` (`_gm_segments`, the GM draft
   guard), `campaign/cast.py` (`add_ephemeral`'s name refusal, `kin_matches`)
@@ -228,6 +228,7 @@ Read on 2026-12-22 at `484f958`.
   - The existing guard and parsing tests pass unchanged.
 - Needs: S-3
 - Ticket: #25
+- Done 2026-12-22: `test_players` → 29 passed (a `[Bo]` tag carries Bo's id, Bo's words go while Ana acts, Bo's control keeps her lines, a shared "she" judged for both, one player's action excuses only their own sentences); `test_prompt_golden` unchanged; whole suite 1,551 passed in 6 parts.
 
 ### [ ] S-5: The story's state and memory follow each player character
 - Files: `campaign/state.py` (`apply`, `found_out`, `told`, the prompts' player lines), `campaign/cast.py`
@@ -418,3 +419,10 @@ Read on 2026-12-22 at `484f958`.
 - **D-26: until S-5, an NPC's notes show as "Remembers:" with several players.** They are about "the player" today,
   and S-5 makes them say which. (Claude)
 - **D-27: a core AI's player layers carry no secrets, as with one player** (`_player_layers(secrets=False)`). (Claude)
+- **D-28: a player character's tagged paragraph stays only when their `control` allows both actions and words,
+  as with one player.** The step's check said `control.dialogue`; the guard's rule has always needed both, and
+  one rule for one and several players is simpler to explain. (Claude)
+- **D-29: "[Mum]" matches a relative of any player character** (`cast.kin_matches`); two players' mothers make
+  it ambiguous, and nobody new is made. (Claude)
+- **D-30: who has met whom (`cast.met_player`) still follows the first player until S-5**, which owns the state
+  per player character. (Claude)

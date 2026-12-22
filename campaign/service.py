@@ -459,6 +459,21 @@ def for_voice(limits: scene_limits.TurnLimits, state: WorldState, voice: str) ->
     return limits
 
 
+def _personas(p: Parts):
+    """Who the guard keeps the narration off: the player character, or every one of them (#6)."""
+    return list(p.players.values()) if len(p.players) > 1 else p.player
+
+
+def _own_actions(actions: Optional[List[dict]]) -> Optional[Dict[str, str]]:
+    """Each acting player character's own words this turn, by member id (D-7), or None for one action."""
+    if not actions:
+        return None
+    out: Dict[str, str] = {}
+    for a in actions:
+        out[a["actor"]] = "\n".join(x for x in (out.get(a["actor"], ""), a["text"]) if x)
+    return out
+
+
 _BARE_TAG = re.compile(r"\[[^\]\n]{0,80}\]?")
 
 
@@ -758,7 +773,7 @@ def _cast_pass(p: Parts, state: WorldState, segments: List[dict], player_input: 
                                          payload={"member_id": m.id, "name": m.display_name,
                                                   "scene": m.scene, "event_id": narration_id}))
     speakers = list(dict.fromkeys(s["member_id"] for s in segments
-                                  if s["member_id"] and s["member_id"] != "player"))
+                                  if s["member_id"] and not narrator.segment_player(s, state)))
     for mid in speakers:
         came_back = state.cast[mid].status == "disposable"
         if cast_mod.arrive(state, mid):
@@ -935,6 +950,7 @@ async def generate(tenant: Tenant, model: Model, campaign_id: str, input_text: s
         yield {"retry": {"copied": run}}
         messages = narrator.retry_note(compiled.messages, run, pname)
     segments = narrator.parse_segments(text, p.state, p.player)
+    own = _own_actions(actions or (again.actions if again is not None else None)) if len(p.players) > 1 else None
     segments = narrator.drop_echoes(segments)                                 # prompt lines it copied
     segments, kept_to_voice = narrator.keep_voice(segments, p.state, voice)   # each writer its own part
     segments = scene_limits.strip_headings(segments, scene.limits)            # no move the turn doesn't make
@@ -943,13 +959,13 @@ async def generate(tenant: Tenant, model: Model, campaign_id: str, input_text: s
     kept_to_voice = kept_to_voice or held_back
     if voice is not None:
         t = p.templates.get(voice.template_id)
-        segments, tidied = await guard.guard_segments(model, segments, p.player, voice.display_name,
+        segments, tidied = await guard.guard_segments(model, segments, _personas(p), voice.display_name,
                                                       (t.pronouns if t else "") or "they/them",
                                                       action=scene.player_input, state=p.state,
-                                                      judge=p.campaign.options.guard)
+                                                      judge=p.campaign.options.guard, actions=own)
     else:
-        segments, tidied = await guard.guard_segments(model, segments, p.player, action=scene.player_input,
-                                                      state=p.state, judge=p.campaign.options.guard)
+        segments, tidied = await guard.guard_segments(model, segments, _personas(p), action=scene.player_input,
+                                                      state=p.state, judge=p.campaign.options.guard, actions=own)
     segments, dropped = narrator.without_held(                        # the GM voices them (#34)
         p.state, segments, scene.player_input,
         {m.id: p.templates[m.template_id].pronouns for m in p.state.cast.values() if m.template_id in p.templates},
@@ -1394,13 +1410,12 @@ def _plain(segments: List[dict]) -> List[dict]:
 
 def _gm_segments(p: Parts, segments: List[dict]) -> List[dict]:
     """The GM's edit of a draft's narration, checked: never the player's words."""
-    player = p.state.player()
-    mine = {"player", p.player.id} | ({player.id} if player else set())
-    pname = (p.player.name or "").strip().lower()
+    mine = {"player", p.player.id} | narrator.player_ids(p.state) | set(p.players)
+    pnames = {(pc.name or "").strip().lower() for pc in p.players.values()} | {(p.player.name or "").strip().lower()}
     out = _plain(segments)
     for seg in out:
         speaker, mid = seg["speaker"], seg["member_id"]
-        if mid in mine or (speaker and (speaker.lower() == pname or cast_mod.match(p.state, speaker) in mine)):
+        if mid in mine or (speaker and (speaker.lower() in pnames or cast_mod.match(p.state, speaker) in mine)):
             raise Refused(GM_WRITES_PLAYER)
         if mid and mid not in p.state.cast:
             raise Refused(f"no cast member {mid}")
@@ -1439,8 +1454,9 @@ async def _approve(tenant: Tenant, model: Model, campaign_id: str, draft_id: str
     if edited:
         if jobs is not None:
             await jobs.step_aside()
-        segments, more = await guard.guard_segments(model, segments, p.player, action=g.player_input,
-                                                     state=p.state, judge=p.campaign.options.guard)
+        segments, more = await guard.guard_segments(model, segments, _personas(p), action=g.player_input,
+                                                     state=p.state, judge=p.campaign.options.guard,
+                                                     actions=_own_actions(g.actions) if len(p.players) > 1 else None)
         tidied = tidied or more
         if not segments:
             raise Refused("nothing is left of the narration once the player's part is taken out")

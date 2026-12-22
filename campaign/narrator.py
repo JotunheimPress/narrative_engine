@@ -459,6 +459,22 @@ def _stranger_to(member: CastMember, scene: CampaignScene) -> str:
     return "" if e is not None and e.has_met else (scene.player.name or "User")
 
 
+def player_ids(state: WorldState) -> set:
+    """The member ids of the player characters still playing, and the first one's (#6)."""
+    first = state.player()
+    return {m.id for m in state.players()} | ({first.id} if first is not None else set())
+
+
+def segment_player(seg: dict, state: WorldState) -> str:
+    """The player character a segment is tagged as, by member id, else "" (SEVERAL_PLAYERS_PLAN.md D-5): with
+    one player a segment says "player", with several the player's member id."""
+    mid = seg.get("member_id") or ""
+    if mid == "player":
+        first = state.player()
+        return first.id if first is not None else "player"
+    return mid if mid in player_ids(state) else ""
+
+
 def event_text(ev: Event) -> str:
     return str(ev.payload.get("text") or "")
 
@@ -542,13 +558,12 @@ def _held_speech(state: WorldState, segments: List[dict], held: set, said: str, 
     losing another character's line is worse, passers-by too ('The dock hands shake their heads. One says,
     "No."', #18). Prose without speech always stays (MYTHWARDEN_GM_PLAN.md Q-2). `pronouns` is what is known of
     them and `words` what their description calls them (`called`), by member id."""
-    player = state.player()
-    pid = player.id if player else ""
-    here = [m for m in state.present() if m != pid]
+    pids = player_ids(state)
+    here = [m for m in state.present() if m not in pids]
     alone = here[0] if len(here) == 1 else ""
 
     def only(ids: List[str]) -> str:
-        ids = [m for m in ids if m != pid]
+        ids = [m for m in ids if m not in pids]
         return ids[0] if len(ids) == 1 else ""
 
     calls = {m: _calls(words.get(m, ""), segments) for m in here
@@ -571,7 +586,7 @@ def _held_speech(state: WorldState, segments: List[dict], held: set, said: str, 
     for i, s in enumerate(segments):
         outside = _SPEECH.sub(" ", s["text"])
         if s.get("speaker"):
-            mid = s.get("member_id") if s.get("member_id") != "player" else ""
+            mid = s.get("member_id") if not segment_player(s, state) else ""
             held_one = by_word(s["text"]) if mid and mid not in held and _SPEECH.search(s["text"]) else ""
             if held_one and not cast_mod.named_in(state, mid, outside):
                 out.add(i)                        # carried on from the last speaker, or mis-tagged
@@ -579,7 +594,7 @@ def _held_speech(state: WorldState, segments: List[dict], held: set, said: str, 
             last, stranger = mid, False
             continue
         everyone = cast_mod.mentioned(state, outside)
-        named = [m for m in everyone if m != pid]
+        named = [m for m in everyone if m not in pids]
         if not _SPEECH.search(s["text"]):
             if named:
                 last, stranger = only(named), False
@@ -1015,11 +1030,20 @@ def parse_segments(text: str, state: WorldState, pc: PlayerCharacter) -> List[di
     """The narration as [{speaker, member_id, text}]: a paragraph opening with [Name] is
     that character's, anything else is narration (speaker ""). Names, aliases and first
     names resolve to cast members (cast.name_index); an unknown name has member_id "" (the
-    turn may make them an ephemeral). A tag for the player's character is "player"."""
+    turn may make them an ephemeral). A tag for the player's character is "player"; with several player
+    characters, the one it names by member id (D-5)."""
     index = cast_mod.name_index(state)
     player = state.player()
-    pname = (pc.name or "").strip().lower()
-    pkeys = {pname, pname.split()[0] if pname.split() else ""} - {""}
+    pids = player_ids(state)
+    many = len(state.players()) > 1
+    keys: Dict[str, str] = {}
+    names = [(pc.name, player.id if player is not None else "player")] + \
+        ([(state.cast[m].display_name, m) for m in pids if m in state.cast] if many else [])
+    for name, pid in names:
+        name = (name or "").strip().lower()
+        for k in (name, name.split()[0] if name.split() else ""):
+            if k:
+                keys.setdefault(k, pid)
     out: List[dict] = []
     for para in [p.strip() for p in re.split(r"\n\s*\n", text or "") if p.strip()]:
         if _SEPARATOR.match(para):
@@ -1040,8 +1064,9 @@ def parse_segments(text: str, state: WorldState, pc: PlayerCharacter) -> List[di
                     mid, tag = found, head
                     break
         body = _lead_off(para[m.end():].strip(), tag, mid, index, state)
-        if tag.lower() in pkeys or (player is not None and mid == player.id):
-            mid = "player"
+        hit = keys.get(tag.lower(), "") or (mid if mid in pids else "")
+        if hit:
+            mid = hit if many else "player"
         out.append({"speaker": tag, "member_id": mid, "text": body})
     return _carry_speakers(_fix_tags([s for s in out if s["text"]], state), state)
 
@@ -1088,14 +1113,14 @@ def _fix_tags(segs: List[dict], state: WorldState) -> List[dict]:
     voices (those lines would be dropped later). A paragraph with no speech is left alone: speech
     running on from the last paragraph, "Inside. Come.\"", and the tagged character's actions often
     don't name them."""
-    player = state.player()
+    pids = player_ids(state)
     core = cast_mod.core_ai(state)
-    among = [m for m in state.present() if m != (player.id if player else "")
+    among = [m for m in state.present() if m not in pids
              and m != (core.id if core else "") and not state.cast[m].held]
     out = []
     for s in segs:
         mid = s["member_id"]
-        if not s["speaker"] or mid in ("", "player") or mid not in state.cast:
+        if not s["speaker"] or mid in ("", "player") or mid in pids or mid not in state.cast:
             out.append(s)
             continue
         outside = _SPEECH.sub(" ", s["text"])
@@ -1117,25 +1142,25 @@ def _carry_speakers(segs: List[dict], state: WorldState) -> List[dict]:
       - no clue at all: the only character in the scene, if there is just one
     The last two don't tag someone the GM voices, whose lines are removed: `_held_speech` decides those.
     The player's character is never given a line."""
-    player = state.player()
-    pid = player.id if player else ""
-    here = [m for m in state.present() if m != pid]
+    pids = player_ids(state)
+    here = [m for m in state.present() if m not in pids]
     current = None
     for s in segs:
         if s["speaker"]:
-            current = s["member_id"] if s["member_id"] not in ("", "player") else None
+            current = s["member_id"] if s["member_id"] and not segment_player(s, state) else None
             continue
         outside = _SPEECH.sub(" ", s["text"])
         everyone = cast_mod.mentioned(state, outside)
-        named = [m for m in everyone if m != pid]
-        if pid and pid in everyone:
+        named = [m for m in everyone if m not in pids]
+        theirs = bool(pids & set(everyone))
+        if theirs:
             current = None              # about the player: the next line may be the player's
         if not _SPEECH.search(s["text"]):
             # Naming one character who wasn't in the scene (someone walking in) makes them the likely
             # speaker even when it names the player too (Whimsy #147: "Hermione Granger enters the Great
             # Hall", then '"Hullo, Rowan," she greets him', went to the house elves).
-            current = named[0] if len(named) == 1 and (pid not in everyone or named[0] not in here) else (
-                None if (named or pid in everyone) else current)
+            current = named[0] if len(named) == 1 and (not theirs or named[0] not in here) else (
+                None if (named or theirs) else current)
             continue
         who = named[0] if len(named) == 1 else None
         if current and _PRONOUN_LED.match(outside.strip()):
@@ -1163,8 +1188,8 @@ def _retag_forced_opening(segments: List[dict], state: WorldState, voice: CastMe
         return segments
     first = segments[0]
     outside = _SPEECH.sub(" ", first["text"])
-    player = state.player()
-    named = [m for m in cast_mod.mentioned(state, outside) if m != (player.id if player else "")]
+    pids = player_ids(state)
+    named = [m for m in cast_mod.mentioned(state, outside) if m not in pids]
     if voice.id in named or len(named) != 1 or named[0] not in state.cast:
         return segments
     other = state.cast[named[0]]

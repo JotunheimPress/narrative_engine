@@ -311,10 +311,11 @@ def kin_matches(state: WorldState, name: str) -> List[str]:
     kin = _kin(_name_words(_clean_name(name)))
     if player is None or not kin:
         return []
+    theirs = {x.id for x in state.players()} | {player.id}      # toward any player character (#6)
     out = []
     for e in state.edges:
         m = state.cast.get(e.source)
-        if e.target != player.id or m is None or m.role == "player" or m.status == "archived":
+        if e.target not in theirs or m is None or m.role == "player" or m.status == "archived":
             continue
         rel = e.relation or e.note.split(";")[0]
         if _kin(_name_words(rel)) == kin and m.id not in out:
@@ -438,9 +439,9 @@ def add_ephemeral(state: WorldState, name: str, first_line: str) -> Optional[Cas
     name = _clean_name(name)
     if len(name) < 2 or name.lower() in GENERIC:
         return None
-    player = state.player()
-    if player and name.lower() in (player.display_name.lower(), player.display_name.lower().split()[0]):
-        return None
+    for player in [m for m in state.cast.values() if m.role == "player"]:        # every player character (#6)
+        if name.lower() in (player.display_name.lower(), (player.display_name.lower().split() or [""])[0]):
+            return None
     if match(state, name) or partial_matches(state, name) or kin_matches(state, name):
         return None                     # someone already in the cast, maybe ambiguously
     known = _cast_words(state)

@@ -12,7 +12,7 @@ Measured in Whimsy on 26 replies: 9 sentences wrote the player, 7 removed, 0 wro
 from __future__ import annotations
 
 import re
-from typing import List
+from typing import Dict, List, Optional
 
 from campaign.models import PlayerCharacter
 from campaign.ports import Model
@@ -348,28 +348,40 @@ async def guard_sentences(model: Model, text: str, persona: PlayerCharacter, wri
     return parse_guard(answer, candidates)
 
 
-async def guard_segments(model: Model, segments: list, persona: PlayerCharacter, writer: str = NARRATOR,
+async def guard_segments(model: Model, segments: list, persona, writer: str = NARRATOR,
                          writer_pronouns: str = NARRATOR_PRONOUNS, action: str = "",
-                         state=None, judge: bool = True) -> tuple[list, bool]:
+                         state=None, judge: bool = True,
+                         actions: Optional[Dict[str, str]] = None) -> tuple[list, bool]:
     """The guard on a campaign turn: one judging call over every paragraph, then each
     paragraph loses its own marked sentences. A paragraph tagged as the player's character
     goes, unless the player lets the AI write both their words and their actions. Returns
     (segments, whether anything was taken out). `judge` False (the campaign's guard option off, Whimsy
     #58) skips the judging call; a paragraph tagged as the player still goes. The player character's
     own `guard` is the default for new chats only (#134): it also turned the campaign's guard off,
-    with the campaign's switch still showing on."""
-    c = persona.control
+    with the campaign's switch still showing on.
+
+    `persona` may be a list of every player character (#6, SEVERAL_PLAYERS_PLAN.md D-7): each one's tagged
+    paragraphs go unless their own `control` allows them, and the judge runs once for each, with their own
+    action from `actions` (member id -> text; `action` is the first one's when it isn't there)."""
+    personas = list(persona) if isinstance(persona, (list, tuple)) else [persona]
+    first = personas[0]
+    by_id = {pc.id: pc for pc in personas}
     tidied = False
     kept = []
     for s in segments:
-        if s["member_id"] == "player" and not (c.actions and c.dialogue):
+        mid = s["member_id"]
+        pc = first if mid == "player" else by_id.get(mid) if len(personas) > 1 else None
+        if pc is not None and not (pc.control.actions and pc.control.dialogue):
             tidied = True
             continue
         kept.append(s)
     if not kept or not judge:
         return kept, tidied
     texts = [" ".join(s["text"].split()) for s in kept]          # one paragraph each
-    drop = await guard_sentences(model, "\n\n".join(texts), persona, writer, writer_pronouns, action)
+    drop: set = set()
+    for pc in personas:
+        own = (actions or {}).get(pc.id, action if pc is first and not actions else "")
+        drop |= await guard_sentences(model, "\n\n".join(texts), pc, writer, writer_pronouns, own)
     if not drop:
         return kept, tidied
     news, offset = [], 0
