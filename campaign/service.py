@@ -510,7 +510,7 @@ def turn_actions(p: Parts, actions: List[dict], input_text: str = "") -> tuple[s
 
 
 def scene_for(p: Parts, tenant: Tenant, input_text: str, direction: str = "",
-              retake: Optional["Retake"] = None) -> narrator.CampaignScene:
+              retake: Optional["Retake"] = None, actors: Optional[List[str]] = None) -> narrator.CampaignScene:
     """A turn's scene: the input without its (( note )), which joins the direction, and the keyless
     lore it is about in other words (recall.find_lore; ~15 ms of CPU when there is any). With `retake`
     (`p.state` is then its base), the timeline before the turn it replaces, that turn's action unless
@@ -523,7 +523,9 @@ def scene_for(p: Parts, tenant: Tenant, input_text: str, direction: str = "",
         events=events,                                                   # without undone turns
         player_input=(text.strip() or (retake.action if retake is not None else "")), scenario=p.scenario,
         direction=own, reply_length=p.campaign.options.reply_length,
-        retake=retake.note if retake is not None else "")
+        retake=retake.note if retake is not None else "",
+        players=list(p.players.values()) if len(p.players) > 1 else [],
+        actors=list(actors or ([a["actor"] for a in retake.actions] if retake is not None else [])))
     scene.found_lore = recall_mod.find_lore(tenant.campaigns, p.campaign.id, narrator.all_lore(scene),
                                             narrator.lore_queries(scene))
     last = next((e for e in reversed(scene.events) if e.type == "narration"), None)   # a plan to go along with
@@ -657,12 +659,15 @@ def _last_speakers(p: Parts, ev: Optional[Event]) -> List[str]:
 
 
 def preview(tenant: Tenant, campaign_id: str, input_text: str, direction: str = "",
-            context_tokens: int = 8192, mode: str = "", to: str = "") -> dict:
+            context_tokens: int = 8192, mode: str = "", to: str = "", actions: Optional[List[dict]] = None) -> dict:
     """The turn's prompt by layer, the lore it retrieved and for whom, and the budget: what a
     GM's debug view shows. Nothing is stored and no model is called. `voice` is who would answer:
-    the core AI's member id, or "" for the narrator."""
+    the core AI's member id, or "" for the narrator. `actions` as a turn's (#6)."""
     p = load(tenant, campaign_id)
-    scene = scene_for(p, tenant, input_text, direction)
+    acts = []
+    if actions:
+        input_text, acts = turn_actions(p, actions, input_text)
+    scene = scene_for(p, tenant, input_text, direction, actors=[a["actor"] for a in acts])
     voice = _voice(p, scene, mode, to)
     scene.recalled = recall_mod.search(tenant.campaigns, campaign_id, p.state, scene.events, voice,
                                        scene.player_input, scene.direction)
@@ -877,7 +882,7 @@ async def generate(tenant: Tenant, model: Model, campaign_id: str, input_text: s
     if retake:
         again = retake_base(tenant, campaign_id, p)
         p.state = again.base
-    scene = scene_for(p, tenant, input_text, direction, again)
+    scene = scene_for(p, tenant, input_text, direction, again, [a["actor"] for a in actions or []])
     if (again is not None and mode != "narrate" and not to
             and not narrator.split_ooc(input_text or "")[0].strip()):
         voice = _replay_voice(p.state, again.voice)        # the same take again: whoever answered it

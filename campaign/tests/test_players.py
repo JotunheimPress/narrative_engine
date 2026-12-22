@@ -149,6 +149,11 @@ class SeveralActions(SeveralPlayers):
         users = [m["content"] for m in self.model.prompts[-1][0] if m["role"] == "user"]
         self.assertIn("Wren: I open the door.\nBo: I keep watch.", users)
 
+    def test_the_preview_takes_actions(self):
+        cid, wren, (bo, cy), _ = self.started()
+        got = self.post(f"/campaigns/{cid}/preview", {"actions": [{"player_id": bo, "text": "I keep watch."}]}, 200).json()
+        self.assertEqual(got["messages"][-2]["content"], "Bo: I keep watch.\nWren waits.\nCy waits.")
+
     def test_memory_recall_and_recap_name_each_actor(self):
         from campaign import assist, memory, recall
         from campaign.models import Event
@@ -213,6 +218,59 @@ class SeveralActions(SeveralPlayers):
         self.turn(cid, {"input": "I wave."})
         act = [e for e in self.tenant().campaigns.read_events(cid) if e.type == "player_action"][-1]
         self.assertEqual(act.payload, {"text": "I wave."})
+
+
+class SeveralInThePrompt(unittest.TestCase):
+    """The narrator is told about every player character (S-3)."""
+
+    def scene(self, actors=("wren", "bo")):
+        from campaign import cast, narrator
+        from campaign.models import CastMember, PlayerCharacter, PlayerSecret
+        from campaign.tests.test_narrator import scene
+        sc = scene(player_input="Wren: I open the door.\nBo: I keep watch.")
+        bo = PlayerCharacter(id="bo", name="Bo", pronouns="he/him", description="A sailor.",
+                             secrets=[PlayerSecret(id="s", text="Bo stole the bell.")])
+        cy = PlayerCharacter(id="cy", name="Cy", description="A scholar.")
+        for pc in (bo, cy):
+            sc.state.cast[pc.id] = CastMember(id=pc.id, display_name=pc.name, player_id=pc.id, tier="core",
+                                              role="player", presence="present")
+        sc.players, sc.actors = [sc.player, bo, cy], list(actors)
+        return sc, narrator
+
+    def test_the_rules_and_closing_note_name_everyone(self):
+        sc, narrator = self.scene()
+        msgs = narrator.compile_turn(sc, 8192).messages
+        system = narrator.system_text(msgs)
+        self.assertIn("Humans play Wren, Bo and Cy, one each.", system)
+        self.assertIn("Never write what Wren, Bo or Cy says", system)
+        self.assertNotIn("A human plays", system)
+        self.assertEqual(msgs[-2]["content"], "Wren: I open the door.\nBo: I keep watch.\nCy waits.")
+        self.assertIn("[Continue the story from the actions above: Wren's and Bo's.", msgs[-1]["content"])
+        self.assertIn("feelings of Wren, Bo and Cy to their players.", msgs[-1]["content"])
+        self.assertIn("With Bo: has not met Bo yet", system + msgs[-3]["content"])
+
+    def test_one_layer_each_within_the_player_budget_with_their_own_secrets(self):
+        sc, narrator = self.scene(actors=("cy",))
+        c = narrator.compile_turn(sc, 8192)
+        layers = [l for l in c.layers if l["name"] == "player"]
+        self.assertEqual(len(layers), 3)
+        self.assertLessEqual(sum(l["cap"] for l in layers), int(c.budget * narrator.SHARES["player"]))
+        system = narrator.system_text(c.messages)
+        heads = [system.index(f"=== {n} (PLAYED BY A HUMAN) ===") for n in ("Cy", "Wren", "Bo")]
+        self.assertEqual(heads, sorted(heads))                       # who acted comes first
+        self.assertIn("Hidden truths about Bo, for you alone", system)
+        self.assertIn("Hidden truths about Wren, for you alone", system)
+        core = narrator.compile_core(sc, sc.state.cast["mara"], 8192)
+        csys = narrator.system_text(core.messages)
+        self.assertNotIn("Bo stole the bell", csys)                  # a core AI never gets them
+        self.assertIn("Humans play Wren, Bo and Cy;", csys)
+        self.assertIn("nothing Wren, Bo or Cy says, does or decides", core.messages[-1]["content"])
+
+    def test_nobody_acted(self):
+        sc, narrator = self.scene(actors=())
+        sc.player_input = ""
+        msgs = narrator.compile_turn(sc, 8192).messages
+        self.assertEqual(msgs[-2]["content"], "(Wren, Bo and Cy wait to see what happens.)")
 
 
 if __name__ == "__main__":

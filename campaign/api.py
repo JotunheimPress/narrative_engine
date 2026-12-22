@@ -402,7 +402,8 @@ def build_router(deps: CampaignDeps) -> APIRouter:
         """The turn's prompt by layer, the lore it retrieved and for whom, and the budget.
         Nothing is stored and no model is called: the GM's debug view."""
         return service.preview(deps.tenant(project_id), campaign_id, body.input, body.direction,
-                               await context_for(deps, project_id), body.mode, body.to)
+                               await context_for(deps, project_id), body.mode, body.to,
+                               [a.model_dump() for a in body.actions])
 
     @r.post("/campaigns/{campaign_id}/turn", operation_id="play_turn",
             responses={200: {"content": {"text/event-stream": {}},

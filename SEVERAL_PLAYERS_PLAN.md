@@ -190,7 +190,7 @@ Read on 2026-12-22 at `484f958`.
 - Ticket: #23
 - Done 2026-12-22: `unittest campaign.tests.test_players` → 20 passed (two actions stored then the narration, the next history naming each actor, memory, recall and recap, refusals, a draft approved, Another take, a one-player `input` turn's event unchanged); whole suite 1,541 passed in 6 parts.
 
-### [ ] S-3: The narrator is told about every player character
+### [x] S-3: The narrator is told about every player character
 - Files: `campaign/narrator.py` (rules, closing note, player layers, `_ties`, `names_of`, history),
   `campaign/player.py`, `campaign/service.py` (opening macros)
 - Interfaces:
@@ -209,6 +209,7 @@ Read on 2026-12-22 at `484f958`.
     keeps each one's secrets narrator-only.
 - Needs: S-2
 - Ticket: #24
+- Done 2026-12-22: `test_prompt_golden` → 16 one-player prompts (8 scenes, narrator and core AI) byte for byte as saved from `master` (`campaign/tests/fixtures/prompts/one_player.json`, made by `campaign/tests/prompt_cases.py`); `test_players` → 24 passed, with the three-player rules, closing note, layers in the player budget and secrets; whole suite 1,546 passed in 6 parts.
 
 ### [ ] S-4: The guard and the parser keep every player character the players'
 - Files: `campaign/narrator.py` (`parse_segments`, `_carry_speakers`, `without_held`, `_held_speech` and the
@@ -410,3 +411,10 @@ Read on 2026-12-22 at `484f958`.
 - **D-23: a (( note )) is read from the last action only; one in another action stays its text.** (Claude)
 - **D-24: `preview_turn` doesn't take `actions` yet.** It's the GM's debug view; S-3 adds them there with the
   prompt changes. (Claude)
+- **D-25: with several players, the rules are their own text (`narrator.SEVERAL_RULES`), not `CAMPAIGN_RULES` with
+  names put in.** "Never write what Ana, Bo and Cy says" reads wrong, and the one-player text must not move
+  (D-17). A core AI's rules are `CORE_RULES` with "Humans play …" and "Ana, Bo or Cy". Cost: two texts to keep in
+  step when the rules change. (Claude)
+- **D-26: until S-5, an NPC's notes show as "Remembers:" with several players.** They are about "the player" today,
+  and S-5 makes them say which. (Claude)
+- **D-27: a core AI's player layers carry no secrets, as with one player** (`_player_layers(secrets=False)`). (Claude)
