@@ -112,6 +112,14 @@ def _player_safe(ev: dict, secrets: bool) -> dict:
     return {**ev, "payload": {**payload, "scenario": {"copy": copy, "names": _player_names(kept, copy)}}}
 
 
+def _pc_name(camp: Campaign, state: WorldState, player_id: str, first: PlayerCharacter) -> str:
+    if player_id == camp.player_id:
+        return first.name
+    mid = next((m for m, pid in camp.played_by.items() if pid == player_id), player_id)
+    m = state.cast.get(mid)
+    return m.display_name if m is not None else ""
+
+
 def export(camp: Campaign, state: WorldState, events: List[Event], world: World, player: PlayerCharacter,
            scenario: Optional[Scenario], templates: Dict[str, Template], lore: List[LoreEntry],
            secrets: bool = False) -> dict:
@@ -143,6 +151,9 @@ def export(camp: Campaign, state: WorldState, events: List[Event], world: World,
         "campaign": {"id": camp.id, "name": camp.name, "world": {"id": world.id, "name": world.name},
                      "scenario": {"id": scenario.id, "name": scenario.name} if scenario else None,
                      "persona": {"id": player.id, "name": player.name},
+                     # every player character, with several (#6); a one-player export is as before
+                     **({"personas": [{"id": pid, "name": _pc_name(camp, state, pid, player)}
+                                      for pid in camp.player_ids]} if len(camp.player_ids) > 1 else {}),
                      "state_revision": state.state_revision, "branched_from": camp.branched_from},
         "scene": {"number": state.scene, "location": state.location, "date": state.date},
         "members": members,

@@ -36,7 +36,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Awaitable, Callable, List, Optional, Type
 
-from fastapi import APIRouter, Body, FastAPI, Query, Request
+from fastapi import APIRouter, Body, Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
@@ -45,8 +45,8 @@ from starlette.background import BackgroundTask
 from campaign import narrator, service
 from campaign.jobs import MemoryJobs
 from campaign.adventure import KEY as PACK_TAG
-from campaign.models import (AssistRequest, WriteRequest, BranchRequest, CampaignCreate, CastChange, CheckpointRequest, DraftApproval, DriftRequest, GmNarration, PlayerCharacter,
-                             PackRequest, RebuildRequest, RollbackRequest, CampaignOptionsRequest, Scenario, SummaryRestoreRequest, SceneChange, Template, TurnRequest, World)
+from campaign.models import (AssistRequest, WriteRequest, BranchRequest, CampaignCreate, CampaignPlayerAdd, MemberPut, CastChange, CheckpointRequest, DraftApproval, DriftRequest, GmNarration, PlayerCharacter,
+                             PackRequest, RebuildRequest, RollbackRequest, CampaignOptionsRequest, Scenario, SummaryRestoreRequest, SceneChange, Template, TurnAction, TurnRequest, World)
 from campaign.ports import (DRAFT_OPEN, CampaignError, Model, NoPlayer, NotFound, Refused, RevisionClash, StoreUnavailable,
                             SummaryMoved, Tenant)
 
@@ -66,6 +66,10 @@ class CampaignDeps:
     before_turn: Optional[Callable[[], Awaitable[None]]] = None   # e.g. the app's other jobs step aside
     # {store: {up}, model: {online, model, context}} for GET /api/v1/health; None = not known
     health: Optional[Callable[[], Awaitable[dict]]] = None
+    # The caller check (campaign/auth.py, S-9): None = NE_REQUIRE_CALLER and NE_AUTH_JWKS_URL decide. Tests give a
+    # verifier of their own keys.
+    verify: Optional[Callable[[str], Awaitable[Any]]] = None
+    require_caller: Optional[bool] = None
 
 
 async def context_for(deps: CampaignDeps, project_id: str) -> int:
@@ -90,6 +94,17 @@ def install(app: FastAPI) -> None:
     kept for the request (`auth_context.Caller`)."""
     from campaign.auth_context import Caller
     app.add_middleware(Caller)
+
+    from campaign.auth import STATUS, AuthProblem
+
+    @app.exception_handler(AuthProblem)
+    async def _auth(request: Request, exc: AuthProblem):
+        status, title = STATUS[exc.code]
+        out = problem(status, exc.code, title, str(exc))
+        out.headers["Cache-Control"] = "no-store"
+        if status == 401:
+            out.headers["WWW-Authenticate"] = "Bearer"
+        return out
 
     @app.exception_handler(NotFound)
     async def _not_found(request: Request, exc: NotFound):
@@ -261,7 +276,16 @@ class TemplatesMoved(BaseModel):
 # The router
 # --------------------------------------------------------------------------
 def build_router(deps: CampaignDeps) -> APIRouter:
-    r = APIRouter(prefix=PREFIX, tags=["campaigns"])
+    from campaign import auth, members
+
+    def campaign_members(project_id: str, campaign_id: str):
+        return deps.tenant(project_id).campaigns.members(campaign_id)
+    r = APIRouter(prefix=PREFIX, tags=["campaigns"],
+                  dependencies=[Depends(auth.checker(deps.verify, deps.require_caller, campaign_members))])
+
+    def made_by(t, campaign_id: str) -> None:
+        c = auth.caller()
+        members.made_by(t, campaign_id, c.account_id if c else None)
 
     # --- the catalog: templates, players, worlds, scenarios ------------------------
     def catalog_routes(path: str, kind: str, cls: Type[BaseModel], collection: str, delete=None,
@@ -348,15 +372,53 @@ def build_router(deps: CampaignDeps) -> APIRouter:
     @r.get("/campaigns", response_model=Page, operation_id="list_campaigns")
     async def list_campaigns(project_id: str, limit: int = Query(PAGE_DEFAULT, ge=1, le=PAGE_MAX),
                              cursor: Optional[str] = None):
-        return page(deps.tenant(project_id).campaigns.list_campaigns(), limit, cursor)
+        t, c = deps.tenant(project_id), auth.caller()
+        found = t.campaigns.list_campaigns()
+        if c is not None:                                  # the caller's own campaigns (D-50)
+            found = [x for x in found if members.whose(t.campaigns.members(x.id), c.account_id, c.project_role)[0]]
+        return page(found, limit, cursor)
 
     @r.post("/campaigns", status_code=201, operation_id="create_campaign")
     async def create_campaign(project_id: str, body: CampaignCreate):
         """A new campaign at revision 1, from a world, a player character and optionally a
         scenario (its starting state, cast and opening scene)."""
         t = deps.tenant(project_id)
-        p = service.start(t, body.world_id, body.player_id, body.scenario_id, body.name)
+        p = service.start(t, body.world_id, body.player_id or (body.player_ids[0] if body.player_ids else ""),
+                          body.scenario_id, body.name, body.player_ids)
+        made_by(t, p.campaign.id)
         return service.view(t, p.campaign.id)
+
+    @r.post("/campaigns/{campaign_id}/players", operation_id="add_campaign_player")
+    async def add_campaign_player(project_id: str, campaign_id: str, body: CampaignPlayerAdd):
+        """A player character joins the campaign, present in the scene; one who left comes back (#6)."""
+        return service.add_player(deps.tenant(project_id), campaign_id, body.player_id, body.revision)
+
+    @r.delete("/campaigns/{campaign_id}/players/{player_id}", operation_id="remove_campaign_player")
+    async def remove_campaign_player(project_id: str, campaign_id: str, player_id: str,
+                                     revision: Optional[int] = None):
+        """A player character leaves the campaign, keeping their history; the first player can't (#6)."""
+        t = deps.tenant(project_id)
+        out = service.remove_player(t, campaign_id, player_id, revision)
+        members.left(t, campaign_id, player_id)            # whoever played them goes with them
+        return out
+
+    # --- members (S-10): who runs and who plays the campaign, by jp-auth account ---------
+    @r.get("/campaigns/{campaign_id}/members", operation_id="list_campaign_members")
+    async def list_campaign_members(project_id: str, campaign_id: str):
+        """The campaign's GM and players (`account_id`, `role`, `player_id`). Without any GM, the project's
+        owners run it."""
+        return {"items": members.listing(deps.tenant(project_id), campaign_id)}
+
+    @r.put("/campaigns/{campaign_id}/members/{account_id}", operation_id="set_campaign_member")
+    async def set_campaign_member(project_id: str, campaign_id: str, account_id: str, body: MemberPut):
+        """Make an account the campaign's GM, or a player of one of its player characters (one account each)."""
+        return members.put(deps.tenant(project_id), campaign_id, account_id, body.role, body.player_id)
+
+    @r.delete("/campaigns/{campaign_id}/members/{account_id}", operation_id="remove_campaign_member")
+    async def remove_campaign_member(project_id: str, campaign_id: str, account_id: str):
+        """The account is no longer in the campaign, at once: their next request is refused, even with a token
+        that is still valid. The last GM can't be removed."""
+        return members.remove(deps.tenant(project_id), campaign_id, account_id)
 
     @r.get("/campaigns/{campaign_id}", operation_id="get_campaign")
     async def get_campaign(project_id: str, campaign_id: str):
@@ -364,12 +426,12 @@ def build_router(deps: CampaignDeps) -> APIRouter:
         return service.view(deps.tenant(project_id), campaign_id)
 
     @r.get("/campaigns/{campaign_id}/player-view", operation_id="campaign_player_view")
-    async def campaign_player_view(project_id: str, campaign_id: str):
+    async def campaign_player_view(project_id: str, campaign_id: str, player_id: str = ""):
         """What a player who isn't the campaign's author may see (#35): the campaign and world names, the
         scene, the present and nearby cast (name, presence, portrait), the player character without their
         secrets, the facts they know, the inventory, the story so far and the built-in scene buttons.
         `GET …/campaigns/{id}` is the author's and the GM's view."""
-        return service.player_view(deps.tenant(project_id), campaign_id)
+        return service.player_view(deps.tenant(project_id), campaign_id, auth.own_player(player_id))
 
     @r.delete("/campaigns/{campaign_id}", operation_id="delete_campaign")
     async def delete_campaign(project_id: str, campaign_id: str):
@@ -390,7 +452,8 @@ def build_router(deps: CampaignDeps) -> APIRouter:
         """The turn's prompt by layer, the lore it retrieved and for whom, and the budget.
         Nothing is stored and no model is called: the GM's debug view."""
         return service.preview(deps.tenant(project_id), campaign_id, body.input, body.direction,
-                               await context_for(deps, project_id), body.mode, body.to)
+                               await context_for(deps, project_id), body.mode, body.to,
+                               [a.model_dump() for a in body.actions])
 
     @r.post("/campaigns/{campaign_id}/turn", operation_id="play_turn",
             responses={200: {"content": {"text/event-stream": {}},
@@ -401,6 +464,7 @@ def build_router(deps: CampaignDeps) -> APIRouter:
         """One turn: the player's action, then the narration, streamed. With `draft`, the turn is
         kept for the GM to approve, edit or reject, and `done` describes the draft (#34)."""
         t = deps.tenant(project_id)
+        body.player_id = auth.own_player(body.player_id)
         if body.to:
             await service.settle(t, campaign_id)           # the last turn's late changes may move the cast
         parts = service.load(t, campaign_id)               # 404 before the stream starts
@@ -409,6 +473,18 @@ def build_router(deps: CampaignDeps) -> APIRouter:
             raise Refused('view is "" or "player"')
         if body.view == "player" and (body.draft or body.retake):
             raise Refused("drafts and Another take are the GM's, not for the player's view")
+        if body.view == "player":
+            viewer_pc, _ = service.viewer(parts, body.player_id)      # 400 with several and none named, 404
+            if any(a.player_id != viewer_pc.id for a in body.actions):
+                raise Refused("a player acts only for their own character")
+        if body.player_id and not body.actions and (body.input or "").strip():
+            # One player's own move, with several players: their action (D-12).
+            service.viewer(parts, body.player_id)
+            if len(parts.players) > 1:
+                body.actions, body.input = [TurnAction(player_id=body.player_id, text=body.input)], ""
+        acts = []
+        if body.actions:
+            body.input, acts = service.turn_actions(parts, [a.model_dump() for a in body.actions], body.input)
         text, note = narrator.split_ooc(body.input or "")
         if body.retake:
             if body.draft:
@@ -432,15 +508,15 @@ def build_router(deps: CampaignDeps) -> APIRouter:
         if body.draft:
             events = service.draft_turn(t, deps.model(), campaign_id, body.input, body.direction,
                                         await context_for(deps, project_id), jobs=deps.jobs, mode=body.mode,
-                                        to=body.to)
+                                        to=body.to, actions=acts)
         else:
             events = service.turn(t, deps.model(), campaign_id, body.input, body.direction,
                                   await context_for(deps, project_id), jobs=deps.jobs, mode=body.mode,
-                                  changes_after=body.changes_after, retake=body.retake, to=body.to)
+                                  changes_after=body.changes_after, retake=body.retake, to=body.to, actions=acts)
         player = None
         if body.view == "player":
             def player(done: dict) -> dict:
-                return service.player_done(done, service.load(t, campaign_id))
+                return service.player_done(done, service.load(t, campaign_id), body.player_id)
         return StreamingResponse(turn_stream(events, player=player, live_text=player is None),
                                  media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -462,7 +538,8 @@ def build_router(deps: CampaignDeps) -> APIRouter:
         t = deps.tenant(project_id)
         if deps.before_turn is not None:
             await deps.before_turn()
-        return await service.assist(t, deps.model(), campaign_id, body.kind, body.input, jobs=deps.jobs)
+        return await service.assist(t, deps.model(), campaign_id, body.kind, body.input, jobs=deps.jobs,
+                                    player_id=auth.own_player(body.player_id))
 
     @r.post("/campaigns/{campaign_id}/write", operation_id="write_for_me",
             responses={200: {"content": {"text/event-stream": {}},
@@ -475,24 +552,28 @@ def build_router(deps: CampaignDeps) -> APIRouter:
         is being written, or when the player lets the AI write none of their actions, words and
         thoughts. `assist` with `kind: write` gives the same as one answer."""
         t = deps.tenant(project_id)
+        body.player_id = auth.own_player(body.player_id)
         if body.view not in ("", "player"):
             raise Refused('view is "" or "player"')
-        p = service.assist_parts(t, campaign_id)            # 404, 400 before the stream
+        p = service.assist_parts(t, campaign_id, "write", body.player_id)    # 404, 400 before the stream
         if deps.before_turn is not None:
             await deps.before_turn()
         player = (lambda done: done) if body.view == "player" else None     # its text is the player's own move
-        return StreamingResponse(turn_stream(service.write_stream(t, deps.model(), p, body.input, jobs=deps.jobs),
+        return StreamingResponse(turn_stream(service.write_stream(t, deps.model(), p, body.input, jobs=deps.jobs,
+                                                                  player_id=body.player_id),
                                              player=player, general=service.WRITE_PLAYER_ERROR),
                                  media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
     @r.get("/campaigns/{campaign_id}/recap", operation_id="recap_campaign")
-    async def recap_campaign(project_id: str, campaign_id: str, through_seq: Optional[int] = Query(None, ge=0)):
+    async def recap_campaign(project_id: str, campaign_id: str, through_seq: Optional[int] = Query(None, ge=0),
+                             player_id: str = ""):
         """The story as the player saw it, through `through_seq` (default: all), in at most 300 words,
         made only from what the player saw. Cached by what it was made from."""
         if deps.before_turn is not None:
             await deps.before_turn()
-        return await service.recap(deps.tenant(project_id), deps.model(), campaign_id, through_seq, jobs=deps.jobs)
+        return await service.recap(deps.tenant(project_id), deps.model(), campaign_id, through_seq, jobs=deps.jobs,
+                                   player_id=auth.own_player(player_id))
 
     # --- drafts (#34) ----------------------------------------------------------------
     @r.get("/campaigns/{campaign_id}/drafts", operation_id="list_drafts")
@@ -599,7 +680,8 @@ def build_router(deps: CampaignDeps) -> APIRouter:
         """A new campaign from this one's state at a revision; the original is untouched. With
         `scenario_id` or `player_id`, the branch reads its own (e.g. copies) instead of the original's."""
         t = deps.tenant(project_id)
-        p = service.branch(t, campaign_id, body.revision, body.name, body.scenario_id, body.player_id)
+        p = service.branch(t, campaign_id, body.revision, body.name, body.scenario_id, body.player_id, body.players)
+        made_by(t, p.campaign.id)                          # the branch is its maker's; players are asked again (D-51)
         return service.view(t, p.campaign.id)
 
     @r.get("/campaigns/{campaign_id}/scenario", operation_id="campaign_scenario")
@@ -784,8 +866,10 @@ def build_router(deps: CampaignDeps) -> APIRouter:
         `player_id` / `world_id`, a player character and a world holding the file's facts are
         made for it (narrative_engine#7)."""
         from campaign import castimport
-        return castimport.import_cast(deps.tenant(project_id), data, player_id=player_id, world_id=world_id,
-                                      name=name)
+        t = deps.tenant(project_id)
+        out = castimport.import_cast(t, data, player_id=player_id, world_id=world_id, name=name)
+        made_by(t, out["campaign_id"])
+        return out
 
     from chat.api import add_routes as add_chat_routes        # chat scenes (WHIMSY_CHAT_PLAN.md D-6)
     add_chat_routes(r, deps)

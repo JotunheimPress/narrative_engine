@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Dict, Generic, List, Optional, Protocol, TypeVar
 
-from campaign.models import (DEFAULT_PROJECT, Campaign, Draft, Event, PlayerCharacter, Scenario, Template,
+from campaign.models import (DEFAULT_PROJECT, Campaign, CampaignMember, Draft, Event, PlayerCharacter, Scenario, Template,
                              World, WorldState)
 
 T = TypeVar("T")
@@ -142,6 +142,12 @@ class CampaignStore(Protocol):
     def list_drafts(self, campaign_id: str) -> List[Draft]: ...
 
     def delete_draft(self, campaign_id: str, draft_id: str) -> bool: ...
+
+    # Members (SEVERAL_PLAYERS_PLAN.md S-10): a campaign's GM and players by account, removed ones included, gone
+    # with their campaign. Saving replaces the account's row. CampaignError when the campaign isn't there.
+    def members(self, campaign_id: str) -> List[CampaignMember]: ...
+
+    def save_member(self, member: CampaignMember) -> CampaignMember: ...
 
 
 class Model(Protocol):

@@ -17,6 +17,21 @@ RUN git clone --filter=blob:none "$MUNINN_REPO" /src \
 FROM scratch AS muninn-src
 COPY --from=muninn-git /src /
 
+# bifrost, the JotunheimPress auth package (../bifrost, public under MIT): only its token verifier, for the
+# caller check that NE_REQUIRE_CALLER=1 turns on (SEVERAL_PLAYERS_PLAN.md S-9). Same pattern as Muninn:
+#   podman build --build-context bifrost-src=../bifrost .
+FROM python:3.12-slim AS bifrost-git
+ARG BIFROST_REPO=https://github.com/JotunheimPress/bifrost.git
+ARG BIFROST_REF=88a1588acee92e6b19099848760bf09ac27dc8af
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+RUN git clone --filter=blob:none "$BIFROST_REPO" /src \
+    && git -C /src checkout --quiet "$BIFROST_REF" \
+    && rm -rf /src/.git
+
+FROM scratch AS bifrost-src
+COPY --from=bifrost-git /src /
+
 FROM python:3.12-slim
 
 # Metadata
@@ -45,6 +60,9 @@ RUN mkdir -p ${EMBED_DIR} && \
 
 COPY --from=muninn-src / /tmp/muninn
 RUN pip install --no-cache-dir "/tmp/muninn[embed]" && rm -rf /tmp/muninn
+
+COPY --from=bifrost-src / /tmp/bifrost
+RUN pip install --no-cache-dir "/tmp/bifrost[fastapi]" && rm -rf /tmp/bifrost
 
 # Copy application source
 COPY main.py .

@@ -297,7 +297,7 @@ def gate_newcomers(segments: list, state: WorldState, limits: Optional[TurnLimit
     came, out, dropped = set(), [], False
     for s in segments:
         mid, name = s["member_id"], (s["speaker"] or "").strip()
-        if not name or mid == "player" or mid in here or name.lower() in cast.GENERIC:
+        if not name or mid == "player" or (mid in state.cast and state.cast[mid].role == "player") or mid in here or name.lower() in cast.GENERIC:
             out.append(s)
             continue
         who = mid or cast.match(state, name) or name.lower()

@@ -24,8 +24,11 @@ from campaign.auth_context import as_caller
 from campaign.tests.test_auth_context import jwt
 from campaign.tests.test_npc_card import as_npc_maker_keeps
 
-OWNER = jwt({"sub": "u1", "project_id": "local", "role": "owner"})
-TESTER_TOKEN = jwt({"sub": "u2", "project_id": "local", "role": "tester"})
+from campaign.tests import minted
+# Signed when the suite runs with the caller check on (S-9), so narrative_engine lets them through to npc_maker.
+OWNER = minted.token_for("local") if minted.on() else jwt({"sub": "u1", "project_id": "local", "role": "owner"})
+TESTER_TOKEN = (minted.token_for("local", "tester", "u2") if minted.on()
+                else jwt({"sub": "u2", "project_id": "local", "role": "tester"}))
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==")
 PNG2 = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
 
@@ -92,6 +95,7 @@ class Writes(NpcBase):
         (npc,) = self.stub.npcs.values()
         self.assertEqual((npc["card"]["description"], npc["revision"]), ("Retired.", 2))
 
+    @unittest.skipIf(minted.on(), "with the caller check on, narrative_engine refuses first (test_auth covers it)")
     def test_a_write_without_a_token_is_refused(self):
         for call in (lambda: self.c.post(f"{self.base}/templates", json={"name": "W"}),):
             r = call()
@@ -101,6 +105,7 @@ class Writes(NpcBase):
         self.assertEqual(self.c.delete(f"{self.base}/templates/{t['id']}").status_code, 401)
         self.assertEqual(len(self.stub.npcs), 1)
 
+    @unittest.skipIf(minted.on(), "with the caller check on, narrative_engine refuses first (test_auth covers it)")
     def test_a_tester_cant_write(self):
         r = self.c.post(f"{self.base}/templates", json={"name": "W"}, headers=self.h(TESTER_TOKEN))
         self.assertEqual(r.status_code, 403)
@@ -207,6 +212,7 @@ class Reads(NpcBase):
         self.assertEqual((m.description, [(e.content, e.visibility) for e in m.lore]),
                          ("Edited there.", [("She owes the harbormaster.", t["lore"][0]["visibility"])]))
 
+    @unittest.skipIf(minted.on(), "with the caller check on, narrative_engine refuses first (test_auth covers it)")
     def test_no_token_reads_the_mirror_and_asks_nothing(self):
         t = self.make()
         self.later()
@@ -261,6 +267,7 @@ WEBP = b"RIFF\x1a\x00\x00\x00WEBPVP8L\x0d\x00\x00\x00/\x00\x00\x00\x10\x07\x10\x
 class FromTheReview(NpcBase):
     """What the branch review found (2026-12-14)."""
 
+    @unittest.skipIf(minted.on(), "with the caller check on, narrative_engine refuses first (test_auth covers it)")
     def test_a_refused_delete_touches_nothing_else(self):
         mara, tom, world, player, sc = self.world()     # made through the API with the owner's token below
         r = self.c.delete(f"{self.base}/templates/{mara['id']}", headers=self.h(TESTER_TOKEN))

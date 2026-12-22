@@ -123,7 +123,7 @@ class Proposals(unittest.TestCase):
         self.assertEqual(r.accepted, ["Wren found out: The vault"])
         self.assertIn("vault", st.discovered_secret_ids)
         self.assertEqual(st.knowledge[-1].model_dump(), {"character_id": WREN.id, "fact_id": "vault",
-                                                         "event_id": "ev1", "revealed_to_player": True})
+                                                         "event_id": "ev1", "revealed_to": []})   # #7: their own row
         self.assertEqual({x["item"]["found_out"]: x["reason"] for x in r.rejected},
                          {"pier": "the player already knows it", "made_up": "not one of this turn's facts"})
 

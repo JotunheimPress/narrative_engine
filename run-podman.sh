@@ -50,6 +50,11 @@ if [[ "$REBUILD" -eq 1 ]] || ! podman image exists "$IMAGE"; then
     echo "==> Muninn from the local checkout $(cd "$SCRIPT_DIR/../muninn" && pwd)"
     MUNINN_CTX=(--build-context "muninn-src=$SCRIPT_DIR/../muninn")
   fi
+  # bifrost (the auth package's token verifier, S-9) the same way.
+  if [[ -f "$SCRIPT_DIR/../bifrost/pyproject.toml" ]]; then
+    echo "==> bifrost from the local checkout $(cd "$SCRIPT_DIR/../bifrost" && pwd)"
+    MUNINN_CTX+=(--build-context "bifrost-src=$SCRIPT_DIR/../bifrost")
+  fi
   podman build --format docker "${MUNINN_CTX[@]}" -t "$IMAGE" -f "$SCRIPT_DIR/Containerfile" "$SCRIPT_DIR"
 fi
 

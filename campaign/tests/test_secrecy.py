@@ -30,6 +30,7 @@ def m(place: str) -> str:
 
 class Fixture(ApiBase):
     """The campaign with every marker in place, and an open draft."""
+    viewer = ""                          # whose player routes these are: "" = the one player, as before (#6)
 
     def setUp(self):
         super().setUp()
@@ -86,7 +87,8 @@ class Fixture(ApiBase):
     # --- reading ------------------------------------------------------------------
     def call(self, op: str, path: str, body: dict | None = None) -> str:
         """A player route, called as campaign/access.PLAYER says a player's call must be."""
-        args = access.PLAYER[op]["args"]
+        args = {k: (self.viewer if v == access.VIEWER else v) for k, v in access.PLAYER[op]["args"].items()
+                if v != access.VIEWER or self.viewer}
         if body is None:
             return self.get(path, **{k: str(v).lower() for k, v in args.items()})
         return self.send(path, {**body, **args})
@@ -161,6 +163,76 @@ class Secrecy(Fixture):
 
 
 
+class TwoPlayers(Fixture):
+    """S-8: with Ana and Bo playing too, what only Ana may see never reaches Bo, on every player route; her own
+    answers have it. GM-only markers reach neither."""
+    ANA = ("anafact", "anaevent")
+
+    def setUp(self):
+        super().setUp()
+        full = {"actions": True, "dialogue": True, "thoughts": True}
+        self.ana = self.post("/players", {"name": "Ana", "secrets": [{"id": "s", "text": m("anasecret")}],
+                                          "control": {"actions": False, "dialogue": False, "thoughts": False}},
+                             201).json()["id"]
+        self.bo = self.post("/players", {"name": "Bo", "control": full}, 201).json()["id"]
+        for pid in (self.ana, self.bo):
+            self.post(f"/campaigns/{self.cid}/players", {"player_id": pid}, 200)
+        # A fact only Ana is told.
+        world = json.loads(self.c.get(f"{self.base}/worlds").text)["items"][0]
+        world["lore"].append({"id": "anafact", "name": "Ana's find", "keys": ["find"], "content": m("anafact"),
+                              "visibility": "undiscovered"})
+        r = self.c.put(f"{self.base}/worlds/{world['id']}", json=world)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.post(f"/campaigns/{self.cid}/cast/{self.ana}", {"action": "tell", "fact_id": "anafact"}, 200)
+        # A turn only Ana sees: Bo is elsewhere for it.
+        self.away(self.bo, "absent")
+        self.model.tokens = [f"The tide turns. {m('anaevent')} glints in the water."]
+        self.post(f"/campaigns/{self.cid}/turn", {"actions": [{"player_id": self.ana, "text": "I look down."}]}, 200)
+        self.away(self.bo, "present")
+        self.model.tokens = [SAFE]
+
+    def away(self, who, presence):
+        st = self.store().load_state(self.cid)
+        st.cast[who].presence = presence
+        self.store().commit(self.cid, [Event(type="note", payload={"text": "moved"})], st, st.state_revision)
+
+    def test_bo_never_reads_what_is_anas(self):
+        self.viewer = self.bo
+        reads = self.player_reads()
+        leaks = {op: sorted(set(MARK.findall(text))) for op, text in reads.items() if MARK.search(text)}
+        self.assertEqual(leaks, {})
+        self.assertIn("The fog thickens", reads["play_turn"])
+
+    def test_ana_reads_her_own(self):
+        self.viewer = self.ana
+        view = self.call("campaign_player_view", "/player-view")
+        self.assertEqual(sorted(set(MARK.findall(view))), sorted(m(x) for x in self.ANA))
+        self.assertIn('"name":"Bo"', view.replace(" ", "").replace('"display_name"', '"name"'))
+        before = len(self.model.guard_prompts)               # the stand-in model keeps a recap's prompt there
+        self.call("recap_campaign", "/recap")
+        self.assertIn(m("anaevent"), json.dumps(self.model.guard_prompts[before:]))
+        self.viewer = self.bo
+        before = len(self.model.guard_prompts)
+        self.call("recap_campaign", "/recap")
+        self.assertNotIn(m("anaevent"), json.dumps(self.model.guard_prompts[before:]))
+        self.assertNotIn("The ferry docks", json.dumps(self.model.guard_prompts[before:]))   # before Bo joined (D-11)
+        # Her own control: Write for me is off for Ana, and on for Bo.
+        r = self.c.post(f"{self.base}/campaigns/{self.cid}/assist", json={"kind": "write", "player_id": self.ana})
+        self.assertEqual(r.status_code, 400, r.text)
+        r = self.c.post(f"{self.base}/campaigns/{self.cid}/assist", json={"kind": "write", "player_id": self.bo})
+        self.assertEqual(r.status_code, 200, r.text)
+
+    def test_which_view_must_be_said(self):
+        r = self.c.get(f"{self.base}/campaigns/{self.cid}/player-view")
+        self.assertEqual((r.status_code, r.json()["detail"]), (400, "say which player's view"))
+        self.assertEqual(self.c.get(f"{self.base}/campaigns/{self.cid}/player-view",
+                                    params={"player_id": "nobody"}).status_code, 404)
+        r = self.c.post(f"{self.base}/campaigns/{self.cid}/turn",
+                        json={"view": "player", "player_id": self.bo,
+                              "actions": [{"player_id": self.ana, "text": "I wave."}]})
+        self.assertEqual((r.status_code, r.json()["detail"]), (400, "a player acts only for their own character"))
+
+
 def operation_ids(app) -> list:
     return [op["operationId"] for path in app.openapi()["paths"].values() for op in path.values()]
 
@@ -179,7 +251,8 @@ class RouteWalk(Fixture):
         @app.get("/api/v1/projects/{project_id}/campaigns/{campaign_id}/peek", operation_id="peek_campaign")
         async def peek(project_id: str, campaign_id: str):
             return {}
-        self.assertEqual(access.problems(operation_ids(app)), ["peek_campaign: not placed in campaign/access.py"])
+        self.assertEqual(access.problems(operation_ids(app)), ["peek_campaign: not placed in campaign/access.py",
+                                                              "peek_campaign: no rule in campaign/access.py"])
         self.assertEqual(access.problems(["play_turn", "play_turn"]), [])
         self.assertTrue(access.problems(["nope"]))
 

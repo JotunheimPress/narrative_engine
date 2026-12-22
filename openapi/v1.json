@@ -33,6 +33,11 @@
           "kind": {
             "title": "Kind",
             "type": "string"
+          },
+          "player_id": {
+            "default": "",
+            "title": "Player Id",
+            "type": "string"
           }
         },
         "required": [
@@ -53,6 +58,14 @@
             "title": "Player Id",
             "type": "string"
           },
+          "players": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Players",
+            "type": "object"
+          },
           "revision": {
             "title": "Revision",
             "type": "integer"
@@ -70,6 +83,7 @@
         "type": "object"
       },
       "CampaignCreate": {
+        "description": "`player_id` is the first player character; `player_ids` may name them all (#6). One of them is needed.",
         "properties": {
           "name": {
             "default": "",
@@ -77,8 +91,17 @@
             "type": "string"
           },
           "player_id": {
+            "default": "",
             "title": "Player Id",
             "type": "string"
+          },
+          "player_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Player Ids",
+            "type": "array"
           },
           "scenario_id": {
             "default": "",
@@ -91,8 +114,7 @@
           }
         },
         "required": [
-          "world_id",
-          "player_id"
+          "world_id"
         ],
         "title": "CampaignCreate",
         "type": "object"
@@ -137,6 +159,31 @@
         "title": "CampaignOptionsRequest",
         "type": "object"
       },
+      "CampaignPlayerAdd": {
+        "description": "POST \u2026/campaigns/{id}/players: a player character joins the campaign, present in the scene.",
+        "properties": {
+          "player_id": {
+            "title": "Player Id",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          }
+        },
+        "required": [
+          "player_id"
+        ],
+        "title": "CampaignPlayerAdd",
+        "type": "object"
+      },
       "CastChange": {
         "description": "One change to a cast member, asked for by the player or GM.\n\n`create_template` makes a template from the member's profile and links it (promotion to\nside needs one). `into` is the member a merge goes into. `revision` is the revision the\ncaller saw; None = current.",
         "properties": {
@@ -148,6 +195,11 @@
             "default": false,
             "title": "Create Template",
             "type": "boolean"
+          },
+          "fact_id": {
+            "default": "",
+            "title": "Fact Id",
+            "type": "string"
           },
           "into": {
             "default": "",
@@ -188,6 +240,11 @@
           "tier": {
             "default": "",
             "title": "Tier",
+            "type": "string"
+          },
+          "toward": {
+            "default": "",
+            "title": "Toward",
             "type": "string"
           }
         },
@@ -816,6 +873,35 @@
           }
         },
         "title": "LoreEntry",
+        "type": "object"
+      },
+      "MemberPut": {
+        "description": "PUT \u2026/campaigns/{id}/members/{account_id} (S-10): the account's role, and for a player their character.",
+        "properties": {
+          "player_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Player Id"
+          },
+          "role": {
+            "enum": [
+              "gm",
+              "player"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role"
+        ],
+        "title": "MemberPut",
         "type": "object"
       },
       "MessageEdit": {
@@ -1935,9 +2021,36 @@
         "title": "TemplatesSource",
         "type": "object"
       },
-      "TurnRequest": {
-        "description": "One turn. `input` may end with a line of its own `(( note ))`: an out-of-character\ndirection for this turn, never stored as the action.",
+      "TurnAction": {
+        "description": "What one player character does in a turn (#6, SEVERAL_PLAYERS_PLAN.md D-2).",
         "properties": {
+          "player_id": {
+            "title": "Player Id",
+            "type": "string"
+          },
+          "text": {
+            "default": "",
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "player_id"
+        ],
+        "title": "TurnAction",
+        "type": "object"
+      },
+      "TurnRequest": {
+        "description": "One turn. `input` may end with a line of its own `(( note ))`: an out-of-character\ndirection for this turn, never stored as the action. `actions` is instead what each player\ncharacter does, in order (#6); the last one may end with the note. Not both.",
+        "properties": {
+          "actions": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TurnAction"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
           "changes_after": {
             "default": false,
             "title": "Changes After",
@@ -1961,6 +2074,11 @@
           "mode": {
             "default": "",
             "title": "Mode",
+            "type": "string"
+          },
+          "player_id": {
+            "default": "",
+            "title": "Player Id",
             "type": "string"
           },
           "retake": {
@@ -2109,6 +2227,11 @@
           "input": {
             "default": "",
             "title": "Input",
+            "type": "string"
+          },
+          "player_id": {
+            "default": "",
+            "title": "Player Id",
             "type": "string"
           },
           "view": {
@@ -3077,6 +3200,182 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/campaigns/{campaign_id}/members": {
+      "get": {
+        "description": "The campaign's GM and players (`account_id`, `role`, `player_id`). Without any GM, the project's\nowners run it.",
+        "operationId": "list_campaign_members",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Campaign Members",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/campaigns/{campaign_id}/members/{account_id}": {
+      "delete": {
+        "description": "The account is no longer in the campaign, at once: their next request is refused, even with a token\nthat is still valid. The last GM can't be removed.",
+        "operationId": "remove_campaign_member",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Campaign Member",
+        "tags": [
+          "campaigns"
+        ]
+      },
+      "put": {
+        "description": "Make an account the campaign's GM, or a player of one of its player characters (one account each).",
+        "operationId": "set_campaign_member",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberPut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Campaign Member",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/campaigns/{campaign_id}/memory/rebuild": {
       "post": {
         "description": "Make the campaign's memory again from its event log (the summary, member notes and scene\nrecords), as one revision; with `dry_run`, only report. Calls the model once per fold and\nper scene: minutes on a long campaign. 400 when it covers fewer turns than now (unless\n`force`), 409 when the campaign changed meanwhile.",
@@ -3279,6 +3578,16 @@
               "title": "Campaign Id",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "player_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Player Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -3302,6 +3611,141 @@
           }
         },
         "summary": "Campaign Player View",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/campaigns/{campaign_id}/players": {
+      "post": {
+        "description": "A player character joins the campaign, present in the scene; one who left comes back (#6).",
+        "operationId": "add_campaign_player",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CampaignPlayerAdd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Campaign Player",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/campaigns/{campaign_id}/players/{player_id}": {
+      "delete": {
+        "description": "A player character leaves the campaign, keeping their history; the first player can't (#6).",
+        "operationId": "remove_campaign_player",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "player_id",
+            "required": true,
+            "schema": {
+              "title": "Player Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Campaign Player",
         "tags": [
           "campaigns"
         ]
@@ -3405,6 +3849,16 @@
                 }
               ],
               "title": "Through Seq"
+            }
+          },
+          {
+            "in": "query",
+            "name": "player_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Player Id",
+              "type": "string"
             }
           }
         ],

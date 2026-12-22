@@ -11,6 +11,7 @@ import unittest
 import httpx
 
 from campaign import npc_templates
+from campaign.tests import minted
 from campaign.tests.test_api import events
 from campaign.tests.test_npc_templates import OWNER, PNG, TESTER_TOKEN, NpcBase
 
@@ -93,6 +94,7 @@ class Move(MoveBase):
         self.assertEqual(len(self.stub.npcs), 2)
         self.assertEqual(self.move().json()["moved"], [])                              # nothing left: no copies
 
+    @unittest.skipIf(minted.on(), "with the caller check on, narrative_engine refuses first (test_auth covers it)")
     def test_it_needs_an_owner_or_editor(self):
         self.world()
         self.assertEqual(self.move(token=None).status_code, 401)

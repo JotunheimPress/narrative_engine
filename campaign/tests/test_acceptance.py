@@ -19,6 +19,7 @@ from campaign import api
 from campaign import narrator as cp
 from campaign.files import open_tenant
 from campaign.jobs import MemoryJobs
+from campaign.tests import minted
 from campaign.tests.test_api import ApiBase, events
 
 PACK = Path(__file__).resolve().parents[2] / "examples" / "worlds" / "lantern_harbor"
@@ -111,9 +112,11 @@ class Acceptance(ApiBase):
         app = FastAPI()
         app.include_router(api.build_router(api.CampaignDeps(
             tenant=lambda project_id: open_tenant(self.root, project_id), model=lambda: self.model,
-            context_tokens=tokens, jobs=MemoryJobs())))
+            context_tokens=tokens, jobs=MemoryJobs(), **minted.app_kw())))
         api.install(app)
         with TestClient(app) as fresh:
+            if minted.on():
+                fresh.auth = minted.ProjectToken()
             again = fresh.get(f"{self.base}/campaigns/{cid}").json()
         self.assertIn("forty_first", again["state"]["discovered_secret_ids"])
         edges = {(e["source"], e["target"]): e for e in again["state"]["edges"]}

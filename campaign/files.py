@@ -33,7 +33,7 @@ from typing import Callable, Dict, Generic, Iterable, List, Optional, Type, Type
 
 from pydantic import BaseModel, ValidationError
 
-from campaign.models import (DEFAULT_PROJECT, Campaign, Draft, Event, PlayerCharacter, Scenario, Template,
+from campaign.models import (DEFAULT_PROJECT, Campaign, CampaignMember, Draft, Event, PlayerCharacter, Scenario, Template,
                              World, WorldState)
 from campaign.ports import DRAFT_OPEN, CampaignCopy, CampaignError, Refused, RevisionClash, Tenant, timeline, undone
 
@@ -432,6 +432,22 @@ class FileCampaignStore:
             p.unlink()
             _fsync_dir(p.parent)
             return True
+
+    # ---- members (S-10): members.json in the campaign's folder, one row per account ----
+    def members(self, campaign_id: str) -> List[CampaignMember]:
+        folder = self._folder(campaign_id)
+        if not (folder / "campaign.json").exists():
+            raise CampaignError(f"no campaign {campaign_id}")
+        f = folder / "members.json"
+        rows = json.loads(f.read_text(encoding="utf-8")) if f.exists() else []
+        return [CampaignMember.model_validate(r) for r in rows]
+
+    def save_member(self, member: CampaignMember) -> CampaignMember:
+        folder = self._folder(member.campaign_id)
+        with _lock(folder):
+            rows = [m for m in self.members(member.campaign_id) if m.account_id != member.account_id] + [member]
+            write_text(folder / "members.json", json.dumps([m.model_dump() for m in rows], indent=2))
+        return member
 
     # ---- checkpoints, rollback and branching ----
     @staticmethod

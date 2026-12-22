@@ -311,10 +311,11 @@ def kin_matches(state: WorldState, name: str) -> List[str]:
     kin = _kin(_name_words(_clean_name(name)))
     if player is None or not kin:
         return []
+    theirs = {x.id for x in state.players()} | {player.id}      # toward any player character (#6)
     out = []
     for e in state.edges:
         m = state.cast.get(e.source)
-        if e.target != player.id or m is None or m.role == "player" or m.status == "archived":
+        if e.target not in theirs or m is None or m.role == "player" or m.status == "archived":
             continue
         rel = e.relation or e.note.split(";")[0]
         if _kin(_name_words(rel)) == kin and m.id not in out:
@@ -438,9 +439,9 @@ def add_ephemeral(state: WorldState, name: str, first_line: str) -> Optional[Cas
     name = _clean_name(name)
     if len(name) < 2 or name.lower() in GENERIC:
         return None
-    player = state.player()
-    if player and name.lower() in (player.display_name.lower(), player.display_name.lower().split()[0]):
-        return None
+    for player in [m for m in state.cast.values() if m.role == "player"]:        # every player character (#6)
+        if name.lower() in (player.display_name.lower(), (player.display_name.lower().split() or [""])[0]):
+            return None
     if match(state, name) or partial_matches(state, name) or kin_matches(state, name):
         return None                     # someone already in the cast, maybe ambiguously
     known = _cast_words(state)
@@ -628,8 +629,9 @@ def current_profile(member: CastMember, location: str) -> str:
     return member.profile if was.startswith(now) or now.startswith(was) else ""
 
 
-def met_player(state: WorldState, member_id: str, event_id: str = "") -> None:
-    player = state.player()
+def met_player(state: WorldState, member_id: str, event_id: str = "", player_member_id: str = "") -> None:
+    """`member_id` has met a player character: `player_member_id`, or the first one (#6)."""
+    player = state.player_member(player_member_id) if player_member_id else state.player()
     if player is None or member_id == player.id or member_id not in state.cast:
         return
     e = state.edge(member_id, player.id)
@@ -679,7 +681,7 @@ def change_scene(state: WorldState, location: Optional[str], date: Optional[str]
     disposed = []
     for m in state.cast.values():
         if m.role == "player":
-            m.presence = "present"
+            m.presence = "present" if m.status == "active" else "absent"   # one who left stays away (#6)
             continue
         m.quiet = 0
         if m.id in keep and m.status != "archived":
@@ -758,6 +760,7 @@ def merge(state: WorldState, member_id: str, into: str, *, event_id: str = "") -
         if key in seen:
             prev = next(x for x in knowledge if (x.character_id, x.fact_id) == key)
             prev.revealed_to_player = prev.revealed_to_player or k.revealed_to_player
+            prev.revealed_to = list(dict.fromkeys(prev.revealed_to + k.revealed_to))
             continue
         seen.add(key)
         knowledge.append(k)
@@ -776,7 +779,8 @@ def merge(state: WorldState, member_id: str, into: str, *, event_id: str = "") -
 
 
 def change(state: WorldState, member_id: str, action: str, *, tier: str = "", presence: str = "",
-           template_id: str = "", text: str = "", reason: str = "", event_id: str = "") -> TierChange:
+           template_id: str = "", text: str = "", reason: str = "", event_id: str = "",
+           toward: str = "") -> TierChange:
     """One change the player asked for. Raises CastError when it isn't allowed. The member's
     id never changes; promotion, demotion, linking and archiving go into its history."""
     m = state.cast.get(member_id)
@@ -893,9 +897,11 @@ def change(state: WorldState, member_id: str, action: str, *, tier: str = "", pr
         # How they stand with the player, set by the player and kept until they change it; a turn's
         # feeling never replaces it, and the memory job only suggests (Whimsy #147, #151). Empty
         # hands it back to the memory job.
-        player = state.player()                     # (the player's own entry was refused above)
+        # Toward `toward`, a player character's member id, or the first one (#6).
+        player = state.player_member(toward) if toward else state.player()   # (the player's own entry was refused above)
         if player is None:
-            raise CastError("this campaign has no player character to stand with")
+            raise CastError("that player character isn't in this campaign" if toward
+                            else "this campaign has no player character to stand with")
         e = state.edge(m.id, player.id)
         if e is None:
             e = RelationshipEdge(source=m.id, target=player.id)

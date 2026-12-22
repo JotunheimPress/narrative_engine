@@ -129,7 +129,19 @@ def needs_fold(state: WorldState, events: List[Event]) -> bool:
 
 
 def _label(ev: Event, state: WorldState, player: str) -> str:
-    return player if ev.type == "player_action" else "Narration"
+    if ev.type != "player_action":
+        return "Narration"
+    actor = ev.payload.get("actor")                  # one of several players' actions (#6)
+    return state.cast[actor].display_name if actor and actor in state.cast else player
+
+
+def party(state: WorldState, persona: PlayerCharacter) -> str:
+    """Who the notes and the summary are about: the player character, or "Ana, Bo and Cy" (#6). From the
+    cast, so a player who left, or whose record is gone, is no trouble."""
+    names = [m.display_name for m in state.players()]
+    if len(names) < 2:
+        return persona.name or "the player"
+    return ", ".join(names[:-1]) + " and " + names[-1]
 
 
 def render(evs: List[Event], state: WorldState, player: str) -> str:
@@ -171,8 +183,10 @@ def witnessed(evs: List[Event], member_id: str, name: str, also: tuple = (),
         if (ids & set(e.participants) or ids & set(e.payload.get("present") or [])
                 or (named and pat.search(e.payload.get("text", "")))):
             keep.add(i)
-            if i > 0 and evs[i - 1].type == "player_action":
-                keep.add(i - 1)
+            j = i - 1
+            while j >= 0 and evs[j].type == "player_action":     # every player's action it answered (#6)
+                keep.add(j)
+                j -= 1
     return sorted(keep)
 
 
@@ -194,7 +208,7 @@ async def compute(model, state: WorldState, events: List[Event], persona: Player
     folded = due[:len(due) - KEEP_RECENT]
     if not folded:
         return None
-    player = persona.name or "the player"
+    player = party(state, persona)
     speakers = [player] + [m.display_name for m in state.cast.values()]
     names_ok = known_names(state, persona)
 
@@ -259,6 +273,8 @@ async def compute(model, state: WorldState, events: List[Event], persona: Player
             evs, 0, len(evs), lambda x: render(list(x), state, player), budget,
             label=lambda e: _label(e, state, player)[:LABEL_MAX_CHARS])]
         instruction = NOTES_PROMPT.format(npc=m.display_name, player=player, max_new=NOTES_ASK)
+        if len(state.players()) > 1:
+            instruction += " Each note names which of them it is about."
         known = [n.text for n in state.memories.get(mid, [])]
         answers = []
         try:
@@ -470,7 +486,7 @@ async def scene_record(model, fs: FinishedScene, state: WorldState, persona: Pla
                        context_tokens: int) -> Optional[SceneRecord]:
     """One short call: the scene in a few notes, through muninn.rolling's gate. A long scene is
     read from its start and its end. None on any failure: it is tried again."""
-    player = persona.name or "the player"
+    player = party(state, persona)
     budget = fold_budget(context_tokens)
     transcript = render(fs.turns, state, player)
     if len(transcript) > budget:
@@ -554,7 +570,7 @@ def catch_up_due(state: WorldState, events: List[Event], member: CastMember) -> 
 async def catch_up(model, state: WorldState, member: CastMember, since: int, evs: List[Event],
                    persona: PlayerCharacter, context_tokens: int) -> Optional[CatchUp]:
     """One short call over the turns they saw, read from the start and the end when long."""
-    player = persona.name or "the player"
+    player = party(state, persona)
     budget = fold_budget(context_tokens)
     transcript = render(evs, state, player)
     if len(transcript) > budget:

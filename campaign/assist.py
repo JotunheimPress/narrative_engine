@@ -50,8 +50,9 @@ def _clip(text: str, n: int) -> str:
     return (cut or text[:n]).rstrip(",;: ") + "…"
 
 
-def story_lines(events: List[Event], player: PlayerCharacter) -> List[str]:
-    """The story as the player saw it, one line per action or narration."""
+def story_lines(events: List[Event], player: PlayerCharacter, state: Optional[WorldState] = None) -> List[str]:
+    """The story as the player saw it, one line per action or narration. An action by one of several players
+    (#6) is under its own actor's name, from `state`."""
     name = player.name or "Player"
     out = []
     for e in events:
@@ -60,7 +61,9 @@ def story_lines(events: List[Event], player: PlayerCharacter) -> List[str]:
         text = " ".join(str(e.payload.get("text") or "").split())
         if not text:
             continue
-        out.append(f"{name}: {text}" if e.type == "player_action" else text)
+        actor = e.payload.get("actor") or ""
+        who = state.cast[actor].display_name if state is not None and actor in state.cast else name
+        out.append(f"{who}: {text}" if e.type == "player_action" else text)
     return out
 
 
@@ -84,30 +87,34 @@ def _recent(lines: List[str], chars: int) -> str:
     return "\n".join(reversed(kept))
 
 
-def known_facts(lore: List[LoreEntry], state: WorldState, player: PlayerCharacter, templates) -> List[str]:
+def known_facts(lore: List[LoreEntry], state: WorldState, player: PlayerCharacter, templates,
+                viewer: Optional[str] = None) -> List[str]:
     out = []
     for e in lore:
         if len(out) >= FACTS_MAX:
             break
-        if e.enabled and e.content.strip() and knowledge.player_knows(e, state, player, templates):
+        if e.enabled and e.content.strip() and (knowledge.knows(e, state, viewer, templates, player)
+                                                if viewer is not None else
+                                                knowledge.player_knows(e, state, player, templates)):
             out.append(f"- {e.name or e.id}: {_clip(e.content, FACT_CHARS)}")
     return out
 
 
 def player_context(state: WorldState, player: PlayerCharacter, events: List[Event], lore: List[LoreEntry],
-                   templates) -> str:
-    """What the player can see, as prompt text."""
+                   templates, viewer: Optional[str] = None) -> str:
+    """What the player can see, as prompt text. `viewer`: the member `player` plays, with several players (#6):
+    the others here are named, and the facts and events are theirs. `events` are already the viewer's."""
     user = player.name or "the player"
     here = [state.cast[m].display_name for m in state.present()
-            if m in state.cast and state.cast[m].role != "player"]
+            if m in state.cast and (state.cast[m].role != "player" or (viewer is not None and m != viewer))]
     parts = [x for x in (about_user(player, "", user),
                          "\n".join(x for x in (f"Place: {state.location}" if state.location else "",
                                                f"Date: {state.date}" if state.date else "") if x),
                          f"Here with {user}: {', '.join(here)}" if here else f"{user} is alone here.") if x]
-    facts = known_facts(lore, state, player, templates)
+    facts = known_facts(lore, state, player, templates, viewer)
     if facts:
         parts.append(f"What {user} knows:\n" + "\n".join(facts))
-    story = _recent(story_lines(events, player), STORY_CHARS)
+    story = _recent(story_lines(events, player, state), STORY_CHARS)
     if story:
         parts.append(f"The story so far, as {user} saw it (most recent last):\n{story}")
     return "\n\n".join(parts)

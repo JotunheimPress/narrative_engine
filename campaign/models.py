@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -453,7 +453,11 @@ class Campaign(BaseModel):
     name: str = "New campaign"
     world_id: str = ""
     scenario_id: str = ""
-    player_id: str = ""
+    player_id: str = ""                  # the first player character (D-3): what a one-player client reads
+    player_ids: List[str] = []           # every player character, the first being `player_id` (#6)
+    # A player character who plays a member of another id (a branch given a copy, SEVERAL_PLAYERS_PLAN.md S-6):
+    # member id -> player id. A member's id is its player's everywhere else.
+    played_by: Dict[str, str] = {}
     status: str = "active"
     state_revision: int = 0
     branched_from: Dict[str, Any] = {}   # {campaign_id, revision} for a branch
@@ -467,13 +471,28 @@ class Campaign(BaseModel):
         v = str(v or "active").strip().lower()
         return v if v in CAMPAIGN_STATUSES else "active"
 
+    @model_validator(mode="after")
+    def _players(self) -> "Campaign":
+        """A campaign stored before several players has only `player_id`; the first of `player_ids` is it."""
+        ids = list(dict.fromkeys(x for x in self.player_ids if x))
+        if self.player_id and self.player_id not in ids:
+            ids.insert(0, self.player_id)
+        elif self.player_id and ids[0] != self.player_id:
+            ids.remove(self.player_id)
+            ids.insert(0, self.player_id)
+        self.player_ids = ids
+        self.player_id = self.player_id or (ids[0] if ids else "")
+        return self
+
 
 class CharacterKnowledge(BaseModel):
     """One cast member knows one fact (a lore id or a secret id)."""
     character_id: str                    # a cast member id
     fact_id: str
     event_id: str = ""                   # the event they learned it in ("" = from the start)
-    revealed_to_player: bool = False     # the player may see this record
+    revealed_to: List[str] = []          # player members who may see this record, besides its own (#7)
+    # Before #7: "the player may see this record". Read on load (knowledge.upgrade), never written again.
+    revealed_to_player: bool = Field(False, exclude=True)
 
 
 class SeedNote(BaseModel):
@@ -502,7 +521,7 @@ class RelationshipEdge(BaseModel):
 
 CAST_TIERS = ("core", "side", "associate", "ephemeral")
 CAST_ROLES = ("player", "primary_ai", "npc")
-CAST_STATUSES = ("active", "disposable", "archived")
+CAST_STATUSES = ("active", "disposable", "archived", "left")   # "left": a player who left (SEVERAL_PLAYERS_PLAN.md D-14)
 CAST_PRESENCE = ("present", "nearby", "absent")
 
 
@@ -618,8 +637,11 @@ class WorldState(BaseModel):
     cast: Dict[str, CastMember] = {}
     flags: Dict[str, Any] = {}
     inventory: List[str] = []
-    discovered_secret_ids: List[str] = []
+    discovered_secret_ids: List[str] = []   # someone found it out (the narrator's record; D-9)
     undiscovered_secret_ids: List[str] = []
+    # 0: a state from before knowledge per character (#7), whose discoveries are its first player's. 1: each
+    # player character knows only what their own rows say. knowledge.upgrade turns 0 into 1 on load.
+    knowledge_version: int = 0
     edges: List[RelationshipEdge] = []
     knowledge: List[CharacterKnowledge] = []
     suggestions: List[PromotionSuggestion] = []
@@ -640,13 +662,35 @@ class WorldState(BaseModel):
         return [m.id for m in self.cast.values() if m.presence in ok and m.status == "active"]
 
     def player(self) -> Optional[CastMember]:
+        """The first player character's member (a one-player campaign's only one)."""
         return next((m for m in self.cast.values() if m.role == "player"), None)
+
+    def players(self) -> List[CastMember]:
+        """Every player character still in the campaign, in cast order (#6)."""
+        return [m for m in self.cast.values() if m.role == "player" and m.status == "active"]
+
+    def player_member(self, player_id: str) -> Optional[CastMember]:
+        """The member a player character plays as: their member id is their player id."""
+        m = self.cast.get(player_id)
+        return m if m is not None and m.role == "player" else None
 
     def edge(self, source: str, target: str) -> Optional[RelationshipEdge]:
         return next((e for e in self.edges if e.source == source and e.target == target), None)
 
 
 EVENT_SOURCES = ("player", "model", "system", "import", "gm")
+
+
+class CampaignMember(BaseModel):
+    """Who may open a campaign when a caller is required (SEVERAL_PLAYERS_PLAN.md S-10, jp-parent D-1): its GM, or a
+    player and the character they play. `account_id` is jp-auth's account. A removed member's row stays with
+    `removed_at`, so their next request is told so (403) instead of "not found"."""
+    campaign_id: str
+    account_id: str
+    role: Literal["gm", "player"]
+    player_id: Optional[str] = None      # the player character, for role player
+    updated_at: str = Field(default_factory=_now)
+    removed_at: Optional[str] = None
 
 
 class DraftChange(BaseModel):
@@ -721,20 +765,33 @@ class CastChange(BaseModel):
     text: str = ""
     reason: str = ""
     into: str = ""
+    toward: str = ""                     # `relation`: the player character's id, else the first one (#6)
+    fact_id: str = ""                    # `tell`: the lore entry a player character is told (#7)
     revision: Optional[int] = None
 
 
 class CampaignCreate(BaseModel):
+    """`player_id` is the first player character; `player_ids` may name them all (#6). One of them is needed."""
     world_id: str
-    player_id: str
+    player_id: str = ""
+    player_ids: List[str] = []
     scenario_id: str = ""
     name: str = ""
 
 
+class TurnAction(BaseModel):
+    """What one player character does in a turn (#6, SEVERAL_PLAYERS_PLAN.md D-2)."""
+    player_id: str
+    text: str = ""
+
+
 class TurnRequest(BaseModel):
     """One turn. `input` may end with a line of its own `(( note ))`: an out-of-character
-    direction for this turn, never stored as the action."""
+    direction for this turn, never stored as the action. `actions` is instead what each player
+    character does, in order (#6); the last one may end with the note. Not both."""
     input: str = ""
+    actions: List[TurnAction] = []
+    player_id: str = ""                  # whose turn and view this is, with several players (#6, D-12)
     direction: str = ""
     draft: bool = False                  # keep it as a draft for the GM (#34); nothing is committed
     mode: str = ""                       # who answers (#32): "" the core AI if there is one, else the
@@ -763,6 +820,7 @@ class WriteRequest(BaseModel):
     `view: "player"`: errors only in words a player may read (#156), as on a turn."""
     input: str = ""
     view: str = ""
+    player_id: str = ""                  # whose move, with several players (#6, D-12)
 
 
 class AssistRequest(BaseModel):
@@ -770,6 +828,7 @@ class AssistRequest(BaseModel):
     three. Nothing is stored."""
     kind: str
     input: str = ""
+    player_id: str = ""                  # whose help, with several players (#6, D-12)
 
 
 class DraftSegment(BaseModel):
@@ -810,11 +869,24 @@ class RollbackRequest(BaseModel):
     expected_revision: Optional[int] = None
 
 
+class CampaignPlayerAdd(BaseModel):
+    """POST …/campaigns/{id}/players: a player character joins the campaign, present in the scene."""
+    player_id: str
+    revision: Optional[int] = None
+
+
+class MemberPut(BaseModel):
+    """PUT …/campaigns/{id}/members/{account_id} (S-10): the account's role, and for a player their character."""
+    role: Literal["gm", "player"]
+    player_id: Optional[str] = None
+
+
 class BranchRequest(BaseModel):
     revision: int                        # the new campaign starts from the state at this revision
     name: str = ""
     scenario_id: str = ""                # the branch's own scenario (e.g. a copy); "" = the original's
     player_id: str = ""                  # the branch's own player character (e.g. a copy); "" = the original's
+    players: Dict[str, str] = {}         # old player id -> the branch's own (#6); the first may be here or in player_id
 
 
 class DriftRequest(BaseModel):

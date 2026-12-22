@@ -9,19 +9,20 @@ A lore entry's `visibility` is only the default. Who knows it comes from records
     narrator      nobody in the story until a record says so; the narrator knows it
     undiscovered  as narrator, and hidden from the player until a discovery
 
-An NPC also knows its template's `secret_ids`. The player knows what is public, what is in
-`state.discovered_secret_ids`, and what a record gives the player character.
+An NPC also knows its template's `secret_ids`. A player character knows what is public and what a
+record gives them (#7, SEVERAL_PLAYERS_PLAN.md D-9). In a state from before that (`knowledge_version` 0),
+`state.discovered_secret_ids` is what its first player found out; `upgrade` writes it as their rows.
 
 `templates` maps **cast member ids** to the template each member is made from. A member made
 from a template at the start has the template's id, but a promoted ephemeral keeps its own id.
-Every view that answers the player goes through `player_knows` / `player_view`, so a hidden
-entry can't leak just by being retrieved.
+Every view that answers a player goes through `knows` / `view_for` (`player_knows` / `player_view` for the
+first player), so a hidden entry can't leak just by being retrieved.
 """
 from __future__ import annotations
 
 from typing import Dict, Iterable, List, Optional, Set
 
-from campaign.models import LoreEntry, PlayerCharacter, Template, WorldState
+from campaign.models import CharacterKnowledge, LoreEntry, PlayerCharacter, Template, WorldState
 
 EVERYONE = "*"
 FAMILY = "family"
@@ -42,16 +43,50 @@ def knowers(entry: LoreEntry, state: WorldState, templates: Dict[str, Template],
     return ids
 
 
+def _first(state: WorldState) -> str:
+    m = state.player()
+    return m.id if m is not None else ""
+
+
+def upgrade(state: WorldState) -> None:
+    """A state from before knowledge per character (#7): its discoveries and its `revealed_to_player` rows go
+    to its first player, as rows. Changes only this copy; it is written with the next save."""
+    if state.knowledge_version >= 1:
+        return
+    first = _first(state)
+    if first:
+        have = {(k.character_id, k.fact_id) for k in state.knowledge}
+        for k in state.knowledge:
+            if k.revealed_to_player and first not in k.revealed_to and k.character_id != first:
+                k.revealed_to.append(first)
+        for fid in state.discovered_secret_ids:
+            if (first, fid) not in have:
+                state.knowledge.append(CharacterKnowledge(character_id=first, fact_id=fid))
+    state.knowledge_version = 1
+
+
+def knows(entry: LoreEntry, state: WorldState, viewer: str, templates: Optional[Dict[str, Template]] = None,
+          pc: Optional[PlayerCharacter] = None) -> bool:
+    """Whether the player character playing member `viewer` knows the entry. `pc` is that character, for
+    their groups ("family")."""
+    if not viewer:
+        return False
+    if state.knowledge_version < 1 and entry.id in state.discovered_secret_ids and viewer == (_first(state) or viewer):
+        return True                                        # an old state's discovery is its first player's
+    own = any(k.character_id == viewer and k.fact_id == entry.id for k in state.knowledge)
+    if entry.visibility == "undiscovered" or entry.id in state.undiscovered_secret_ids:
+        return own                                         # only a discovery (or a record made by one) opens it
+    who = knowers(entry, state, templates or {}, pc)
+    return own or EVERYONE in who or viewer in who or (pc is not None and pc.id in who)
+
+
 def player_knows(entry: LoreEntry, state: WorldState, player: Optional[PlayerCharacter],
                  templates: Optional[Dict[str, Template]] = None) -> bool:
-    if entry.id in state.discovered_secret_ids:
-        return True
-    if entry.visibility == "undiscovered" or entry.id in state.undiscovered_secret_ids:
-        # Only a discovery (or a record made by one) opens it.
-        return player is not None and any(
-            k.character_id == player.id and k.fact_id == entry.id for k in state.knowledge)
-    who = knowers(entry, state, templates or {}, player)
-    return EVERYONE in who or (player is not None and player.id in who)
+    """`knows` for the first player character."""
+    if player is None:
+        return knows(entry, state, _first(state), templates) if _first(state) else \
+            entry.visibility == "public" and entry.id not in state.undiscovered_secret_ids
+    return knows(entry, state, _first(state) or player.id, templates, player)
 
 
 def visible_lore(entries: Iterable[LoreEntry], state: WorldState, player: Optional[PlayerCharacter],
@@ -60,28 +95,73 @@ def visible_lore(entries: Iterable[LoreEntry], state: WorldState, player: Option
     return [e for e in entries if player_knows(e, state, player, templates)]
 
 
-def player_view(state: WorldState, player: Optional[PlayerCharacter]) -> dict:
-    """The state with what the player may not see taken out: undiscovered ids, and knowledge
-    rows that aren't the player character's own or marked revealed."""
+def view_for(state: WorldState, viewer: str) -> dict:
+    """The state with what the player character playing `viewer` may not see taken out: undiscovered ids,
+    and knowledge rows that aren't their own or revealed to them."""
     data = state.model_dump()
     data.pop("undiscovered_secret_ids", None)
-    pid = player.id if player is not None else None
+    old = state.knowledge_version < 1 and viewer == (_first(state) or viewer)   # no player member: the one
     data["knowledge"] = [k.model_dump() for k in state.knowledge
-                         if k.revealed_to_player or k.character_id == pid]
+                         if k.character_id == viewer or viewer in k.revealed_to or (old and k.revealed_to_player)]
     return data
 
 
+def player_view(state: WorldState, player: Optional[PlayerCharacter]) -> dict:
+    """`view_for` the first player character."""
+    return view_for(state, _first(state) or (player.id if player is not None else ""))
+
+
+def _joined(names: List[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
 def annotation(entry: LoreEntry, state: WorldState, templates: Dict[str, Template],
-               player: PlayerCharacter, names: Dict[str, str]) -> str:
-    """One line for the narrator: who knows it, and whether it may be said."""
+               player: PlayerCharacter, names: Dict[str, str],
+               players: Optional[List[PlayerCharacter]] = None) -> str:
+    """One line for the narrator: who knows it, and whether it may be said. With several `players` (each with
+    their member's id), which of them know it: "Ana knows it. Bo and Cy do not." (#7)"""
+    if players and len(players) > 1:
+        return _annotation_several(entry, state, templates, players, names)
     user = player.name or "the player"
     who = knowers(entry, state, templates, player)
     if EVERYONE in who and entry.visibility != "undiscovered" and entry.id not in state.undiscovered_secret_ids:
         return "Common knowledge."
-    known = sorted(names[i] for i in who if i in names and i != player.id)
+    first = _first(state)
+    known = sorted(names[i] for i in who if i in names and i != player.id and i != first)
     knows = player_knows(entry, state, player, templates)
     parts = [f"Known to: {', '.join(known)}." if known else "Known to no one in the story."]
     parts.append(f"{user} knows it." if knows else f"{user} does not know it.")
+    parts += _say_rule(entry, state, knows, user)
+    return " ".join(parts)
+
+
+def _annotation_several(entry: LoreEntry, state: WorldState, templates: Dict[str, Template],
+                        players: List[PlayerCharacter], names: Dict[str, str]) -> str:
+    who = knowers(entry, state, templates)
+    if EVERYONE in who and entry.visibility != "undiscovered" and entry.id not in state.undiscovered_secret_ids:
+        return "Common knowledge."
+    pids = {pc.id for pc in players}
+    known = sorted(names[i] for i in who if i in names and i not in pids)
+    told = {pc.id: knows(entry, state, pc.id, templates, pc) for pc in players}
+    yes = [pc.name or "User" for pc in players if told[pc.id]]
+    no = [pc.name or "User" for pc in players if not told[pc.id]]
+    parts = [f"Known to: {', '.join(known)}." if known else "Known to no one in the story."]
+    if yes and no:
+        parts.append(f"{_joined(yes)} {'knows' if len(yes) == 1 else 'know'} it. {_joined(no)} "
+                     f"{'does' if len(no) == 1 else 'do'} not.")
+    elif yes:
+        parts.append(f"{_joined(yes)} know it.")
+    else:
+        parts.append(f"{_joined(no)} do not know it.")
+    if yes:
+        parts += _say_rule(entry, state, True, "")
+    if no:
+        parts += _say_rule(entry, state, False, _joined(no))[:1]
+    return " ".join(parts)
+
+
+def _say_rule(entry: LoreEntry, state: WorldState, knows: bool, user: str) -> List[str]:
+    parts: List[str] = []
     if knows:
         # #132: a secret the player shares is still one. Said only "knows it", and the narrator stated
         # the player's family secret in a hall of strangers.
@@ -95,4 +175,4 @@ def annotation(entry: LoreEntry, state: WorldState, templates: Dict[str, Templat
         else:
             parts.append(f"Only those listed may speak of it, and not to {user} without reason. "
                          f"Keep it out of the narration.")
-    return " ".join(parts)
+    return parts

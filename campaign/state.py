@@ -114,6 +114,10 @@ def build_prompt(state: WorldState, persona: PlayerCharacter, turn_lines: List[s
         people.append(f"{m.display_name} ({where}{', new this scene' if m.tier == 'ephemeral' else ''})")
     known = set(state.discovered_secret_ids) | {k.fact_id for k in state.knowledge
                                                 if state.player() and k.character_id == state.player().id}
+    here = [m.id for m in state.players() if m.presence == "present"]
+    if len(state.players()) > 1:            # #7: new to any player character here is new
+        known = {e.id for e in candidates
+                 if all(knowledge.knows(e, state, mid) for mid in here)} if here else set()
     new_facts = [f"{e.id}: {e.name or e.id}" for e in candidates
                  if e.id not in known and e.visibility != "public"]
     facts = [f"{e.id}: {e.name or e.id}" for e in candidates]
@@ -351,6 +355,7 @@ def apply(state: WorldState, proposal: Optional[dict], *, persona: PlayerCharact
         proposal = {}                     # the heading or the where-and-when call still moves the scene
     player = state.player()
     pid = player.id if player else persona.id
+    pids = {m.id for m in state.cast.values() if m.role == "player"} | {pid}     # every player character (#6)
     member_templates = {mid: templates[m.template_id] for mid, m in state.cast.items()
                         if m.template_id in templates}
 
@@ -359,7 +364,7 @@ def apply(state: WorldState, proposal: Optional[dict], *, persona: PlayerCharact
         if not mid:
             r.no(item, f"{name!r} isn't in the cast")
             return None
-        if mid == pid and not allow_player:
+        if mid in pids and not allow_player:
             r.no(item, "the player's character is the player's to move and feel")
             return None
         if state.cast[mid].status == "archived":
@@ -430,7 +435,7 @@ def apply(state: WorldState, proposal: Optional[dict], *, persona: PlayerCharact
         # Who comes along: those who spoke or arrived this turn. Everyone else stays behind
         # (on the second live run nobody was ever reported leaving, so the whole cast
         # followed the player everywhere).
-        along = [m for m in state.present() if m != pid and (m in speakers or m in arrived
+        along = [m for m in state.present() if m not in pids and (m in speakers or m in arrived
                                                              or (limits is not None and m in limits.plan_by))]
         r.disposed = cast_mod.change_scene(state, place, time or None, along)
         r.scene_changed = True
@@ -441,22 +446,29 @@ def apply(state: WorldState, proposal: Optional[dict], *, persona: PlayerCharact
 
     by_id = {e.id: e for e in candidates}
     here = set(state.present()) | set(speakers)
+    # Who finds out what the turn shows: the player character, or every one of them in the scene (#7).
+    finders = [m.id for m in state.players() if m.presence == "present"] if len(state.players()) > 1 else [pid]
 
     for fid in _list(proposal, "found_out"):
         e = _fact(fid, by_id)
         if e is None:
             r.no({"found_out": fid}, "not one of this turn's facts")
-        elif knowledge.player_knows(e, state, persona, member_templates):
+        elif all(knowledge.knows(e, state, x, member_templates, persona if x == pid else None) for x in finders):
             r.no({"found_out": fid}, "the player already knows it")
         elif not (_secret_evidence(e, turn_text) if e.visibility != "public" else _evidence(e, turn_text)):
             r.no({"found_out": fid}, "the turn doesn't show it")
         else:
+            # Each player character here finds it out, and nobody else (#7, D-9).
+            new = [x for x in finders
+                   if not knowledge.knows(e, state, x, member_templates, persona if x == pid else None)]
             if fid not in state.discovered_secret_ids:
                 state.discovered_secret_ids.append(fid)
             state.undiscovered_secret_ids = [x for x in state.undiscovered_secret_ids if x != fid]
-            state.knowledge.append(CharacterKnowledge(character_id=pid, fact_id=fid, event_id=event_id,
-                                                      revealed_to_player=True))
-            r.accepted.append(f"{persona.name or 'the player'} found out: {e.name or fid}")
+            for x in new:
+                state.knowledge.append(CharacterKnowledge(character_id=x, fact_id=fid, event_id=event_id))
+            who_found = (persona.name or "the player") if new == [pid] else \
+                knowledge._joined([state.cast[x].display_name for x in new])
+            r.accepted.append(f"{who_found} found out: {e.name or fid}")
 
     for item in _list(proposal, "told"):
         if not isinstance(item, dict):
@@ -479,6 +491,7 @@ def apply(state: WorldState, proposal: Optional[dict], *, persona: PlayerCharact
         path = (knowers & (here | {pid})) - {mid}
         if pid in path and not knowledge.player_knows(e, state, persona, member_templates):
             path.discard(pid)
+        path |= {x for x in finders if x != mid and knowledge.knows(e, state, x, member_templates)}   # #7
         if not path:
             r.no(item, "nobody in the scene knew it to tell")
             continue
@@ -508,7 +521,7 @@ def apply(state: WorldState, proposal: Optional[dict], *, persona: PlayerCharact
             e = RelationshipEdge(source=src, target=dst)
             state.edges.append(e)
         e.note = note
-        if dst == pid:
+        if dst in pids:
             e.has_met = True
         e.event_ids = (e.event_ids + [event_id])[-12:]
         r.accepted.append(f"{state.cast[src].display_name} → {state.cast[dst].display_name}: {note}")

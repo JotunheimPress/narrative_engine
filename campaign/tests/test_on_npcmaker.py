@@ -19,6 +19,7 @@ from campaign import auth_context, files, npc_templates
 from campaign.npcmaker import NpcMaker
 from campaign.tests import (test_acceptance, test_adventure, test_api, test_assist, test_cast, test_core_ai,
                             test_drafts, test_gm, test_imports, test_narrator, test_packs, test_projectfile)
+from campaign.tests import minted
 from campaign.tests.npcmaker_stub import FULL, NpcMakerStub
 from campaign.tests.test_npc_templates import OWNER
 from chat.tests import test_api as chat_api, test_fortuna, test_longterm, test_memory, test_projectfile as chat_projectfile
@@ -47,7 +48,9 @@ def _on_npc_maker(cls):
                 return t
 
             def client(project_id, token):
-                stub = self.npc_stubs.setdefault(project_id, NpcMakerStub(tokens={OWNER: FULL}, project=project_id))
+                own = minted.token_for(project_id) if minted.on() else OWNER       # S-9: the check on
+                stub = self.npc_stubs.setdefault(project_id, NpcMakerStub(tokens={OWNER: FULL, own: FULL},
+                                                                          project=project_id))
                 return NpcMaker(project_id, token, url="http://npc", transport=stub.transport())
 
             patches = [mock.patch.object(files, "open_tenant", open_on_npc_maker),

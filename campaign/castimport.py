@@ -80,9 +80,17 @@ def import_cast(tenant: Tenant, data: Any, *, player_id: str = "", world_id: str
     if not old_player:
         raise Refused("the file has no player member")
 
+    # Every other player member gets a player character of its own, named as in the file (#6).
+    others: Dict[str, PlayerCharacter] = {}
+    for m in members:
+        if isinstance(m, dict) and m.get("role") == "player" and m.get("id") and m.get("id") != old_player:
+            others[str(m["id"])] = PlayerCharacter(
+                project_id=tenant.project_id, name=str(m.get("display_name") or "").strip()[:80] or "Player",
+                extra={"imported_from": {"spec": SPEC, "campaign_id": src.get("id", ""), "member_id": m["id"]}})
+
     def mid(x: Any) -> str:
         x = str(x or "")
-        return player.id if x == old_player else x
+        return player.id if x == old_player else others[x].id if x in others else x
 
     by_name = {t.name.strip().lower(): t for t in cat.templates.list()}
     new_templates: List[Template] = []
@@ -94,8 +102,10 @@ def import_cast(tenant: Tenant, data: Any, *, player_id: str = "", world_id: str
             fields = {k: m[k] for k in ("display_name", "aliases", "tier", "role", "status", "presence", "pinned",
                                         "profile", "notes", "history") if k in m}
             member = CastMember(id=mid(m["id"]), **fields)
-            if member.role == "player":
+            if member.role == "player" and member.id == player.id:
                 member.player_id, member.display_name = player.id, player.name or member.display_name
+            elif member.role == "player":
+                member.player_id = member.id
             card = m.get("card") if isinstance(m.get("card"), dict) else None
             if card is not None and member.role != "player":
                 cname = str(card.get("name") or member.display_name).strip()[:80] or member.display_name
@@ -124,8 +134,7 @@ def import_cast(tenant: Tenant, data: Any, *, player_id: str = "", world_id: str
                 continue
             for who in f.get("known_by") or []:
                 if who != "*" and mid(who) in cast:
-                    knowledge.append(CharacterKnowledge(character_id=mid(who), fact_id=str(f["id"]),
-                                                        revealed_to_player=mid(who) == player.id))
+                    knowledge.append(CharacterKnowledge(character_id=mid(who), fact_id=str(f["id"])))
         discovered = [str(f["id"]) for f in facts if isinstance(f, dict) and f.get("discovered") and f.get("id")]
 
         # --- state -------------------------------------------------------------------
@@ -158,9 +167,11 @@ def import_cast(tenant: Tenant, data: Any, *, player_id: str = "", world_id: str
         for k in ("present",):
             if isinstance(e.payload.get(k), list):
                 e.payload[k] = [mid(x) for x in e.payload[k]]
+        if e.payload.get("actor"):
+            e.payload["actor"] = mid(e.payload["actor"])
         for seg in e.payload.get("segments") or []:
-            if isinstance(seg, dict) and seg.get("member_id") == old_player:
-                seg["member_id"] = player.id
+            if isinstance(seg, dict) and (seg.get("member_id") == old_player or seg.get("member_id") in others):
+                seg["member_id"] = mid(seg["member_id"])
 
     if world is None:
         wsrc = src.get("world") if isinstance(src.get("world"), dict) else {}
@@ -180,6 +191,7 @@ def import_cast(tenant: Tenant, data: Any, *, player_id: str = "", world_id: str
         report["warnings"].append("the file is the player's view: facts only the narrator knew aren't in it")
 
     camp = Campaign(project_id=tenant.project_id, world_id=world.id, player_id=player.id,
+                    player_ids=[player.id] + [pc.id for old, pc in others.items() if cast[pc.id].status == "active"],
                     name=(name or str(src.get("name") or "Imported campaign")).strip()[:120],
                     branched_from={"imported": SPEC, "campaign_id": src.get("id", ""),
                                    "state_revision": src.get("state_revision")})
@@ -188,6 +200,9 @@ def import_cast(tenant: Tenant, data: Any, *, player_id: str = "", world_id: str
     if not player_id:
         cat.players.save(player)
         report["created"].append(f"player {player.name}")
+    for pc in others.values():
+        cat.players.save(pc)
+        report["created"].append(f"player {pc.name}")
     for t in new_templates:
         cat.templates.save(t)
     if not world_id:

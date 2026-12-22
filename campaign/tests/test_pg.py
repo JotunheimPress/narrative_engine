@@ -235,7 +235,7 @@ class Migrations(unittest.TestCase):
             self.assertIsNone(c.scalar(sa.text("select to_regclass('drafts')")))
         db.migrate(self.pg.engine)
         with self.pg.engine.begin() as c:
-            self.assertEqual(c.scalar(sa.text("select version_num from alembic_version")), "0004")
+            self.assertEqual(c.scalar(sa.text("select version_num from alembic_version")), "0005")
             self.assertEqual(c.scalar(sa.text("select count(*) from campaigns")), 1)
             c.execute(sa.text("insert into drafts values ('p', 'c', 'd', '{}')"))
             c.execute(sa.text("delete from campaigns"))
@@ -276,6 +276,25 @@ class Migrations(unittest.TestCase):
             command.downgrade(db._config(c), "0003")
             for table in ("chats", "pairings", "chat_recall"):
                 self.assertIsNone(c.scalar(sa.text(f"select to_regclass('{table}')")))
+            self.assertEqual(c.scalar(sa.text("select count(*) from campaigns")), 1)
+
+    def test_a_database_at_0004_gains_members_and_keeps_its_campaigns(self):
+        # S-10: only a new table; no campaign gets a row (D-49), and down again leaves the campaigns.
+        from alembic import command
+        with self.pg.engine.begin() as c:
+            command.upgrade(db._config(c), "0004")
+            c.execute(sa.text("insert into campaigns values ('p', 'c', 1, 'now', '{}', '{}')"))
+            self.assertIsNone(c.scalar(sa.text("select to_regclass('campaign_members')")))
+        db.migrate(self.pg.engine)
+        with self.pg.engine.begin() as c:
+            self.assertEqual(c.scalar(sa.text("select version_num from alembic_version")), "0005")
+            self.assertEqual(c.scalar(sa.text("select count(*) from campaign_members")), 0)
+            c.execute(sa.text("insert into campaign_members values ('p', 'c', 'a', 'gm', null, null, '{}')"))
+            with self.assertRaises(sa.exc.IntegrityError), c.begin_nested():
+                c.execute(sa.text("insert into campaign_members values ('p', 'c', 'b', 'admin', null, null, '{}')"))
+        with self.pg.engine.begin() as c:
+            command.downgrade(db._config(c), "0004")
+            self.assertIsNone(c.scalar(sa.text("select to_regclass('campaign_members')")))
             self.assertEqual(c.scalar(sa.text("select count(*) from campaigns")), 1)
 
     def test_a_newer_database_is_refused(self):
