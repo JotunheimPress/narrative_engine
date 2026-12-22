@@ -453,7 +453,8 @@ class Campaign(BaseModel):
     name: str = "New campaign"
     world_id: str = ""
     scenario_id: str = ""
-    player_id: str = ""
+    player_id: str = ""                  # the first player character (D-3): what a one-player client reads
+    player_ids: List[str] = []           # every player character, the first being `player_id` (#6)
     status: str = "active"
     state_revision: int = 0
     branched_from: Dict[str, Any] = {}   # {campaign_id, revision} for a branch
@@ -466,6 +467,19 @@ class Campaign(BaseModel):
     def _known_status(cls, v: Any) -> str:
         v = str(v or "active").strip().lower()
         return v if v in CAMPAIGN_STATUSES else "active"
+
+    @model_validator(mode="after")
+    def _players(self) -> "Campaign":
+        """A campaign stored before several players has only `player_id`; the first of `player_ids` is it."""
+        ids = list(dict.fromkeys(x for x in self.player_ids if x))
+        if self.player_id and self.player_id not in ids:
+            ids.insert(0, self.player_id)
+        elif self.player_id and ids[0] != self.player_id:
+            ids.remove(self.player_id)
+            ids.insert(0, self.player_id)
+        self.player_ids = ids
+        self.player_id = self.player_id or (ids[0] if ids else "")
+        return self
 
 
 class CharacterKnowledge(BaseModel):
@@ -502,7 +516,7 @@ class RelationshipEdge(BaseModel):
 
 CAST_TIERS = ("core", "side", "associate", "ephemeral")
 CAST_ROLES = ("player", "primary_ai", "npc")
-CAST_STATUSES = ("active", "disposable", "archived")
+CAST_STATUSES = ("active", "disposable", "archived", "left")   # "left": a player who left (SEVERAL_PLAYERS_PLAN.md D-14)
 CAST_PRESENCE = ("present", "nearby", "absent")
 
 
@@ -640,7 +654,17 @@ class WorldState(BaseModel):
         return [m.id for m in self.cast.values() if m.presence in ok and m.status == "active"]
 
     def player(self) -> Optional[CastMember]:
+        """The first player character's member (a one-player campaign's only one)."""
         return next((m for m in self.cast.values() if m.role == "player"), None)
+
+    def players(self) -> List[CastMember]:
+        """Every player character still in the campaign, in cast order (#6)."""
+        return [m for m in self.cast.values() if m.role == "player" and m.status == "active"]
+
+    def player_member(self, player_id: str) -> Optional[CastMember]:
+        """The member a player character plays as: their member id is their player id."""
+        m = self.cast.get(player_id)
+        return m if m is not None and m.role == "player" else None
 
     def edge(self, source: str, target: str) -> Optional[RelationshipEdge]:
         return next((e for e in self.edges if e.source == source and e.target == target), None)
@@ -725,8 +749,10 @@ class CastChange(BaseModel):
 
 
 class CampaignCreate(BaseModel):
+    """`player_id` is the first player character; `player_ids` may name them all (#6). One of them is needed."""
     world_id: str
-    player_id: str
+    player_id: str = ""
+    player_ids: List[str] = []
     scenario_id: str = ""
     name: str = ""
 
@@ -808,6 +834,12 @@ class RebuildRequest(BaseModel):
 class RollbackRequest(BaseModel):
     revision: int                        # back to the state at this revision
     expected_revision: Optional[int] = None
+
+
+class CampaignPlayerAdd(BaseModel):
+    """POST …/campaigns/{id}/players: a player character joins the campaign, present in the scene."""
+    player_id: str
+    revision: Optional[int] = None
 
 
 class BranchRequest(BaseModel):

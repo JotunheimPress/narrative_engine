@@ -45,7 +45,7 @@ from starlette.background import BackgroundTask
 from campaign import narrator, service
 from campaign.jobs import MemoryJobs
 from campaign.adventure import KEY as PACK_TAG
-from campaign.models import (AssistRequest, WriteRequest, BranchRequest, CampaignCreate, CastChange, CheckpointRequest, DraftApproval, DriftRequest, GmNarration, PlayerCharacter,
+from campaign.models import (AssistRequest, WriteRequest, BranchRequest, CampaignCreate, CampaignPlayerAdd, CastChange, CheckpointRequest, DraftApproval, DriftRequest, GmNarration, PlayerCharacter,
                              PackRequest, RebuildRequest, RollbackRequest, CampaignOptionsRequest, Scenario, SummaryRestoreRequest, SceneChange, Template, TurnRequest, World)
 from campaign.ports import (DRAFT_OPEN, CampaignError, Model, NoPlayer, NotFound, Refused, RevisionClash, StoreUnavailable,
                             SummaryMoved, Tenant)
@@ -355,8 +355,20 @@ def build_router(deps: CampaignDeps) -> APIRouter:
         """A new campaign at revision 1, from a world, a player character and optionally a
         scenario (its starting state, cast and opening scene)."""
         t = deps.tenant(project_id)
-        p = service.start(t, body.world_id, body.player_id, body.scenario_id, body.name)
+        p = service.start(t, body.world_id, body.player_id or (body.player_ids[0] if body.player_ids else ""),
+                          body.scenario_id, body.name, body.player_ids)
         return service.view(t, p.campaign.id)
+
+    @r.post("/campaigns/{campaign_id}/players", operation_id="add_campaign_player")
+    async def add_campaign_player(project_id: str, campaign_id: str, body: CampaignPlayerAdd):
+        """A player character joins the campaign, present in the scene; one who left comes back (#6)."""
+        return service.add_player(deps.tenant(project_id), campaign_id, body.player_id, body.revision)
+
+    @r.delete("/campaigns/{campaign_id}/players/{player_id}", operation_id="remove_campaign_player")
+    async def remove_campaign_player(project_id: str, campaign_id: str, player_id: str,
+                                     revision: Optional[int] = None):
+        """A player character leaves the campaign, keeping their history; the first player can't (#6)."""
+        return service.remove_player(deps.tenant(project_id), campaign_id, player_id, revision)
 
     @r.get("/campaigns/{campaign_id}", operation_id="get_campaign")
     async def get_campaign(project_id: str, campaign_id: str):

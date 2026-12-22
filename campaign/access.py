@@ -28,7 +28,7 @@ PLAYER = {
 }
 PUBLIC = frozenset({"health"})
 NOT_PLAYER = frozenset({
-    "approve_draft", "branch_campaign", "change_cast", "change_chat_options", "change_chat_settings", "change_scene",
+    "add_campaign_player", "approve_draft", "branch_campaign", "change_cast", "change_chat_options", "change_chat_settings", "change_scene",
     "chat_draft", "chat_narrate", "chat_suggest", "chat_turn", "clear_chat", "clear_pairing_default",
     "create_campaign", "create_chat", "create_player", "create_scenario", "create_template", "create_world",
     "debug_campaign", "delete_adventure_import", "delete_campaign", "delete_chat", "delete_chat_message",
@@ -38,7 +38,7 @@ NOT_PLAYER = frozenset({
     "gm_narration", "import_adventure", "import_players", "import_project", "import_seed_pack", "import_template",
     "import_whimsy_cast", "import_world_info", "keep_checkpoint", "list_campaigns", "list_chats", "list_checkpoints",
     "list_drafts", "list_packs", "list_player", "list_scenario", "list_summaries", "list_template", "list_world",
-    "move_templates_to_npc_maker", "preview_turn", "rebuild_memory", "reject_draft", "replace_player",
+    "move_templates_to_npc_maker", "preview_turn", "rebuild_memory", "reject_draft", "remove_campaign_player", "replace_player",
     "replace_scenario", "replace_template", "replace_world", "restore_summary", "rollback_campaign",
     "set_campaign_options", "set_chat_memory", "set_pairing_context", "set_pairing_default", "set_pairing_memory",
     "set_scenario_pack", "settle_drift", "sweep_chat", "swipe_chat", "template_npc", "templates_source",

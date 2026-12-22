@@ -70,6 +70,7 @@
         "type": "object"
       },
       "CampaignCreate": {
+        "description": "`player_id` is the first player character; `player_ids` may name them all (#6). One of them is needed.",
         "properties": {
           "name": {
             "default": "",
@@ -77,8 +78,17 @@
             "type": "string"
           },
           "player_id": {
+            "default": "",
             "title": "Player Id",
             "type": "string"
+          },
+          "player_ids": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Player Ids",
+            "type": "array"
           },
           "scenario_id": {
             "default": "",
@@ -91,8 +101,7 @@
           }
         },
         "required": [
-          "world_id",
-          "player_id"
+          "world_id"
         ],
         "title": "CampaignCreate",
         "type": "object"
@@ -135,6 +144,31 @@
           }
         },
         "title": "CampaignOptionsRequest",
+        "type": "object"
+      },
+      "CampaignPlayerAdd": {
+        "description": "POST \u2026/campaigns/{id}/players: a player character joins the campaign, present in the scene.",
+        "properties": {
+          "player_id": {
+            "title": "Player Id",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          }
+        },
+        "required": [
+          "player_id"
+        ],
+        "title": "CampaignPlayerAdd",
         "type": "object"
       },
       "CastChange": {
@@ -3302,6 +3336,141 @@
           }
         },
         "summary": "Campaign Player View",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/campaigns/{campaign_id}/players": {
+      "post": {
+        "description": "A player character joins the campaign, present in the scene; one who left comes back (#6).",
+        "operationId": "add_campaign_player",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CampaignPlayerAdd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Campaign Player",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/campaigns/{campaign_id}/players/{player_id}": {
+      "delete": {
+        "description": "A player character leaves the campaign, keeping their history; the first player can't (#6).",
+        "operationId": "remove_campaign_player",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "player_id",
+            "required": true,
+            "schema": {
+              "title": "Player Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Campaign Player",
         "tags": [
           "campaigns"
         ]

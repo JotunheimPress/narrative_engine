@@ -138,7 +138,7 @@ Read on 2026-12-22 at `484f958`.
 
 ### Part A: several players
 
-### [ ] S-1: A campaign holds several player characters
+### [x] S-1: A campaign holds several player characters
 - Files: `campaign/models.py`, `campaign/service.py` (`start`, `load`, `delete_player`), `campaign/cast.py`
   (`build`, `fill_relations`), `campaign/start.py`, `campaign/api.py`, `campaign/files.py`, `campaign/pg.py`,
   `openapi/v1.json`, a new `campaign/tests/test_players.py`
@@ -163,6 +163,7 @@ Read on 2026-12-22 at `484f958`.
   - The full suite passes.
 - Needs: nothing
 - Ticket: #22
+- Done 2026-12-22: `unittest campaign.tests.test_players` → 7 passed; whole suite 1,528 passed in 6 parts (46 skipped, as before).
 
 ### [ ] S-2: A turn takes the players' actions
 - Files: `campaign/models.py` (`TurnRequest`), `campaign/service.py` (`scene_for`, `commit`, `done_body`),
@@ -390,3 +391,11 @@ Read on 2026-12-22 at `484f958`.
 - Mythwarden's own side: sending tokens, the table UI and rounds (its S3 plan).
 
 ## Decided while building
+- **D-18: a one-player campaign's answers gain `player_ids: [player_id]`.** It is a field of `Campaign`, so every
+  answer that carries the campaign has it. It's additive: Whimsy reads campaigns as plain JSON, and none of its
+  models refuses an unknown key. The `campaign_created` payload gains `player_ids` only with several players. Cost
+  if wrong: one key Whimsy ignores. (Claude)
+- **D-19: joining and leaving are `cast_changed` events (`action` `join` or `leave`), not new event types.** Every
+  reader of the log already knows `cast_changed`, so memory, export and the player view need nothing new. (Claude)
+- **D-20: the stores' own `campaign_created` (`files.py:321`, `pg.py:176`) is left alone.** It's written only when a
+  caller gives no events, and `service.start` always gives its own. (Claude)
