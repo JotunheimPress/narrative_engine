@@ -14,9 +14,9 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy.dialects.postgresql import insert
 
 from campaign import files
-from campaign.db import Db, campaigns, checkpoints, drafts, events, recall, records
+from campaign.db import Db, campaign_members, campaigns, checkpoints, drafts, events, recall, records
 from campaign.files import _now, _safe_id
-from campaign.models import Campaign, Draft, Event, PlayerCharacter, Scenario, Template, World, WorldState
+from campaign.models import Campaign, CampaignMember, Draft, Event, PlayerCharacter, Scenario, Template, World, WorldState
 from campaign.ports import DRAFT_OPEN, CampaignCopy, CampaignError, Refused, RevisionClash, Tenant, timeline, undone
 
 log = logging.getLogger(__name__)
@@ -279,6 +279,25 @@ class PgCampaignStore:
         with self.db.tx() as c:
             return c.scalar(sa.delete(drafts).where(self._draft_row(campaign_id, draft_id))
                             .returning(drafts.c.id)) is not None
+
+    # ---- members (S-10): one row per account, gone with the campaign (on delete cascade) ----
+    def members(self, campaign_id: str) -> List[CampaignMember]:
+        with self.db.tx() as c:
+            if c.scalar(sa.select(campaigns.c.id).where(self._row(campaign_id))) is None:
+                raise CampaignError(f"no campaign {campaign_id}")
+            docs = list(c.scalars(sa.select(campaign_members.c.doc).where(self._of(campaign_members, campaign_id))
+                                  .order_by(campaign_members.c.account_id)))
+        return [CampaignMember.model_validate(d) for d in docs]
+
+    def save_member(self, member: CampaignMember) -> CampaignMember:
+        doc = member.model_dump_json()
+        values = dict(role=member.role, player_id=member.player_id, removed_at=member.removed_at, doc=doc)
+        with self.db.tx() as c:
+            self._lock(c, member.campaign_id)
+            c.execute(insert(campaign_members).values(project_id=self.project_id, campaign_id=member.campaign_id,
+                                                      account_id=member.account_id, **values)
+                      .on_conflict_do_update(index_elements=["project_id", "campaign_id", "account_id"], set_=values))
+        return member
 
     # ---- checkpoints, rollback and branching ----
     def _checkpoint(self, c: sa.Connection, campaign_id: str, state: WorldState) -> None:

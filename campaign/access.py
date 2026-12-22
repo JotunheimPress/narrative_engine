@@ -40,10 +40,11 @@ NOT_PLAYER = frozenset({
     "get_chat_settings", "get_draft", "get_pairing", "get_player", "get_scenario", "get_template", "get_world",
     "gm_narration", "import_adventure", "import_players", "import_project", "import_seed_pack", "import_template",
     "import_whimsy_cast", "import_world_info", "keep_checkpoint", "list_campaigns", "list_chats", "list_checkpoints",
-    "list_drafts", "list_packs", "list_player", "list_scenario", "list_summaries", "list_template", "list_world",
-    "move_templates_to_npc_maker", "preview_turn", "rebuild_memory", "reject_draft", "remove_campaign_player", "replace_player",
+    "list_drafts", "list_campaign_members", "list_packs", "list_player", "list_scenario", "list_summaries", "list_template", "list_world",
+    "move_templates_to_npc_maker", "preview_turn", "rebuild_memory", "reject_draft", "remove_campaign_member",
+    "remove_campaign_player", "replace_player",
     "replace_scenario", "replace_template", "replace_world", "restore_summary", "rollback_campaign",
-    "set_campaign_options", "set_chat_memory", "set_pairing_context", "set_pairing_default", "set_pairing_memory",
+    "set_campaign_member", "set_campaign_options", "set_chat_memory", "set_pairing_context", "set_pairing_default", "set_pairing_memory",
     "set_scenario_pack", "settle_drift", "sweep_chat", "swipe_chat", "template_npc", "templates_source",
     "truncate_chat", "unmark_scenario_pack",
 })
@@ -52,15 +53,15 @@ NOT_PLAYER = frozenset({
 # --------------------------------------------------------------------------
 # Who may call each route when a caller is required (NE_REQUIRE_CALLER=1; SEVERAL_PLAYERS_PLAN.md S-9, jp-parent
 # docs/spec-shared-auth.md "Who may do what"). A rule names the project roles that pass it; anyone else gets 404.
-# `gm` and `player` take the campaign roles of S-10: until then, a project role that may make campaigns (D-44).
 # --------------------------------------------------------------------------
 ROLES_FOR = {
     "public": frozenset(),
     "catalog-read": frozenset({"owner", "editor", "tester", "viewer"}),
     "catalog-change": frozenset({"owner", "editor"}),
     "create": frozenset({"owner", "editor", "tester"}),
-    "gm": frozenset({"owner", "editor", "tester"}),
-    "player": frozenset({"owner", "editor", "tester"}),
+    "campaigns": frozenset({"owner", "editor", "tester", "viewer", None}),   # anyone in the project: their own (D-50)
+    "gm": frozenset(),                   # the campaign's GM (campaign/members.py), whatever their project role
+    "player": frozenset(),               # its GM or players: a player for their own character
     "chat": frozenset({"owner", "editor", "tester"}),          # Whimsy's chats: the project's own user (D-45)
 }
 _RULE_OPS = {
@@ -73,8 +74,9 @@ _RULE_OPS = {
                        "delete_world", "create_scenario", "replace_scenario", "delete_scenario", "import_seed_pack",
                        "import_adventure", "set_scenario_pack", "unmark_scenario_pack", "delete_adventure_import",
                        "import_project", "import_world_info", "import_template", "import_players"},
-    "create": {"create_campaign", "import_whimsy_cast", "list_campaigns"},
-    "gm": {"add_campaign_player", "remove_campaign_player", "get_campaign", "delete_campaign", "debug_campaign",
+    "create": {"create_campaign", "import_whimsy_cast"},
+    "campaigns": {"list_campaigns"},
+    "gm": {"list_campaign_members", "set_campaign_member", "remove_campaign_member", "add_campaign_player", "remove_campaign_player", "get_campaign", "delete_campaign", "debug_campaign",
            "preview_turn", "gm_narration", "list_drafts", "get_draft", "approve_draft", "reject_draft", "change_cast",
            "change_scene", "settle_drift", "list_checkpoints", "keep_checkpoint", "list_summaries", "restore_summary",
            "rebuild_memory", "set_campaign_options", "rollback_campaign", "branch_campaign", "export_campaign"},
@@ -86,6 +88,7 @@ _RULE_OPS = {
              "chat_draft", "chat_suggest"},
 }
 RULES = {op: rule for rule, ops in _RULE_OPS.items() for op in ops}
+CAMPAIGN_RULES = frozenset({"gm", "player"})     # decided by the campaign's members, not a project role
 
 
 def problems(operation_ids: Iterable[str]) -> List[str]:

@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 import uuid
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -681,6 +681,18 @@ class WorldState(BaseModel):
 EVENT_SOURCES = ("player", "model", "system", "import", "gm")
 
 
+class CampaignMember(BaseModel):
+    """Who may open a campaign when a caller is required (SEVERAL_PLAYERS_PLAN.md S-10, jp-parent D-1): its GM, or a
+    player and the character they play. `account_id` is jp-auth's account. A removed member's row stays with
+    `removed_at`, so their next request is told so (403) instead of "not found"."""
+    campaign_id: str
+    account_id: str
+    role: Literal["gm", "player"]
+    player_id: Optional[str] = None      # the player character, for role player
+    updated_at: str = Field(default_factory=_now)
+    removed_at: Optional[str] = None
+
+
 class DraftChange(BaseModel):
     """One change a draft turn proposes, for the GM to accept or refuse (#34). `item` is the
     extraction's own item; `rejected` says why the engine would refuse it anyway."""
@@ -861,6 +873,12 @@ class CampaignPlayerAdd(BaseModel):
     """POST …/campaigns/{id}/players: a player character joins the campaign, present in the scene."""
     player_id: str
     revision: Optional[int] = None
+
+
+class MemberPut(BaseModel):
+    """PUT …/campaigns/{id}/members/{account_id} (S-10): the account's role, and for a player their character."""
+    role: Literal["gm", "player"]
+    player_id: Optional[str] = None
 
 
 class BranchRequest(BaseModel):

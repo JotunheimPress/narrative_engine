@@ -333,7 +333,7 @@ Read on 2026-12-22 at `484f958`.
 - Ticket: #30
 - Done 2026-12-22: `test_auth` → 7 passed: all 92 served routes tried with no token, a Basic header, an opaque token, an expired one, one signed with an unpublished key, one for another project, one with no project, one with no role (401 or 404 as the contract says) and with each project role (let through or 404 as `access.ROLES_FOR` says); keys that can't be fetched are 503. The whole suite passed with `NE_REQUIRE_CALLER=0`, and again with `1` and minted tokens (5 tests about npc_maker refusing a missing or tester token skipped in that run, D-48). The image build with bifrost is checked at S-11.
 
-### [ ] S-10: Campaign members decide who is GM and who plays whom
+### [x] S-10: Campaign members decide who is GM and who plays whom
 - Files: `campaign/db/migrations/versions/0005_campaign_members.py`, `campaign/db/__init__.py`, `campaign/pg.py`,
   `campaign/files.py`, `campaign/service.py`, `campaign/api.py`
 - Interfaces:
@@ -353,6 +353,7 @@ Read on 2026-12-22 at `484f958`.
   - Existing campaigns get their creator, the project owner, as GM when the migration runs.
 - Needs: S-9
 - Ticket: #31
+- Done 2026-12-22: `test_auth` → 20 passed; its `Members` class checks jp-parent's table cell by cell for a real campaign (GM, two players, owner, editor and viewer who aren't members, a removed player, a GM-less campaign). The removed player's still-valid token is refused at once (403). The store contract passed on files and on Postgres (`NE_PG_LIVE=1 test_pg` → 35 OK, with 0004 → 0005 and back down on a scratch database). `test_on_pg` passed (218), and the whole suite passed with the check off and on. Existing campaigns are the project owners' at runtime, not through rows the migration writes (D-49). The code is in `campaign/members.py`, not `service.py`.
 - Changes data when deployed: the migration runs on the running Postgres at S-11, not before.
 
 ### [ ] S-11: Turn it on here (changes running services and data: ask first)
@@ -466,7 +467,7 @@ Read on 2026-12-22 at `484f958`.
   them. (Claude)
 - **D-43: `access.PLAYER`'s `args` name `player_id: access.VIEWER`**, filled by the secrecy walk with its viewer and
   left out for one player. (Claude)
-- **D-44: until S-10, the `gm` and `player` rules let through the project roles that may make campaigns**
+- **D-44 (replaced by S-10: the rules now go by members): until S-10, the `gm` and `player` rules let through the project roles that may make campaigns**
   (owner, editor, tester). jp-parent's table gives campaign views only to the campaign's GM and players, which
   S-10 adds; S-11 turns the check on only after S-10, so this rule is never live. (Claude)
 - **D-45: Whimsy's chats (`chat_*`, pairings, chat settings) have a rule of their own, `chat`: owner, editor or
@@ -478,3 +479,22 @@ Read on 2026-12-22 at `484f958`.
   still reach those routes, which don't touch campaigns. (Claude)
 - **D-48: with the check on, five tests about npc_maker refusing a missing or tester token are skipped**:
   narrative_engine refuses first, which `test_auth` covers. (Claude)
+- **D-49: a campaign with no GM is its project owners' to run; migration 0005 only makes the table.** Campaigns
+  don't record who made them, and the migration can't read jp-auth's accounts, so it can't write "the creator,
+  the project owner" as S-10's check put it. The check `members.whose` gives the same result when the request
+  arrives: an `owner` token opens a GM-less campaign as GM, until a GM is named. This covers every campaign made
+  before members, or while the check was off. Cost: the project's owners, not one person, hold such campaigns
+  until one of them names a GM. (Claude)
+- **D-50: `list_campaigns` has its own rule, `campaigns`: any caller in the project, project role or none, and
+  it lists only the campaigns the caller is in.** A player has no project role (jp-parent D-2) and still needs
+  to find their campaigns; nobody else's names are shown (D-3). (Claude)
+- **D-51: a branch, and a campaign from a cast import, has its maker as its only member (GM).** The players
+  aren't copied: a branch may swap who plays whom (S-6). The GM adds them again. (Claude)
+- **D-52: removing a member keeps their row with `removed_at`**, so their next request gets 403 "you're no longer
+  in this campaign" (S-10's value) instead of 404. A player character that leaves takes their player with it.
+  The last GM can't be removed or made a player ("a campaign keeps a GM"). (Claude)
+- **D-53: a player's routes enforce `access.PLAYER`'s args**: `view: "player"` and no `secrets`, or 403 "a player
+  plays in the player's view"; a `player_id` or an action for another character is 403 "that isn't your
+  character"; with none named, their own is used. (Claude)
+- **D-54: members don't travel.** Exports, project files and imports carry no members, because accounts belong
+  to one install. (Claude)

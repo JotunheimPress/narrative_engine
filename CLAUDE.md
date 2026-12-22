@@ -751,7 +751,10 @@ modes and touches neither.
   `.venv/bin/python -m campaign.api > openapi/v1.json` (a test fails on drift). **A caller is required only
   with `NE_REQUIRE_CALLER=1`** (`campaign/auth.py`, SEVERAL_PLAYERS_PLAN.md S-9; default off): then every route
   checks a jp-auth token (`NE_AUTH_JWKS_URL`) against its rule in `campaign/access.py` (`RULES`, `ROLES_FOR`),
-  401 without one, 404 without the right. Off, a request's `Authorization: Bearer` token is only passed on to
+  401 without one, 404 without the right. A campaign's own routes go by its **members** (`campaign/members.py`,
+  S-10; table `campaign_members`, migration 0005, `members.json` in a file campaign; `…/campaigns/{id}/members`):
+  the creator is GM, the GM adds players by jp-auth account, each playing one character, whose `player_id` the
+  player routes then use; a removed member gets 403 at once. A campaign with no GM is the project owners'. Off, a request's `Authorization: Bearer` token is only passed on to
   npc_maker (below). `NE_REQUIRE_CALLER=1 .venv/bin/python -m unittest …` runs the API tests with it on, signed
   by keys made for the run (`campaign/tests/minted.py`).
 - **A player's own view** (#35, [`PLAYER_VIEW_PLAN.md`](PLAYER_VIEW_PLAN.md)): `GET …/campaigns/{id}` is the author's and

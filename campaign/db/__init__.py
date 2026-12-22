@@ -73,6 +73,16 @@ drafts = sa.Table(                       # at most one open draft per campaign (
     sa.Column("id", sa.Text, nullable=False),
     sa.Column("doc", Json, nullable=False),
     _own())
+campaign_members = sa.Table(             # its GM and players by account (SEVERAL_PLAYERS_PLAN.md S-10)
+    "campaign_members", meta,
+    sa.Column("project_id", sa.Text, primary_key=True),
+    sa.Column("campaign_id", sa.Text, primary_key=True),
+    sa.Column("account_id", sa.Text, primary_key=True),
+    sa.Column("role", sa.Text, nullable=False),
+    sa.Column("player_id", sa.Text),
+    sa.Column("removed_at", sa.Text),
+    sa.Column("doc", Json, nullable=False),
+    _own())
 recall = sa.Table(                       # a campaign's embedded pieces (WHIMSY_PARITY_PLAN.md D-5)
     "recall", meta,
     sa.Column("project_id", sa.Text, primary_key=True),

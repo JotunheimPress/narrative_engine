@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from unittest import mock
 
-from campaign.models import Campaign, CharacterKnowledge, Draft, DraftChange, Event, Template, World, WorldState
+from campaign.models import Campaign, CampaignMember, CharacterKnowledge, Draft, DraftChange, Event, Template, World, WorldState
 from campaign.ports import CampaignError, Refused, RevisionClash
 
 
@@ -119,6 +119,27 @@ class StoreContract:
                      segments=[{"speaker": "", "member_id": "", "text": "Nobody answers."}],
                      changes=[DraftChange(id="place:0", kind="place", summary="Place: the yard", item="the yard")],
                      generated={"raw": "Nobody answers."}, **kw)
+
+    def test_members_are_kept_replaced_and_go_with_their_campaign(self):
+        camp, _ = self.new()
+        other, _ = self.new()
+        self.assertEqual(self.store.members(camp.id), [])
+        gm = self.store.save_member(CampaignMember(campaign_id=camp.id, account_id="a1", role="gm"))
+        self.store.save_member(CampaignMember(campaign_id=camp.id, account_id="a2", role="player", player_id="p"))
+        self.store.save_member(gm.model_copy(update={"removed_at": "2026-12-22T00:00:00Z"}))   # replaced, not added
+        rows = sorted(self.store.members(camp.id), key=lambda m: m.account_id)
+        self.assertEqual([(m.account_id, m.role, m.player_id, m.removed_at) for m in rows],
+                         [("a1", "gm", None, "2026-12-22T00:00:00Z"), ("a2", "player", "p", None)])
+        self.assertEqual(self.store.members(other.id), [])                     # never another campaign's
+        with self.assertRaises(CampaignError):
+            self.store.members("nope")
+        with self.assertRaises(CampaignError):
+            self.store.save_member(CampaignMember(campaign_id="nope", account_id="a1", role="gm"))
+        self.assertTrue(self.store.delete(camp.id))
+        with self.assertRaises(CampaignError):
+            self.store.members(camp.id)
+        self.store.create(camp, WorldState())                                    # the same id again: none
+        self.assertEqual(self.store.members(camp.id), [])
 
     def test_a_draft_is_kept_read_and_deleted(self):
         camp, s = self.new()
