@@ -49,8 +49,48 @@ NOT_PLAYER = frozenset({
 })
 
 
+# --------------------------------------------------------------------------
+# Who may call each route when a caller is required (NE_REQUIRE_CALLER=1; SEVERAL_PLAYERS_PLAN.md S-9, jp-parent
+# docs/spec-shared-auth.md "Who may do what"). A rule names the project roles that pass it; anyone else gets 404.
+# `gm` and `player` take the campaign roles of S-10: until then, a project role that may make campaigns (D-44).
+# --------------------------------------------------------------------------
+ROLES_FOR = {
+    "public": frozenset(),
+    "catalog-read": frozenset({"owner", "editor", "tester", "viewer"}),
+    "catalog-change": frozenset({"owner", "editor"}),
+    "create": frozenset({"owner", "editor", "tester"}),
+    "gm": frozenset({"owner", "editor", "tester"}),
+    "player": frozenset({"owner", "editor", "tester"}),
+    "chat": frozenset({"owner", "editor", "tester"}),          # Whimsy's chats: the project's own user (D-45)
+}
+_RULE_OPS = {
+    "public": {"health"},
+    "catalog-read": {"templates_source", "template_npc", "list_template", "get_template", "list_player", "get_player",
+                     "list_world", "get_world", "list_scenario", "get_scenario", "export_adventure", "list_packs",
+                     "export_project", "export_world_info"},
+    "catalog-change": {"move_templates_to_npc_maker", "create_template", "replace_template", "delete_template",
+                       "create_player", "replace_player", "delete_player", "create_world", "replace_world",
+                       "delete_world", "create_scenario", "replace_scenario", "delete_scenario", "import_seed_pack",
+                       "import_adventure", "set_scenario_pack", "unmark_scenario_pack", "delete_adventure_import",
+                       "import_project", "import_world_info", "import_template", "import_players"},
+    "create": {"create_campaign", "import_whimsy_cast", "list_campaigns"},
+    "gm": {"add_campaign_player", "remove_campaign_player", "get_campaign", "delete_campaign", "debug_campaign",
+           "preview_turn", "gm_narration", "list_drafts", "get_draft", "approve_draft", "reject_draft", "change_cast",
+           "change_scene", "settle_drift", "list_checkpoints", "keep_checkpoint", "list_summaries", "restore_summary",
+           "rebuild_memory", "set_campaign_options", "rollback_campaign", "branch_campaign", "export_campaign"},
+    "player": set(PLAYER),
+    "chat": {"get_chat_settings", "change_chat_settings", "get_pairing", "set_pairing_context", "set_pairing_default",
+             "clear_pairing_default", "set_pairing_memory", "get_chat_memory", "set_chat_memory", "sweep_chat",
+             "list_chats", "create_chat", "get_chat", "delete_chat", "change_chat_options", "clear_chat",
+             "edit_chat_message", "delete_chat_message", "truncate_chat", "swipe_chat", "chat_turn", "chat_narrate",
+             "chat_draft", "chat_suggest"},
+}
+RULES = {op: rule for rule, ops in _RULE_OPS.items() for op in ops}
+
+
 def problems(operation_ids: Iterable[str]) -> List[str]:
-    """What is wrong with the lists for an app serving these operation ids: [] when every one is placed once."""
+    """What is wrong with the lists for an app serving these operation ids: [] when every one is placed once,
+    and has one rule (`RULES`)."""
     out = []
     for op in sorted(set(operation_ids)):
         n = (op in PLAYER) + (op in PUBLIC) + (op in NOT_PLAYER)
@@ -58,4 +98,7 @@ def problems(operation_ids: Iterable[str]) -> List[str]:
             out.append(f"{op}: not placed in campaign/access.py")
         elif n > 1:
             out.append(f"{op}: placed in more than one list")
+        rules = sum(op in ops for ops in _RULE_OPS.values())
+        if rules != 1:
+            out.append(f"{op}: {'no rule' if not rules else 'more than one rule'} in campaign/access.py")
     return out

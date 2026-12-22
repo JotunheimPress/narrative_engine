@@ -251,7 +251,8 @@ class RouteWalk(Fixture):
         @app.get("/api/v1/projects/{project_id}/campaigns/{campaign_id}/peek", operation_id="peek_campaign")
         async def peek(project_id: str, campaign_id: str):
             return {}
-        self.assertEqual(access.problems(operation_ids(app)), ["peek_campaign: not placed in campaign/access.py"])
+        self.assertEqual(access.problems(operation_ids(app)), ["peek_campaign: not placed in campaign/access.py",
+                                                              "peek_campaign: no rule in campaign/access.py"])
         self.assertEqual(access.problems(["play_turn", "play_turn"]), [])
         self.assertTrue(access.problems(["nope"]))
 

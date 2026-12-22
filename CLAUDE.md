@@ -208,8 +208,9 @@ Plan:
 git-ignored); its prompt-size check builds prompts the way `generate` does.
 
 Builds need the checkout next to this one: `run-podman.sh` and `compose.yaml` pass
-`--build-context muninn-src=../muninn`; `MUNINN_REF` in the Containerfile records the tested
-commit. Host tests: `uv pip install --python .venv/bin/python -r requirements.txt -e ../muninn`.
+`--build-context muninn-src=../muninn` (and `bifrost-src=../bifrost`, the auth package); `MUNINN_REF` and
+`BIFROST_REF` in the Containerfile record the tested commits. Host tests:
+`uv pip install --python .venv/bin/python -r requirements.txt -e ../muninn -e ../bifrost`.
 
 ## Architecture
 
@@ -747,8 +748,12 @@ modes and touches neither.
   players, worlds, scenarios and campaigns (create, view, turn as SSE, preview, cast, scene,
   checkpoints, rollback, branch, export, summaries and their restore, memory rebuild). Errors are `application/problem+json`; lists are
   cursor-paged. **After changing a route or a model it uses, regenerate the committed spec:**
-  `.venv/bin/python -m campaign.api > openapi/v1.json` (a test fails on drift). No auth of its own
-  yet (jp-parent#14): a request's `Authorization: Bearer` token is only passed on to npc_maker (below).
+  `.venv/bin/python -m campaign.api > openapi/v1.json` (a test fails on drift). **A caller is required only
+  with `NE_REQUIRE_CALLER=1`** (`campaign/auth.py`, SEVERAL_PLAYERS_PLAN.md S-9; default off): then every route
+  checks a jp-auth token (`NE_AUTH_JWKS_URL`) against its rule in `campaign/access.py` (`RULES`, `ROLES_FOR`),
+  401 without one, 404 without the right. Off, a request's `Authorization: Bearer` token is only passed on to
+  npc_maker (below). `NE_REQUIRE_CALLER=1 .venv/bin/python -m unittest …` runs the API tests with it on, signed
+  by keys made for the run (`campaign/tests/minted.py`).
 - **A player's own view** (#35, [`PLAYER_VIEW_PLAN.md`](PLAYER_VIEW_PLAN.md)): `GET …/campaigns/{id}` is the author's and
   the GM's view (Whimsy's, unchanged). For a player who isn't the author:
   - `GET …/campaigns/{id}/player-view` (`campaign/player_view.py`) is an allowlist. It has the present and

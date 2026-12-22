@@ -36,7 +36,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Awaitable, Callable, List, Optional, Type
 
-from fastapi import APIRouter, Body, FastAPI, Query, Request
+from fastapi import APIRouter, Body, Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
@@ -66,6 +66,10 @@ class CampaignDeps:
     before_turn: Optional[Callable[[], Awaitable[None]]] = None   # e.g. the app's other jobs step aside
     # {store: {up}, model: {online, model, context}} for GET /api/v1/health; None = not known
     health: Optional[Callable[[], Awaitable[dict]]] = None
+    # The caller check (campaign/auth.py, S-9): None = NE_REQUIRE_CALLER and NE_AUTH_JWKS_URL decide. Tests give a
+    # verifier of their own keys.
+    verify: Optional[Callable[[str], Awaitable[Any]]] = None
+    require_caller: Optional[bool] = None
 
 
 async def context_for(deps: CampaignDeps, project_id: str) -> int:
@@ -90,6 +94,17 @@ def install(app: FastAPI) -> None:
     kept for the request (`auth_context.Caller`)."""
     from campaign.auth_context import Caller
     app.add_middleware(Caller)
+
+    from campaign.auth import STATUS, AuthProblem
+
+    @app.exception_handler(AuthProblem)
+    async def _auth(request: Request, exc: AuthProblem):
+        status, title = STATUS[exc.code]
+        out = problem(status, exc.code, title, str(exc))
+        out.headers["Cache-Control"] = "no-store"
+        if status == 401:
+            out.headers["WWW-Authenticate"] = "Bearer"
+        return out
 
     @app.exception_handler(NotFound)
     async def _not_found(request: Request, exc: NotFound):
@@ -261,7 +276,9 @@ class TemplatesMoved(BaseModel):
 # The router
 # --------------------------------------------------------------------------
 def build_router(deps: CampaignDeps) -> APIRouter:
-    r = APIRouter(prefix=PREFIX, tags=["campaigns"])
+    from campaign import auth
+    r = APIRouter(prefix=PREFIX, tags=["campaigns"],
+                  dependencies=[Depends(auth.checker(deps.verify, deps.require_caller))])
 
     # --- the catalog: templates, players, worlds, scenarios ------------------------
     def catalog_routes(path: str, kind: str, cls: Type[BaseModel], collection: str, delete=None,

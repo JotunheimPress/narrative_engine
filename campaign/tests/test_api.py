@@ -51,11 +51,16 @@ class ApiBase(unittest.TestCase):
         async def before() -> None:
             self.before.append(1)
         app = FastAPI()
+        from campaign.tests import minted
+        checked = minted.on()                  # NE_REQUIRE_CALLER=1: the suite again, with an owner's token (S-9)
         app.include_router(api.build_router(api.CampaignDeps(
             tenant=lambda project_id: open_tenant(self.root, project_id), model=lambda: self.model,
-            context_tokens=tokens, jobs=self.jobs, before_turn=before)))
+            context_tokens=tokens, jobs=self.jobs, before_turn=before,
+            verify=minted.verifier if checked else None, require_caller=checked)))
         api.install(app)
         self.c = TestClient(app)
+        if checked:
+            self.c.auth = minted.ProjectToken()
         self.base = "/api/v1/projects/local"
 
     def tearDown(self):

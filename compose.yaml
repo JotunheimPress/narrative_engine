@@ -19,8 +19,10 @@ services:
       # Muninn, the shared memory package, from a checkout next to this one
       # (git clone … JotunheimPress/muninn ../muninn). Without it, remove
       # additional_contexts and the build clones the pinned release.
+      # bifrost, the auth package's token verifier (S-9), the same way: ../bifrost.
       additional_contexts:
         muninn-src: ../muninn
+        bifrost-src: ../bifrost
     container_name: ai-story-maker
     restart: unless-stopped
     ports:

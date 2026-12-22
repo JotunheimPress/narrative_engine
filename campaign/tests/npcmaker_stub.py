@@ -13,6 +13,8 @@ from typing import Any, Callable, Dict, List, Optional
 
 import httpx
 
+from campaign.tests import minted
+
 FULL, TESTER = "full", "tester"
 _PATH = re.compile(r"^/api/v1/projects/(?P<project>[^/]+)/npcs(?:/(?P<id>[^/]+)(?:/(?P<sub>[a-z-]+))?)?$")
 
@@ -85,6 +87,8 @@ class NpcMakerStub:
                 return r
         auth = request.headers.get("Authorization", "")
         role = self.tokens.get(auth[7:]) if auth.startswith("Bearer ") else None
+        if role is None and auth.startswith("Bearer ") and minted.on():        # S-9: the suite with the check on
+            role = {"owner": FULL, "editor": FULL, "tester": TESTER}.get(minted.role_of(auth[7:]) or "")
         if role is None:
             return self._problem(401, "unauthenticated", "sign in again")
         m = _PATH.match(request.url.path)

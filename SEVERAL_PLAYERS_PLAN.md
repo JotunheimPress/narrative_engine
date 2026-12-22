@@ -131,8 +131,9 @@ Read on 2026-12-22 at `484f958`.
 - **Q-1 (owner, when Mythwarden's S3 plan is written):** Mythwarden must send each user's token to
   narrative_engine, which it doesn't today. S-11 waits for that, and so does Mythwarden's use of the per-player
   views. That work is Mythwarden's, in its own plan.
-- **Q-2 (Claude, answered while building S-9):** which jp-auth address and JWKS path the running copy should
-  use. Read from the running jp-auth; no new service.
+- **Q-2 (Claude, for S-11):** which jp-auth address and JWKS path the running copy should use
+  (`NE_AUTH_JWKS_URL`). Read from the running jp-auth at S-11; no new service. S-9 needed none: tests use keys
+  made for the run.
 
 ## Steps
 
@@ -312,7 +313,7 @@ Read on 2026-12-22 at `484f958`.
 
 ### Part C: enforcement (jp-parent shared auth S-5, S-6)
 
-### [ ] S-9: narrative_engine requires a caller
+### [x] S-9: narrative_engine requires a caller
 - Files: `campaign/auth_context.py` (verify, through bifrost's `JwksCache`), `campaign/api.py` (`tenant` takes
   the caller), `campaign/access.py` (a rule per route: `catalog-read`, `catalog-change`, `create`, `gm`,
   `player`, `public`), `main.py`, `requirements.txt` (bifrost with `[server]`'s verifier only), a new
@@ -330,6 +331,7 @@ Read on 2026-12-22 at `484f958`.
   - The whole suite passes with `NE_REQUIRE_CALLER=0`, and again with `1` and minted tokens.
 - Needs: S-8
 - Ticket: #30
+- Done 2026-12-22: `test_auth` → 7 passed: all 92 served routes tried with no token, a Basic header, an opaque token, an expired one, one signed with an unpublished key, one for another project, one with no project, one with no role (401 or 404 as the contract says) and with each project role (let through or 404 as `access.ROLES_FOR` says); keys that can't be fetched are 503. The whole suite passed with `NE_REQUIRE_CALLER=0`, and again with `1` and minted tokens (5 tests about npc_maker refusing a missing or tester token skipped in that run, D-48). The image build with bifrost is checked at S-11.
 
 ### [ ] S-10: Campaign members decide who is GM and who plays whom
 - Files: `campaign/db/migrations/versions/0005_campaign_members.py`, `campaign/db/__init__.py`, `campaign/pg.py`,
@@ -464,3 +466,15 @@ Read on 2026-12-22 at `484f958`.
   them. (Claude)
 - **D-43: `access.PLAYER`'s `args` name `player_id: access.VIEWER`**, filled by the secrecy walk with its viewer and
   left out for one player. (Claude)
+- **D-44: until S-10, the `gm` and `player` rules let through the project roles that may make campaigns**
+  (owner, editor, tester). jp-parent's table gives campaign views only to the campaign's GM and players, which
+  S-10 adds; S-11 turns the check on only after S-10, so this rule is never live. (Claude)
+- **D-45: Whimsy's chats (`chat_*`, pairings, chat settings) have a rule of their own, `chat`: owner, editor or
+  tester.** jp-parent's table has no row for them; a chat is the project's own user's. (Claude)
+- **D-46: the check is a router dependency reading the route's operation id**; a route with no rule is refused
+  (404), never let through. Problem types are the contract's names under narrative_engine's prefix. (Claude)
+- **D-47: only `/api/v1/projects/…` is checked.** The older routes in `main.py` and `/api/sessions` stay open;
+  stopping them is jp-parent S-5's "headless" part, not this plan's. Cost: until then, a client on the LAN can
+  still reach those routes, which don't touch campaigns. (Claude)
+- **D-48: with the check on, five tests about npc_maker refusing a missing or tester token are skipped**:
+  narrative_engine refuses first, which `test_auth` covers. (Claude)
