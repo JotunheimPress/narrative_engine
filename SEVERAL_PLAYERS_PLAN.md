@@ -287,7 +287,7 @@ Read on 2026-12-22 at `484f958`.
 - Ticket: #28
 - Done 2026-12-22: `test_players` → 35 passed: a secret found out while Wren and Ana are there is theirs and not Bo's, with the narrator's note "Wren and Ana know it. Bo does not."; the GM tells Bo; an old state with `discovered_secret_ids` and `revealed_to_player` reads as before and upgrades to rows for its one player; `test_prompt_golden` (the one-player notes' lines among them) unchanged; whole suite passed in 8 parts. `test_state_memory`'s discovery row now has `revealed_to: []` in place of the flag (D-39).
 
-### [ ] S-8: Every player route answers for one character
+### [x] S-8: Every player route answers for one character
 - Files: `campaign/player_view.py`, `campaign/service.py` (`player_view`, `player_done`, assist, write,
   recap), `campaign/api.py`, `campaign/access.py`, `campaign/tests/test_secrecy.py`, `openapi/v1.json`
 - Interfaces:
@@ -308,6 +308,7 @@ Read on 2026-12-22 at `484f958`.
   - The one-player walk passes unchanged.
 - Needs: S-7
 - Ticket: #29
+- Done 2026-12-22: `test_secrecy` → 9 passed: the one-player walk unchanged; a two-player walk (`TwoPlayers`) where a fact only Ana was told, a turn only she saw and her secret never reach Bo on any player route, Ana's view has her two, her own `control` refuses her Write for me while Bo's works, and a missing or unknown `player_id` is 400 or 404; whole suite passed in 8 parts.
 
 ### Part C: enforcement (jp-parent shared auth S-5, S-6)
 
@@ -454,3 +455,12 @@ Read on 2026-12-22 at `484f958`.
   and any of them who knows a fact can tell an NPC. (Claude)
 - **D-39: a discovery's row carries no reveal flag**: it is the finder's own row, which they always see. The
   test that read the old flag now reads `revealed_to: []`. (Claude)
+- **D-40: `recap_campaign` takes `player_id` as a query value**, since it is a GET. (Claude)
+- **D-41: with several players, a turn's `input` with `player_id` is that player's action**, and with
+  `view: "player"` an action for another character is refused (400 now; S-10 makes it 403). (Claude)
+- **D-42: what a player saw (`player_view.seen_events`)**: from their last join, the turns they were present or
+  spoke in (`memory.witnessed`, `named=False`) and their own actions; other story events from their join on. A
+  player who joined late doesn't see the opening. Cost: a GM who wants a late joiner to read the opening tells
+  them. (Claude)
+- **D-43: `access.PLAYER`'s `args` name `player_id: access.VIEWER`**, filled by the secrecy walk with its viewer and
+  left out for one player. (Claude)

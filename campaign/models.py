@@ -779,6 +779,7 @@ class TurnRequest(BaseModel):
     character does, in order (#6); the last one may end with the note. Not both."""
     input: str = ""
     actions: List[TurnAction] = []
+    player_id: str = ""                  # whose turn and view this is, with several players (#6, D-12)
     direction: str = ""
     draft: bool = False                  # keep it as a draft for the GM (#34); nothing is committed
     mode: str = ""                       # who answers (#32): "" the core AI if there is one, else the
@@ -807,6 +808,7 @@ class WriteRequest(BaseModel):
     `view: "player"`: errors only in words a player may read (#156), as on a turn."""
     input: str = ""
     view: str = ""
+    player_id: str = ""                  # whose move, with several players (#6, D-12)
 
 
 class AssistRequest(BaseModel):
@@ -814,6 +816,7 @@ class AssistRequest(BaseModel):
     three. Nothing is stored."""
     kind: str
     input: str = ""
+    player_id: str = ""                  # whose help, with several players (#6, D-12)
 
 
 class DraftSegment(BaseModel):

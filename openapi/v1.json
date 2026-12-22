@@ -33,6 +33,11 @@
           "kind": {
             "title": "Kind",
             "type": "string"
+          },
+          "player_id": {
+            "default": "",
+            "title": "Player Id",
+            "type": "string"
           }
         },
         "required": [
@@ -2042,6 +2047,11 @@
             "title": "Mode",
             "type": "string"
           },
+          "player_id": {
+            "default": "",
+            "title": "Player Id",
+            "type": "string"
+          },
           "retake": {
             "default": false,
             "title": "Retake",
@@ -2188,6 +2198,11 @@
           "input": {
             "default": "",
             "title": "Input",
+            "type": "string"
+          },
+          "player_id": {
+            "default": "",
+            "title": "Player Id",
             "type": "string"
           },
           "view": {
@@ -3358,6 +3373,16 @@
               "title": "Campaign Id",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "player_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Player Id",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -3619,6 +3644,16 @@
                 }
               ],
               "title": "Through Seq"
+            }
+          },
+          {
+            "in": "query",
+            "name": "player_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Player Id",
+              "type": "string"
             }
           }
         ],

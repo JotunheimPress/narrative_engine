@@ -1133,15 +1133,32 @@ PLAYER_ERROR = "The turn couldn't be finished. Try again."
 WRITE_PLAYER_ERROR = "Write for me couldn't finish. Try again."          # #156
 
 
-def player_done(done: dict, parts: Parts) -> dict:
+SAY_WHICH = "say which player's view"
+
+
+def viewer(p: Parts, player_id: str = "") -> tuple[PlayerCharacter, Optional[str]]:
+    """Whom a player route answers for (D-12): the player character and the member they play, None with one
+    player (whose answers are as before). Several players and no `player_id`: refused; one not playing: 404."""
+    if not player_id:
+        if len(p.players) > 1:
+            raise Refused(SAY_WHICH)
+        return p.player, None
+    pc = p.players.get(player_id)
+    if pc is None:
+        raise NotFound("that player character doesn't play in this campaign")
+    return pc, (p.members.get(player_id, player_id) if len(p.players) > 1 else None)
+
+
+def player_done(done: dict, parts: Parts, player_id: str = "") -> dict:
     """A turn's `done` for a player who isn't the author (D-8): the text, who spoke, the scene and the
     present cast as in the player view. No cast dump, changes, suggestions, `tidied` or `note`."""
     from campaign import player_view as pv
+    _, mid = viewer(parts, player_id) if player_id or len(parts.players) < 2 else (None, None)
     voice = parts.state.cast.get(done.get("voice") or "")
     return {"done": True, "pending": bool(done.get("pending")), "voice": voice.display_name if voice else "",
             "text": done.get("text", ""), "segments": pv.segments(done.get("segments")),
             "revision": done.get("revision"), "scene": done.get("scene"), "location": done.get("location", ""),
-            "date": done.get("date", ""), "cast": pv.cast(parts.state, parts.templates)}
+            "date": done.get("date", ""), "cast": pv.cast(parts.state, parts.templates, mid)}
 
 
 def player_error(message: str, general: str = PLAYER_ERROR) -> str:
@@ -1589,24 +1606,28 @@ ASSIST_ECHO = "the model answered with its instructions instead: try again"
 PLAYER_ERRORS = (EMPTY_NARRATION, TURN_UNSAVED, TURN_MOVED_ON, ASSIST_ECHO)
 
 
-def _player_context(tenant: Tenant, p: Parts) -> str:
+def _player_context(tenant: Tenant, p: Parts, player_id: str = "") -> str:
+    from campaign import player_view as pv
     scene = narrator.CampaignScene(world=p.world, player=p.player, state=p.state, templates=p.templates,
                                    events=[], player_input="", scenario=p.scenario)
-    return assist_mod.player_context(p.state, p.player, tenant.campaigns.read_timeline(p.campaign.id),
-                                     narrator.all_lore(scene), narrator.member_templates(scene))
+    pc, mid = viewer(p, player_id)
+    events = pv.seen_events(tenant.campaigns.read_timeline(p.campaign.id), p.state, mid)
+    return assist_mod.player_context(p.state, pc, events, narrator.all_lore(scene), narrator.member_templates(scene),
+                                     mid)
 
 
 async def assist(tenant: Tenant, model: Model, campaign_id: str, kind: str, input_text: str = "",
-                 jobs=None) -> dict:
+                 jobs=None, player_id: str = "") -> dict:
     """"Write for me" (`write`: the player character's next move, within `control`, never sent) or
     `suggest` (3 short next moves). Built from the player's view only; nothing is stored.
     Refused while a turn for the campaign is being written (D-10)."""
     if kind not in assist_mod.KINDS:
         raise Refused("kind is write or suggest")
-    p = assist_parts(tenant, campaign_id, kind)
+    p = assist_parts(tenant, campaign_id, kind, player_id)
     if jobs is not None:
         await jobs.step_aside()
-    context = _player_context(tenant, p)
+    context = _player_context(tenant, p, player_id)
+    p = dataclasses.replace(p, player=viewer(p, player_id)[0])
     if kind == "write":
         messages = assist_mod.write_messages(context, p.player, input_text or "")
         for _ in range(2):                         # one retry when the rules come back instead
@@ -1618,11 +1639,11 @@ async def assist(tenant: Tenant, model: Model, campaign_id: str, kind: str, inpu
     return {"kind": kind, "suggestions": assist_mod.parse_suggestions(answer)}
 
 
-def assist_parts(tenant: Tenant, campaign_id: str, kind: str = "write") -> Parts:
-    """The campaign, once help of this kind may be given: Write for me only within `control`, and
-    nothing while a turn for the campaign is being written."""
+def assist_parts(tenant: Tenant, campaign_id: str, kind: str = "write", player_id: str = "") -> Parts:
+    """The campaign, once help of this kind may be given: Write for me only within `control` (the viewer's,
+    with several players), and nothing while a turn for the campaign is being written."""
     p = load(tenant, campaign_id)
-    if kind == "write" and not assist_mod.allowed(p.player):
+    if kind == "write" and not assist_mod.allowed(viewer(p, player_id)[0]):
         raise Refused(assist_mod.WRITE_OFF)
     if writing(tenant, campaign_id):
         raise Refused(ASSIST_BUSY)
@@ -1633,13 +1654,15 @@ WRITE_TOKENS = 200
 
 
 async def write_stream(tenant: Tenant, model: Model, p: Parts, input_text: str = "",
-                       jobs=None) -> AsyncIterator[dict]:
+                       jobs=None, player_id: str = "") -> AsyncIterator[dict]:
     """Write for me, streamed (WHIMSY_FRONTEND_PLAN.md D-4): `token` items as the model writes, then
     the tidied text, which the client keeps in place of what streamed. An answer that echoes the rules
     sends `retry` and is written once more; a second echo is an `error`. Nothing is stored."""
     if jobs is not None:
         await jobs.step_aside()
-    messages = assist_mod.write_messages(_player_context(tenant, p), p.player, input_text or "")
+    context = _player_context(tenant, p, player_id)
+    p = dataclasses.replace(p, player=viewer(p, player_id)[0])
+    messages = assist_mod.write_messages(context, p.player, input_text or "")
     params = {**ASSIST_PARAMS, "max_tokens": WRITE_TOKENS}
     for attempt in range(2):
         if attempt:
@@ -1661,15 +1684,17 @@ async def write_stream(tenant: Tenant, model: Model, p: Parts, input_text: str =
 
 
 async def recap(tenant: Tenant, model: Model, campaign_id: str, through_seq: Optional[int] = None,
-                jobs=None) -> dict:
+                jobs=None, player_id: str = "") -> dict:
     """The story as the player saw it (export.PLAYER_EVENTS) through `through_seq`, in at most
     300 words, made only from those events' text. Cached by what it was made from."""
+    from campaign import player_view as pv
     p = load(tenant, campaign_id)
-    events = [e for e in tenant.campaigns.read_timeline(campaign_id)
+    pc, mid = viewer(p, player_id)
+    events = [e for e in pv.seen_events(tenant.campaigns.read_timeline(campaign_id), p.state, mid)
               if through_seq is None or e.seq <= through_seq]
     shown = [e for e in events if e.type in assist_mod.PLAYER_EVENTS]
     through = shown[-1].seq if shown else 0
-    lines = assist_mod.story_lines(shown, p.player, p.state)
+    lines = assist_mod.story_lines(shown, pc, p.state)
     if not lines:
         return {"recap": "", "through_seq": through, "cached": False}
     key = (tenant.project_id, campaign_id, through, tuple(e.id for e in shown))
@@ -1678,7 +1703,7 @@ async def recap(tenant: Tenant, model: Model, campaign_id: str, through_seq: Opt
         return {"recap": hit, "through_seq": through, "cached": True}
     if jobs is not None:
         await jobs.step_aside()
-    answer = await _ask(model, assist_mod.recap_prompt(lines, p.player),
+    answer = await _ask(model, assist_mod.recap_prompt(lines, pc),
                         {"max_length": 450, "temperature": 0.3, "top_p": 0.9, "rep_pen": 1.05})
     text = assist_mod.words(" ".join(assist_mod.unwrap(answer).split()))
     if text:
@@ -1703,14 +1728,16 @@ def view(tenant: Tenant, campaign_id: str) -> dict:
             "retake_id": _retake_id(tenant.campaigns.read_timeline(campaign_id))}
 
 
-def player_view(tenant: Tenant, campaign_id: str) -> dict:
-    """What a player who isn't the author may see (#35, campaign/player_view.py); `view` is the author's."""
+def player_view(tenant: Tenant, campaign_id: str, player_id: str = "") -> dict:
+    """What a player who isn't the author may see (#35, campaign/player_view.py); `view` is the author's.
+    With several players, `player_id`'s (D-12)."""
     from campaign import player_view as pv
     p = load(tenant, campaign_id)
+    pc, mid = viewer(p, player_id)
     scene = narrator.CampaignScene(world=p.world, player=p.player, state=p.state, templates=p.templates,
                                    events=[], player_input="", scenario=p.scenario)
-    return pv.view(p.campaign, p.world, p.state, p.player, p.templates,
-                   tenant.campaigns.read_timeline(campaign_id), narrator.all_lore(scene, whole_cast=True))
+    return pv.view(p.campaign, p.world, p.state, pc, p.templates,
+                   tenant.campaigns.read_timeline(campaign_id), narrator.all_lore(scene, whole_cast=True), mid)
 
 
 def _retake_id(events: List[Event]) -> str:

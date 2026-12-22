@@ -16,13 +16,16 @@ from typing import Iterable, List
 
 # operation id -> what a player gets from it, and the values a player's call must have. Auth S-5 enforces `args`:
 # a player's `play_turn` without `view: "player"`, or `campaign_scenario` with `secrets`, is the GM's and refused.
+# `player_id: VIEWER` (#6, D-12): the player character whose answer it is; with one player it may be left out.
+VIEWER = "<player_id>"
 PLAYER = {
-    "campaign_player_view": {"gets": "the player view (campaign/player_view.py)", "args": {}},
-    "play_turn": {"gets": "the player's `done`; no live text, `update` or reasons", "args": {"view": "player"}},
-    "assist_player": {"gets": "Write for me and suggestions, from the player's context", "args": {}},
+    "campaign_player_view": {"gets": "the player view (campaign/player_view.py)", "args": {"player_id": VIEWER}},
+    "play_turn": {"gets": "the player's `done`; no live text, `update` or reasons",
+                  "args": {"view": "player", "player_id": VIEWER}},
+    "assist_player": {"gets": "Write for me and suggestions, from the player's context", "args": {"player_id": VIEWER}},
     "write_for_me": {"gets": "Write for me, streamed, from the player's context; errors in a player's words",
-                     "args": {"view": "player"}},
-    "recap_campaign": {"gets": "a recap made only from the player's events", "args": {}},
+                     "args": {"view": "player", "player_id": VIEWER}},
+    "recap_campaign": {"gets": "a recap made only from the player's events", "args": {"player_id": VIEWER}},
     "campaign_scenario": {"gets": "the kept scenario as its player may see it (export._PLAYER_FIELDS)",
                           "args": {"secrets": False}},
 }
