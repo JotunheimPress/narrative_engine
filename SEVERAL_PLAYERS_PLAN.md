@@ -353,7 +353,7 @@ Read on 2026-12-22 at `484f958`.
   - Existing campaigns get their creator, the project owner, as GM when the migration runs.
 - Needs: S-9
 - Ticket: #31
-- Done 2026-12-22: `test_auth` → 20 passed; its `Members` class checks jp-parent's table cell by cell for a real campaign (GM, two players, owner, editor and viewer who aren't members, a removed player, a GM-less campaign). The removed player's still-valid token is refused at once (403). The store contract passed on files and on Postgres (`NE_PG_LIVE=1 test_pg` → 35 OK, with 0004 → 0005 and back down on a scratch database). `test_on_pg` passed (218), and the whole suite passed with the check off and on. Existing campaigns are the project owners' at runtime, not through rows the migration writes (D-49). The code is in `campaign/members.py`, not `service.py`.
+- Done 2026-12-22: `test_auth` → 20 passed; its `Members` class checks jp-parent's table cell by cell for a real campaign (GM, two players, owner, editor and viewer who aren't members, a removed player, a GM-less campaign). The removed player's still-valid token is refused at once (403). The store contract passed on files and on Postgres (`NE_PG_LIVE=1 test_pg` → 34 OK, with 0004 → 0005 and back down on a scratch database). `test_on_pg` passed (218), and the whole suite passed with the check off and on. Existing campaigns are the project owners' at runtime, not through rows the migration writes (D-49). The code is in `campaign/members.py`, not `service.py`.
 - Changes data when deployed: the migration runs on the running Postgres at S-11, not before.
 
 ### [ ] S-11: Turn it on here (changes running services and data: ask first)
