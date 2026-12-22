@@ -131,6 +131,11 @@ Read on 2026-12-22 at `484f958`.
 - **Q-1 (owner, when Mythwarden's S3 plan is written):** Mythwarden must send each user's token to
   narrative_engine, which it doesn't today. S-11 waits for that, and so does Mythwarden's use of the per-player
   views. That work is Mythwarden's, in its own plan.
+  *Note 2026-12-22:* Mythwarden has no jp-auth tokens to send yet. Its sign-in is built-in development accounts
+  (`auth.py`), and the owner deferred real sign-in until before UAT (2026-12-07). So Q-1 waits for that
+  Mythwarden work: sign-in through jp-auth, accounts in its project, its invitations as narrative_engine
+  members, and tokens sent on every call. The owner chose (2026-12-22) to merge S-1 to S-10 with the check off
+  meanwhile; S-11's second half and S-12 follow on a new branch.
 - **Q-2 (Claude, for S-11):** which jp-auth address and JWKS path the running copy should use
   (`NE_AUTH_JWKS_URL`). Read from the running jp-auth at S-11; no new service. S-9 needed none: tests use keys
   made for the run.
