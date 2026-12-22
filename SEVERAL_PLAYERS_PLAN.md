@@ -162,6 +162,7 @@ Read on 2026-12-22 at `484f958`.
     document without `player_ids` loads as `[player_id]`.
   - The full suite passes.
 - Needs: nothing
+- Ticket: #22
 
 ### [ ] S-2: A turn takes the players' actions
 - Files: `campaign/models.py` (`TurnRequest`), `campaign/service.py` (`scene_for`, `commit`, `done_body`),
@@ -185,6 +186,7 @@ Read on 2026-12-22 at `484f958`.
   - Recall and recap label each action with its actor.
   - `input` on a one-player campaign stores exactly today's event.
 - Needs: S-1
+- Ticket: #23
 
 ### [ ] S-3: The narrator is told about every player character
 - Files: `campaign/narrator.py` (rules, closing note, player layers, `_ties`, `names_of`, history),
@@ -204,6 +206,7 @@ Read on 2026-12-22 at `484f958`.
   - A three-player fixture names all three in the rules, has three layers within the player budget, and
     keeps each one's secrets narrator-only.
 - Needs: S-2
+- Ticket: #24
 
 ### [ ] S-4: The guard and the parser keep every player character the players'
 - Files: `campaign/narrator.py` (`parse_segments`, `_carry_speakers`, `without_held`, `_held_speech` and the
@@ -221,6 +224,7 @@ Read on 2026-12-22 at `484f958`.
   - A tag "[Bo]" in a three-player campaign carries Bo's member id.
   - The existing guard and parsing tests pass unchanged.
 - Needs: S-3
+- Ticket: #25
 
 ### [ ] S-5: The story's state and memory follow each player character
 - Files: `campaign/state.py` (`apply`, `found_out`, `told`, the prompts' player lines), `campaign/cast.py`
@@ -237,6 +241,7 @@ Read on 2026-12-22 at `484f958`.
   - A memory rebuild with two players.
   - A memory job with a removed player still runs.
 - Needs: S-2
+- Ticket: #26
 
 ### [ ] S-6: Branch, export and cast import with several players
 - Files: `campaign/service.py` (`branch`), `campaign/models.py` (`BranchRequest`), `campaign/export.py`,
@@ -250,6 +255,7 @@ Read on 2026-12-22 at `484f958`.
   - Export lists three personas.
   - A one-player export is byte-identical to today's.
 - Needs: S-1
+- Ticket: #27
 
 ### Part B: knowledge per character (#7)
 
@@ -272,6 +278,7 @@ Read on 2026-12-22 at `484f958`.
   - An old state with `discovered_secret_ids` and `revealed_to_player` gives them to its one player.
   - The annotation golden lines for one player are unchanged.
 - Needs: S-5
+- Ticket: #28
 
 ### [ ] S-8: Every player route answers for one character
 - Files: `campaign/player_view.py`, `campaign/service.py` (`player_view`, `player_done`, assist, write,
@@ -293,6 +300,7 @@ Read on 2026-12-22 at `484f958`.
     route. Ana's appear in hers.
   - The one-player walk passes unchanged.
 - Needs: S-7
+- Ticket: #29
 
 ### Part C: enforcement (jp-parent shared auth S-5, S-6)
 
@@ -313,6 +321,7 @@ Read on 2026-12-22 at `484f958`.
     table says.
   - The whole suite passes with `NE_REQUIRE_CALLER=0`, and again with `1` and minted tokens.
 - Needs: S-8
+- Ticket: #30
 
 ### [ ] S-10: Campaign members decide who is GM and who plays whom
 - Files: `campaign/db/migrations/versions/0005_campaign_members.py`, `campaign/db/__init__.py`, `campaign/pg.py`,
@@ -333,6 +342,7 @@ Read on 2026-12-22 at `484f958`.
   - The Alembic upgrade and downgrade run on a scratch database.
   - Existing campaigns get their creator, the project owner, as GM when the migration runs.
 - Needs: S-9
+- Ticket: #31
 - Changes data when deployed: the migration runs on the running Postgres at S-11, not before.
 
 ### [ ] S-11: Turn it on here (changes running services and data: ask first)
@@ -348,6 +358,7 @@ Read on 2026-12-22 at `484f958`.
   - Remove one and they are refused at once.
   - One real turn with two actions uses the GPU, so it needs the owner's OK.
 - Needs: S-10, Q-1
+- Ticket: #32
 
 ### [ ] S-12: Records
 - `README.md`, `openapi/v1.json`.
@@ -355,6 +366,7 @@ Read on 2026-12-22 at `484f958`.
 - Mythwarden `REQUIREMENTS.md` X-2 and X-3.
 - Close #6 and #7.
 - Needs: S-11
+- Ticket: #33
 
 ## Likely failures
 1. A change for several players alters the one-player prompt or answers, and Whimsy's narration shifts
