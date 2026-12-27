@@ -968,7 +968,7 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
     held = held_names(state, shown)
     if held:
         focus += f"\n[Never write for {' or '.join(held)}: the GM voices them.]"
-    habits = scene_habits.prompt_line(scene.events, state)
+    habits = scene_habits.prompt_line(scene.events, state, resting=scene.limits.rested if scene.limits else ())
     if habits:
         focus = f"[{_data(habits)}]\n" + focus
     limit = scene_limits.prompt_line(scene.limits, state, user)
@@ -1375,7 +1375,9 @@ def drop_unfinished(text: str) -> str:
 
 
 # A turn that copies an earlier one word for word (Whimsy issue #163): a run this long, after
-# case and punctuation are set aside, is a copy; ordinary shared phrases are far shorter.
+# case and punctuation are set aside, is a copy; ordinary shared phrases are far shorter. The copied
+# sentences are cut (`cut_copies`) and only a replayed moment is written again: on a 63-turn campaign
+# 10 of 11 retries were for 1 to 4 worn sentences, and 6 of the 11 second takes copied as well.
 COPY_RUN_WORDS = 12
 _WORD = re.compile(r"[\w']+")
 
@@ -1395,6 +1397,80 @@ def copied_run(reply: str, earlier: List[str], run: int = COPY_RUN_WORDS) -> str
         if tuple(w[i:i + run]) in seen:
             return " ".join(w[i:i + run])
     return ""
+
+
+REPLAY_SHARE = 0.20         # this much of a reply copied: a moment played again, not a worn line
+REPLAY_WORDS = 40           # and at least this much, or in a short reply one worn line would be a replay
+REPLAY_SPOKEN_SHARE = 1 / 3  # or this much of what is said aloud in it, from REPLAY_SPOKEN_WORDS up
+REPLAY_SPOKEN_WORDS = 24
+_SPOKEN = re.compile(r'"[^"]*"|\u201c[^\u201d]*\u201d')
+_LINE_TAG = re.compile(r"^\s*[*_]*\[[^\]\n]{1,60}\][*_]*[:\s]*", re.M)
+
+
+@dataclass
+class Copies:
+    """What of a reply is copied from earlier turns, and the reply without it."""
+    segments: List[dict]                  # without the copied sentences
+    sentences: List[str]                  # the copied ones, as written
+    replay: bool                          # too much to cut: the reply plays an earlier moment again
+
+
+def _quote_groups(sents: List[str]) -> List[List[int]]:
+    """Sentence indexes, those of one spoken line together, so cutting never leaves half a quote."""
+    groups, inside = [], False
+    for i, s in enumerate(sents):
+        if inside:
+            groups[-1].append(i)
+        else:
+            groups.append([i])
+        inside = guard._prose(s, inside)[1]
+    return groups
+
+
+def cut_copies(segments: List[dict], earlier: List[str], state: WorldState) -> Copies:
+    """The reply without the sentences it copies from `earlier`: those with at least half their words in a
+    run of COPY_RUN_WORDS shared with one earlier turn. A sentence that is mostly new stays. Cutting a worn
+    line ("The raven tilts its head...") spares the reader a restart; only a replayed moment is `replay`."""
+    seen = set()
+    for text in earlier:
+        w = _words(_LINE_TAG.sub("", text))
+        seen.update(tuple(w[i:i + COPY_RUN_WORDS]) for i in range(len(w) - COPY_RUN_WORDS + 1))
+    paras = [[x for p in guard.split_sentences(s["text"]) for x in p] for s in segments]
+    words = [w for sents in paras for x in sents for w in _words(x)]
+    hit = [False] * len(words)
+    for i in range(len(words) - COPY_RUN_WORDS + 1):
+        if tuple(words[i:i + COPY_RUN_WORDS]) in seen:
+            hit[i:i + COPY_RUN_WORDS] = [True] * COPY_RUN_WORDS
+    drops, cut, at, cut_words = [], [], 0, 0
+    for sents in paras:
+        drop = set()
+        for group in _quote_groups(sents):
+            n = sum(len(_words(sents[i])) for i in group)
+            # A heading says where the scene is (scene_limits.strip_headings reads it): never cut.
+            if n and sum(hit[at:at + n]) * 2 >= n and not sents[group[0]].lstrip().startswith("#"):
+                drop.update(i + 1 for i in group)
+                cut += [sents[i] for i in group]
+                cut_words += n
+            at += n
+        drops.append(drop)
+    spoken = [len(_words(" ".join(_SPOKEN.findall(t)))) for t in (" ".join(x for p in paras for x in p), " ".join(cut))]
+    replay = bool(words) and (cut_words >= max(REPLAY_WORDS, REPLAY_SHARE * len(words)) or cut_words * 2 >= len(words) or (
+        spoken[1] >= REPLAY_SPOKEN_WORDS and spoken[1] >= REPLAY_SPOKEN_SHARE * spoken[0]))
+    if not cut:
+        return Copies(segments, [], False)
+    kept = [(s, guard.remove_sentences(s["text"], d), [x for i, x in enumerate(sents, 1) if i in d])
+            for s, d, sents in zip(segments, drops, paras)]
+    turn_text = "\n".join(f"[{s['speaker']}] {t}" if s["speaker"] else t for s, t, _ in kept if t)
+    out, owed = [], []
+    for s, text, gone in kept:
+        owed += gone
+        if not text:
+            continue
+        if owed and not s["speaker"]:              # a tag already says whose paragraph it is
+            text = keep_names(text, owed, state, turn_text)
+        owed = []
+        out.append({**s, "text": text})
+    return Copies(out, cut, replay)
 
 
 def earlier_turns(messages: List[dict], player_input: str) -> List[str]:

@@ -710,6 +710,12 @@ modes and touches neither.
   sees the player's action, and sentences that only retell it or only look at the player aren't
   judged);
   `campaign/player.py` writes the player character's lines, secrets for the narrator only.
+  A reply that shares 12 words in a row with an earlier turn loses the copied sentences
+  (`narrator.cut_copies`; kept in `provenance.cut`) and stands. Only a replayed moment (a fifth of the reply
+  and 40 words, half of it, or a third of what is said aloud), or nothing left, sends `retry` and is written once
+  more. Someone in the scene who has become scenery (silent and repeating themselves) is left out of the
+  narrator's next turn (`scene_habits.to_rest`; `provenance.rested`), unless the player's action involves them;
+  a rested member doesn't fade. Tests: `test_copied_lines.py`.
   The text model is the `Model` port; `services/kobold.KoboldClient` is one as it is. It speaks
   Oracle's API ([`ORACLE_API_PLAN.md`](ORACLE_API_PLAN.md)): one cached capabilities read gives the model,
   window and features; DRY/XTC fields are sent only when the engine has them; health reports `engine`,

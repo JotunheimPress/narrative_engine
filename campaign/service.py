@@ -23,7 +23,7 @@ from campaign import cast as cast_mod
 from campaign import guard, knowledge, narrator
 from campaign import memory as memory_mod
 from campaign import recall as recall_mod
-from campaign import scene_limits
+from campaign import scene_habits, scene_limits
 from campaign import state as state_mod
 from campaign.models import (Campaign, CampaignOptions, CharacterKnowledge, CampaignOptionsRequest, CastChange, CastMember, Draft, DraftChange, DriftRequest, Event, PlayerCharacter, Scenario, SceneChange,
                              Template, World, WorldState)
@@ -521,11 +521,20 @@ def _own_actions(actions: Optional[List[dict]]) -> Optional[Dict[str, str]]:
 _BARE_TAG = re.compile(r"\[[^\]\n]{0,80}\]?")
 
 
+def _said_words(segments: List[dict]) -> int:
+    return sum(len(s["text"].split()) for s in segments)
+
+
 def says_nothing(text: str, p: Parts, voice: Optional[CastMember]) -> bool:
     """Whether a reply has nothing its writer may say (#181): empty, only a name tag or a piece of one
     ("[Old Tom", "[Old Tom] *"), or only lines the turn would drop anyway (an echoed prompt line, the
     core AI's words in the narrator's turn). The model checks after it aren't run here."""
-    segments = narrator.drop_echoes(narrator.parse_segments(text, p.state, p.player))
+    return nothing_said(narrator.parse_segments(text, p.state, p.player), p, voice)
+
+
+def nothing_said(segments: List[dict], p: Parts, voice: Optional[CastMember]) -> bool:
+    """`says_nothing` for a reply already in segments."""
+    segments = narrator.drop_echoes(segments)
     said = " ".join(s["text"] for s in narrator.keep_voice(segments, p.state, voice)[0]).strip(" \n*_:.\u2026\"")
     return not said or _BARE_TAG.fullmatch(said) is not None
 
@@ -590,6 +599,9 @@ def scene_for(p: Parts, tenant: Tenant, input_text: str, direction: str = "",
     last = next((e for e in reversed(scene.events) if e.type == "narration"), None)   # a plan to go along with
     scene.limits = scene_limits.turn_limits(p.state, scene.player_input, own,
                                             _last_text(last), _last_speakers(p, last))
+    core = cast_mod.core_ai(p.state)
+    scene.limits.rested = set(scene_habits.to_rest(
+        scene.events, p.state, f"{scene.player_input}\n{own}", core.id if core is not None else ""))
     return scene
 
 
@@ -778,6 +790,8 @@ class Generated:
     shift: dict = dataclasses.field(default_factory=dict)     # where and when an expected shift reached
     replaces: dict = dataclasses.field(default_factory=dict)  # Another take: {event_id, revision} of the old one
     actions: List[dict] = dataclasses.field(default_factory=list)   # [{actor, text}] from `actions` (#6); [] for `input`
+    cut: List[str] = dataclasses.field(default_factory=list)      # sentences copied from earlier turns, taken out
+    rested: List[str] = dataclasses.field(default_factory=list)   # members the narrator was told to leave out
 
 
 @dataclass
@@ -966,7 +980,7 @@ async def generate(tenant: Tenant, model: Model, campaign_id: str, input_text: s
     params = turn_params(compiled.messages, p.state, pname, narrator.reply_tokens(
         p.campaign.options.reply_length, narrator.CORE_MAX_TOKENS if voice is not None else narrator.NARRATION_MAX_TOKENS))
     earlier = narrator.earlier_turns(compiled.messages, scene.player_input)
-    messages, retry = compiled.messages, {}
+    messages, retry, cut = compiled.messages, {}, []
     while True:
         raw = ""
         try:
@@ -981,22 +995,30 @@ async def generate(tenant: Tenant, model: Model, campaign_id: str, input_text: s
             narrator.cut_prompt_copy(narrator.cut_next_turn(raw)), NARRATOR_LABELS))
         if says_nothing(text, p, voice):
             if retry:                              # empty again, or after a copy: the turn fails below
+                segments = narrator.parse_segments(text, p.state, p.player)
                 break
             retry = {"raw": raw, "empty": True}    # nothing its writer may say (#181): written once more
             log.warning("campaign %s: the turn came up empty, writing it once more", campaign_id)
             yield {"retry": {"empty": True}}
             continue
         run = narrator.copied_run(text, earlier)
+        segments = narrator.parse_segments(text, p.state, p.player)
         if not run:
+            break
+        copies = narrator.cut_copies(segments, earlier, p.state)
+        empty = nothing_said(copies.segments, p, voice)
+        if not copies.replay and not empty:        # a worn line or two: they go, and the reply stands
+            segments, cut = copies.segments, copies.sentences
             break
         if "copied" in retry:                      # the second take copies too: keep it, don't loop
             retry["again"] = run
             log.warning("campaign %s: the retried turn copies an earlier one too", campaign_id)
+            if not empty and _said_words(copies.segments) * 2 >= _said_words(segments):
+                segments, cut = copies.segments, copies.sentences
             break
         retry = {**retry, "raw": raw, "copied": run}   # one more take, told what it copied (Whimsy #163)
         yield {"retry": {"copied": run}}
         messages = narrator.retry_note(compiled.messages, run, pname)
-    segments = narrator.parse_segments(text, p.state, p.player)
     own = _own_actions(actions or (again.actions if again is not None else None)) if len(p.players) > 1 else None
     segments = narrator.drop_echoes(segments)                                 # prompt lines it copied
     segments, kept_to_voice = narrator.keep_voice(segments, p.state, voice)   # each writer its own part
@@ -1035,7 +1057,7 @@ async def generate(tenant: Tenant, model: Model, campaign_id: str, input_text: s
         heading={"place": scene.limits.narrated_place, "time": scene.limits.narrated_time}, shift=shift,
         replaces={"event_id": again.turn.id, "revision": again.turn.revision} if again is not None else {},
         actions=list(actions or (again.actions if again is not None and not narrator.split_ooc(input_text or "")[0].strip()
-                                 else []))),
+                                 else [])), cut=cut, rested=sorted(scene.limits.rested) if voice is None else []),
         "parts": p}
 
 
@@ -1076,6 +1098,7 @@ def turn_limits(p: Parts, g: Generated) -> scene_limits.TurnLimits:
     the heading the narration had."""
     limits = scene_limits.turn_limits(p.state, g.player_input, g.direction, g.last_narration, g.last_speakers)
     limits.narrated_place, limits.narrated_time = g.heading.get("place", ""), g.heading.get("time", "")
+    limits.rested = set(g.rested)
     return for_voice(limits, p.state, g.voice)
 
 
@@ -1118,7 +1141,8 @@ def compose(p: Parts, g: Generated, segments: Optional[List[dict]] = None,
         "payload": {"text": text, "segments": segments, "present": state.present()},
         "provenance": {"raw": g.raw if g.raw.strip() != text else "", "tidied": g.tidied,
                        "lore": list(g.lore_ids), "prompt_tokens": g.prompt_tokens, "voice": g.voice,
-                       **({"retry": g.retry} if g.retry else {}), **({"to": g.to} if g.to else {}),
+                       **({"retry": g.retry} if g.retry else {}), **({"cut": g.cut} if g.cut else {}),
+                       **({"rested": g.rested} if g.rested else {}), **({"to": g.to} if g.to else {}),
                        **(provenance or {})}}))
     events += cast_events + after
     return Composed(events=events, state=state, report=report, text=text, segments=segments,

@@ -15,8 +15,9 @@ Conventions from jp-parent#13:
 
 - Lists are cursor-paged: `?limit=&cursor=` → `{"items": [...], "next_cursor": str | null}`.
 - A turn streams SSE: `text` events ({"delta"}), then one `done` or `error`. A comment line
-  keeps a quiet stream open. A `retry` event ({"copied"} or {"empty"}) means the text so far copied an earlier
-  turn and is thrown away: the `text` events after it start the reply again (Whimsy #163). With
+  keeps a quiet stream open. A `retry` event ({"copied"} or {"empty"}) means the text so far played an earlier
+  turn again, or said nothing, and is thrown away: the `text` events after it start the reply again (Whimsy
+  #163). A few copied sentences send no `retry`: they streamed, and `done` has the text without them. With
   `changes_after`, `done` comes as soon as the turn is stored (`pending` true, no changes yet) and
   an `update` follows with what the turn changed (Whimsy #126).
 - The spec is committed as `openapi/v1.json`; `campaign/tests/test_api.py` fails when it

@@ -4,13 +4,15 @@ S-19; Whimsy #132, and #147's `narrator_habits`).
 The repetition guard (`narrator.dry_window`) stops long exact copies. It doesn't stop a
 formula: on the Haldon campaign (2026-11-18) Hermione opened five turns running with "has gone
 very still" or "has gone completely still", and one changed word gets past it. This reads each
-character's own paragraphs in their last few turns and names what has become a habit.
+character's own paragraphs in their last few turns and names what has become a habit. Someone who is
+only scenery (a raven who tilts its head in 44 turns of 63) is left out of a turn instead: `to_rest`.
 """
 from __future__ import annotations
 
 import re
 from collections import defaultdict
 
+from campaign import cast as cast_mod
 from campaign.models import Event, WorldState
 
 TURNS_READ = 6                # a character's latest turns that are compared
@@ -122,6 +124,69 @@ def habits_of(events: list[Event], state: WorldState, member_id: str) -> list[st
     return out
 
 
+REST_WITHIN = 3               # shown in the last this many narrations: rest them; then they may come back
+REST_SILENT = 2               # and silent in their last this many appearances
+_EVERYONE = re.compile(r"\b(?:every(?:one|body)|all of (?:you|them)|you all|the (?:others|group|table))\b", re.I)
+_THE = re.compile(r"^\W*the\s+([a-z]+)", re.I)
+_SENT = re.compile(r"(?<=[.!?])\s+")
+
+
+def _stands_for(events: list[Event], state: WorldState, member_id: str) -> str:
+    """The word the story calls them by besides their name ("The raven on Brian's shoulder..."), read from how
+    their own paragraphs open; "" if none does twice."""
+    found = [m.group(1).lower() for t in _turns_of(events, state, member_id) for line in t.split("\n")
+             if (m := _THE.match(line))]
+    word = max(found, key=found.count, default="")
+    return word if found.count(word) >= 2 else ""
+
+
+def _shown(narration: Event, ids: set, word: str, named: re.Pattern) -> tuple[str, bool]:
+    """(what one narration shows of a member: their paragraphs and the untagged sentences about them,
+    whether they speak in it)."""
+    out, speaks = [], False
+    for s in narration.payload.get("segments") or []:
+        text = s.get("text", "")
+        if s.get("member_id") in ids:
+            out.append(text)
+            speaks = speaks or bool(_QUOTED.search(text))
+        elif not s.get("member_id") and not s.get("speaker"):
+            out += [x for x in _SENT.split(text) if named.search(_QUOTED.sub(" ", x))
+                    or (word and re.match(rf"\W*the\s+{word}\b", x, re.I))]
+    return "\n".join(out), speaks
+
+
+def to_rest(events: list[Event], state: WorldState, asked: str, keep: str = "") -> list[str]:
+    """Who the narrator should leave out this turn: members in the scene who have become scenery. They said
+    nothing in their last REST_SILENT appearances, those repeat themselves, and one was in the last
+    REST_WITHIN narrations (so a rested member may come back after that). Telling the model which phrases to
+    avoid doesn't work for them: a raven who is in every turn has only its head to tilt. Nobody `asked` (the
+    player's words and note) names, no one held or in conversation, not `keep` (the core AI), and always
+    someone left to answer."""
+    here = [mid for mid in state.present() if state.cast[mid].role != "player" and mid != keep]
+    if _EVERYONE.search(asked or "") or len(here) < 2:
+        return []
+    named_now = set(cast_mod.mentioned(state, asked))
+    narrations = [e for e in events if e.type == "narration"][-NARRATIONS_READ:]
+    out = []
+    for mid in here:
+        m = state.cast[mid]
+        if mid in named_now or m.held or m.pinned:
+            continue
+        word = _stands_for(events, state, mid)
+        if word and re.search(rf"\b{word}\b", asked or "", re.I):
+            continue
+        ids = {mid, *(old for old, new in state.merged.items() if new == mid)}
+        keys = [k for k, v in cast_mod.name_index(state).items() if v == mid]
+        named = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, keys)) + r")(?!\w)", re.I) if keys else re.compile("(?!)")
+        seen = [(i, *_shown(e, ids, word, named)) for i, e in enumerate(reversed(narrations))]
+        seen = [(i, text, speaks) for i, text, speaks in seen if text.strip()][:TURNS_READ]
+        if len(seen) < REST_SILENT or seen[0][0] >= REST_WITHIN or any(s for _, _, s in seen[:REST_SILENT]):
+            continue
+        if habits_of(events, state, mid) or _worn_phrases([t for _, t, _ in seen], _name_words(state)):
+            out.append(mid)
+    return out if len(out) < len(here) else []
+
+
 _HEADING_LINE = re.compile(r"^\s*#.*$", re.M)
 
 
@@ -154,10 +219,11 @@ def narrator_habits(events: list[Event], state: WorldState) -> list[str]:
     return out
 
 
-def prompt_line(events: list[Event], state: WorldState, voice: str = "") -> str:
+def prompt_line(events: list[Event], state: WorldState, voice: str = "", resting=()) -> str:
     """The note for this turn; "" when there's nothing to say. `voice` is the core AI, who
-    writes only for themselves."""
-    here = [voice] if voice else [mid for mid in state.present() if state.cast[mid].role != "player"]
+    writes only for themselves. `resting` (`to_rest`) are left out of the turn, so their phrases aren't
+    quoted: that would only show the model the line again."""
+    here = [voice] if voice else [mid for mid in state.present() if state.cast[mid].role != "player" and mid not in resting]
     worn = [(state.cast[mid].display_name, h) for mid in here if (h := habits_of(events, state, mid))]
     worn.sort(key=lambda x: -len(x[1]))
     parts = []
@@ -168,6 +234,10 @@ def prompt_line(events: list[Event], state: WorldState, voice: str = "") -> str:
         parts.append(f"Recent turns have fallen into habits. {said}. Don't use these this turn. Give "
                      "them a different kind of response: they might disagree, change the subject, "
                      "get on with something else, or say nothing.")
+    names = [state.cast[mid].display_name for mid in state.present() if mid in resting]
+    if names and not voice:
+        parts.append(f"Leave {' and '.join(names)} out of this turn: they are still there, but don't describe "
+                     "or mention them unless the player's action involves them.")
     if not voice and len(here) >= 2:
         parts.append("Not everyone has to react to everything; let some people stay quiet.")
     return " ".join(parts)
