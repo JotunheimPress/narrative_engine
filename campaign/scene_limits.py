@@ -139,6 +139,8 @@ class TurnLimits:
     note_time: bool = False             # and it asks for time to pass ("(( skip to the next morning ))")
     one_voice: bool = False             # written by the one character spoken to, not the core AI: the others
                                         #   didn't go quiet, they weren't written (service.for_voice)
+    rested: set = field(default_factory=set)     # members the narrator was told to leave out this turn
+                                        #   (scene_habits.to_rest): they didn't go quiet either
     narrated_place: str = ""            # the narration's "# place — time" heading, once parsed
     narrated_time: str = ""
 

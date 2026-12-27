@@ -342,6 +342,8 @@ def apply(state: WorldState, proposal: Optional[dict], *, persona: PlayerCharact
     took_part = set(speakers) | set(cast_mod.mentioned(state, turn_text))
     if limits is not None and limits.one_voice:
         took_part |= set(state.present())           # nobody fades for a turn they couldn't be in
+    if limits is not None:
+        took_part |= limits.rested                 # nor for one the narrator was told to leave out
     for mid, now in cast_mod.fade_quiet(state, took_part):
         name = state.cast[mid].display_name
         r.accepted.append(f"{name} stepped back (nearby)" if now == "nearby" else f"{name} left (quiet)")
