@@ -13,14 +13,14 @@ import re
 
 from campaign import access, api
 from campaign.files import open_tenant
-from campaign.models import (CatchUp, CharacterKnowledge, Event, MemberNote, PromotionSuggestion, RelationshipEdge,
+from campaign.models import (EventMark, CatchUp, CharacterKnowledge, Event, MemberNote, PromotionSuggestion, RelationshipEdge,
                              SceneRecord, StoryBeat, StoryCircle, SummaryVersion)
 from campaign.tests.test_api import ApiBase
 
 MARK = re.compile(r"SECRET-[a-z]+-7f3a")
 PLACES = ("tplsecret", "tpllore", "narrator", "undiscovered", "notes", "profile", "memory", "person", "absent",
           "setup", "edge", "knowledge", "summary", "history", "scene", "catchup", "flag", "suggestion", "proposal",
-          "direction", "button", "draft", "mine", "circle", "beat", "need")
+          "direction", "button", "draft", "mine", "circle", "beat", "need", "coming", "passed", "mark")
 SAFE = "The fog thickens over the harbour.\n\n[Mara Vell] \"Lantern's out again.\""
 
 
@@ -40,7 +40,9 @@ class Fixture(ApiBase):
             "lore": [{"id": "own", "name": "Her own", "keys": ["lantern"], "content": m("tpllore"),
                       "visibility": "narrator"}]}, 201).json()
         tom = self.post("/templates", {"name": f"Old Tom {m('absent')}", "description": "The ferryman."}, 201).json()
-        world = self.post("/worlds", {"name": "Lantern Harbor", "cast": [mara["id"], tom["id"]], "lore": [
+        world = self.post("/worlds", {"name": "Lantern Harbor", "starts": "1994-10-04", "timeline": [
+            {"id": "coming", "name": m("coming"), "on": "1994-10-08", "what": m("coming")},
+            {"id": "passed", "name": m("passed"), "on": "1994-10-01", "what": m("passed"), "after": "narrator"}], "cast": [mara["id"], tom["id"]], "lore": [
             {"id": "debt", "name": "The debt", "keys": ["debt"], "content": m("tplsecret"), "visibility": "restricted"},
             {"id": "deep", "name": "The deep", "keys": ["deep"], "content": m("narrator"), "visibility": "narrator"},
             {"id": "vault", "name": "The vault", "keys": ["vault"], "content": m("undiscovered"),
@@ -81,6 +83,7 @@ class Fixture(ApiBase):
         st.summary_history = [SummaryVersion(summary=m("history"))]
         st.scene_records = [SceneRecord(scene=0, text=m("scene"))]
         st.catch_up = {self.mara: CatchUp(text=m("catchup"))}
+        st.timeline["coming"] = EventMark(status="changed", note=m("mark"), by="story")
         st.flags = {m("flag"): True}
         st.suggestions = [PromotionSuggestion(member_id=self.mara, to_tier="core", why=m("suggestion"))]
         st.circles = [StoryCircle(title=m("circle"), want=m("circle"), need=m("circle"), current=2, beats=[
@@ -113,7 +116,7 @@ class Fixture(ApiBase):
         drafts = json.loads(self.get("/drafts"))["items"]
         return "\n".join([
             self.get(""), self.get("/debug"), self.get("/export", secrets="true"), self.get("/scenario", secrets="true"),
-            self.get("/story", secrets="true"),
+            self.get("/story", secrets="true"), self.get("/timeline", secrets="true"),
             self.get("/drafts/" + drafts[0]["id"]) if drafts else "",
             self.c.get(f"{self.base}/templates").text, self.c.get(f"{self.base}/worlds").text,
             self.c.get(f"{self.base}/players").text,
@@ -127,6 +130,7 @@ class Fixture(ApiBase):
             "campaign_player_view": self.call("campaign_player_view", "/player-view"),
             "campaign_scenario": self.call("campaign_scenario", "/scenario"),
             "campaign_story": self.call("campaign_story", "/story"),
+            "campaign_timeline": self.call("campaign_timeline", "/timeline"),
             "recap_campaign": self.call("recap_campaign", "/recap"),
             "assist_player": (self.call("assist_player", "/assist", {"kind": "suggest"})
                               + self.call("assist_player", "/assist", {"kind": "write"})),

@@ -46,7 +46,7 @@ from starlette.background import BackgroundTask
 from campaign import layers, narrator, service
 from campaign.jobs import MemoryJobs
 from campaign.adventure import KEY as PACK_TAG
-from campaign.models import (AssistRequest, WriteRequest, BranchRequest, CampaignCreate, CampaignPlayerAdd, MemberPut, CastChange, CheckpointRequest, DraftApproval, DriftRequest, GmNarration, PlayerCharacter,
+from campaign.models import (AssistRequest, WriteRequest, BranchRequest, CampaignCreate, CampaignPlayerAdd, MemberPut, CastChange, CheckpointRequest, DraftApproval, DriftRequest, EventMarkRequest, GmNarration, PlayerCharacter,
                              PackRequest, RebuildRequest, RollbackRequest, CampaignOptionsRequest, Scenario, SummaryRestoreRequest, SceneChange, Template, TurnAction, TurnRequest, World)
 from campaign.ports import (DRAFT_OPEN, CampaignError, Model, NoPlayer, NotFound, Refused, RevisionClash, StoreUnavailable,
                             SummaryMoved, Tenant)
@@ -373,9 +373,9 @@ def build_router(deps: CampaignDeps) -> APIRouter:
     catalog_routes("/templates", "template", Template, "templates", service.delete_template)
     catalog_routes("/players", "player", PlayerCharacter, "players", service.delete_player)
     catalog_routes("/worlds", "world", World, "worlds", service.delete_world,
-                   newer=("kind", "builds_on", "starts", "ends"), check=layers.check)
+                   newer=("kind", "builds_on", "starts", "ends", "timeline"), check=layers.check)
     catalog_routes("/scenarios", "scenario", Scenario, "scenarios", keep=("pack",),
-                   newer=("rules", "narrator_guidance", "leaves_out", "story", "starts_on"))
+                   newer=("rules", "narrator_guidance", "leaves_out", "story", "starts_on", "timeline"))
 
     # --- campaigns ----------------------------------------------------------------
     @r.get("/campaigns", response_model=Page, operation_id="list_campaigns")
@@ -448,6 +448,20 @@ def build_router(deps: CampaignDeps) -> APIRouter:
         `complete`, the circles that have closed, whole. Never what is planned, unless `secrets` (the GM's and
         the author's), which adds every circle."""
         return service.story_told(deps.tenant(project_id), campaign_id, secrets, auth.own_player(player_id))
+
+    @r.get("/campaigns/{campaign_id}/timeline", operation_id="campaign_timeline")
+    async def campaign_timeline(project_id: str, campaign_id: str, secrets: bool = False, player_id: str = ""):
+        """What has happened in the campaign's era: `on` (its day), and the `events` whose day has passed and that the
+        player's character may know, oldest first, each with its `status` and how it went. Nothing says that more
+        are coming, unless `secrets` (the GM's and the author's), which gives every one."""
+        return service.timeline(deps.tenant(project_id), campaign_id, secrets, auth.own_player(player_id))
+
+    @r.put("/campaigns/{campaign_id}/timeline/{event_id}", operation_id="mark_event")
+    async def mark_event(project_id: str, campaign_id: str, event_id: str, body: EventMarkRequest,
+                         secrets: bool = False):
+        """Set what became of an event: `happened`, `changed` or `prevented`, with a note, or "" to take the mark
+        away. One whose day hasn't come is 404 without `secrets`."""
+        return service.mark_event(deps.tenant(project_id), campaign_id, event_id, body, secrets)
 
     @r.delete("/campaigns/{campaign_id}", operation_id="delete_campaign")
     async def delete_campaign(project_id: str, campaign_id: str):

@@ -110,7 +110,7 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
 - Ticket: #38
 - Done 2026-12-28: `campaign/tests/test_calendar.py` → 9 passed, with a table of 57 phrases, and the whole suite 1481.
 
-### [ ] S-4: an era has a timeline
+### [x] S-4: an era has a timeline
 - Files: `campaign/models.py`, `campaign/timeline.py` (new), `campaign/layers.py`, `campaign/service.py`,
   `campaign/api.py`, `openapi/v1.json`, `campaign/tests/test_timeline.py` (new).
 - Interfaces: `World.timeline` and `Scenario.timeline: List[TimelineEvent]`;
@@ -126,6 +126,7 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
   default answer or the player's view.
 - Needs: S-2, S-3
 - Ticket: #39
+- Done 2026-12-28: `campaign/tests/test_timeline.py` → 12 passed; `test_secrecy.py` plants a coming event, a hidden past one and a mark, and finds them in no player route.
 
 ### [ ] S-5: turns know today, what has happened, and what is coming
 - Files: `campaign/narrator.py`, `campaign/knowledge.py`, `campaign/recall.py`, `campaign/tests/test_timeline.py`.
@@ -219,3 +220,7 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
 - **D-15: Only a day set by hand goes back,** in the scene form or by settling a warning. A player's action may ask for
   a long jump ahead but not for an earlier day, since one naming a past day is nearly always a memory. Cost if wrong:
   the player sets it in the form. (S-3)
+- **D-16: Marking an event is the GM's and the author's route,** like the scene form, and `secrets` decides whether a
+  coming one may be marked. A player with a GM reads the timeline and asks the GM. (S-4)
+- **D-17: An event that has passed is read as a lore entry with its own id,** so `after`, `access` and discoveries follow
+  the rules of lore and nothing new decides who knows what. An event on its own day hasn't passed yet. (S-4)

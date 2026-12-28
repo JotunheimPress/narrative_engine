@@ -26,7 +26,8 @@ from campaign import recall as recall_mod
 from campaign import scene_habits, scene_limits
 from campaign import state as state_mod
 from campaign import story as story_mod
-from campaign.models import (Campaign, CampaignOptions, CharacterKnowledge, CampaignOptionsRequest, CastChange, CastMember, Draft, DraftChange, DriftRequest, Event, PlayerCharacter, Scenario, SceneChange,
+from campaign import timeline as timeline_mod
+from campaign.models import (Campaign, CampaignOptions, CharacterKnowledge, CampaignOptionsRequest, CastChange, CastMember, Draft, DraftChange, DriftRequest, Event, EventMark, EventMarkRequest, PlayerCharacter, Scenario, SceneChange,
                              Template, World, WorldState)
 from campaign.ports import DRAFT_OPEN, Model, NotFound, Refused, RevisionClash, StoreUnavailable, Tenant
 from campaign.start import initial_state
@@ -225,6 +226,7 @@ def start(tenant: Tenant, world_id: str, player_id: str, scenario_id: str = "", 
         raise Refused(f"the scenario's starting state doesn't load: {exc.errors()[0]['msg']}")
     if on := state.on or (scenario.starts_on if scenario else "") or world.starts:
         state.on, state.date = on, calendar.time_of(state.date, on)
+        timeline_mod.settle(state, world.timeline)
     wanted = dict.fromkeys(world.cast + (scenario.members if scenario else []) + begin["present"])
     templates = {t: tpl for t in wanted if (tpl := cat.templates.get(t)) is not None}
     state.cast, state.edges = cast_mod.build(player, world, scenario, templates, begin)
@@ -336,6 +338,7 @@ def change_scene(tenant: Tenant, campaign_id: str, req: SceneChange) -> dict:
         state.on = on or state.on
         disposed = cast_mod.change_scene(state, req.location, req.date, req.present, by_hand=True)
         state.on = on or state.on                          # the day given, whatever the words name
+        timeline_mod.settle(state, p.world.timeline)
     except cast_mod.CastError as exc:
         raise Refused(str(exc))
     ev = Event(type="scene_changed", source="player", participants=state.present(), world_time=calendar.when(state),
@@ -389,6 +392,7 @@ def settle_drift(tenant: Tenant, campaign_id: str, event_id: str, req: DriftRequ
                                      "present": state.present(), "disposable": disposed}))
     elif when:
         calendar.tell(state, when, by_hand=True)                 # only time moved on: the same scene
+    timeline_mod.settle(state, p.world.timeline)
     state = tenant.campaigns.commit(campaign_id, events, state, revision)
     return {"location": state.location, "date": state.date, "on": state.on, "scene": state.scene,
             "revision": state.state_revision}
@@ -1102,6 +1106,7 @@ def _changes(p: Parts, state: WorldState, proposal: Optional[dict], raw_proposal
                              turn_text="\n".join(turn_lines), event_id=narration_id, limits=limits,
                              shift=shift or None,
                              said="\n".join(x for x in turn_lines[:1] if x.startswith(f"{p.player.name or 'Player'}:")))
+    timeline_mod.settle(state, p.world.timeline)
     narrated = "\n".join(turn_lines[1:] if turn_lines and turn_lines[0].startswith(f"{p.player.name or 'Player'}:")
                          else turn_lines)
     report.drift = scene_limits.drift(limits, report.scene_changed, calendar.when(state) != before, narrated,
@@ -1802,6 +1807,36 @@ def story_told(tenant: Tenant, campaign_id: str, secrets: bool = False, player_i
     out = {"mode": p.campaign.options.story,
            **story_mod.revealed(p.state, tenant.campaigns.read_timeline(campaign_id), mid)}
     return {**out, "circles": [c.model_dump() for c in p.state.circles]} if secrets else out
+
+
+def timeline(tenant: Tenant, campaign_id: str, secrets: bool = False, player_id: str = "") -> dict:
+    """The era's events: those that have passed and the player's character may know, or with `secrets` every one."""
+    p = load(tenant, campaign_id)
+    out = {"on": p.state.on, "starts": p.world.starts, "ends": p.world.ends}
+    if secrets:
+        return {**out, "events": timeline_mod.whole(p.world.timeline, p.state)}
+    pc, mid = viewer(p, player_id)
+    first = p.state.player()
+    return {**out, "events": timeline_mod.told(p.world.timeline, p.state, mid or (first.id if first else ""),
+                                               p.templates, pc)}
+
+
+def mark_event(tenant: Tenant, campaign_id: str, event_id: str, req: EventMarkRequest, secrets: bool = False) -> dict:
+    """Set what became of an event (D-10). Without `secrets` only one whose day has passed: that another exists
+    isn't said."""
+    p = load(tenant, campaign_id)
+    e = next((e for e in p.world.timeline if e.id == event_id and e.enabled), None)
+    if e is None or not (secrets or timeline_mod.passed(e, p.state)):
+        raise NotFound("no such event has happened yet" if not secrets else "event not found")
+    revision = p.state.state_revision if req.revision is None else req.revision
+    state = p.state.model_copy(deep=True)
+    state.timeline.pop(event_id, None)
+    if req.status:
+        state.timeline[event_id] = EventMark(status=req.status, note=req.note, on=state.on, by="player")
+    timeline_mod.settle(state, p.world.timeline)
+    ev = Event(type="timeline_marked", source="player", payload={"event_id": event_id, "status": req.status})
+    state = tenant.campaigns.commit(campaign_id, [ev], state, revision)
+    return {"event": timeline_mod.row(e, state), "revision": state.state_revision}
 
 
 def _retake_id(events: List[Event]) -> str:

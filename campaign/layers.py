@@ -7,9 +7,9 @@ is loaded, and nothing put together is stored, so a change to a setting reaches 
 from __future__ import annotations
 
 import logging
-from typing import List, Optional
+from typing import List, Optional, TypeVar
 
-from campaign.models import LoreEntry, Scenario, World
+from campaign.models import LoreEntry, Scenario, TimelineEvent, World
 from campaign.ports import Refused, Tenant
 
 log = logging.getLogger("campaign.layers")
@@ -19,11 +19,14 @@ def _joined(*texts: str) -> str:
     return "\n\n".join(t for t in ((x or "").strip() for x in texts) if t)
 
 
-def _key(e: LoreEntry) -> str:
+E = TypeVar("E", LoreEntry, TimelineEvent)
+
+
+def _key(e: E) -> str:
     return " ".join(e.name.lower().split())
 
 
-def without(far: List[LoreEntry], near: List[LoreEntry]) -> List[LoreEntry]:
+def without(far: List[E], near: List[E]) -> List[E]:
     """`far` less what `near` has its own version of, by id or by name. One switched off in `near` hides it too."""
     ids, names = {e.id for e in near}, {_key(e) for e in near} - {""}
     return [e for e in far if e.id not in ids and _key(e) not in names]
@@ -46,9 +49,12 @@ def compose(world: World, setting: Optional[World] = None, scenario: Optional[Sc
         if scenario.narrator_guidance.strip():
             out["narrator_guidance"] = _joined(out.get("narrator_guidance", world.narrator_guidance),
                                                scenario.narrator_guidance)
+        if scenario.timeline:
+            out["timeline"] = without(world.timeline, scenario.timeline) + scenario.timeline
         if gone := set(scenario.leaves_out):
             out["cast"] = [c for c in world.cast if c not in gone]
             out["lore"] = [e for e in out.get("lore", world.lore) if e.id not in gone]
+            out["timeline"] = [e for e in out.get("timeline", world.timeline) if e.id not in gone]
     return world.model_copy(update=out) if out else world
 
 
@@ -72,7 +78,11 @@ def check(tenant: Tenant, world: World) -> None:
     cat = tenant.catalog
     if world.starts and world.ends and world.ends < world.starts:
         raise Refused("this world ends before it starts")
+    if world.timeline and not world.starts:
+        raise Refused("a world needs the day it starts before it can have a timeline")
     if world.kind == "setting":
+        if world.timeline:
+            raise Refused("a setting holds in every era: its events belong to one of its worlds")
         if world.builds_on:
             raise Refused("a setting can't build on another one")
         if left := [s.name for s in cat.scenarios.list() if s.world_id == world.id]:

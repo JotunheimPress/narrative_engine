@@ -724,6 +724,40 @@
         "title": "DriftRequest",
         "type": "object"
       },
+      "EventMarkRequest": {
+        "description": "`PUT \u2026/timeline/{event_id}`: what became of it. An empty `status` takes the mark away.",
+        "properties": {
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "status": {
+            "default": "",
+            "enum": [
+              "",
+              "happened",
+              "changed",
+              "prevented"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "EventMarkRequest",
+        "type": "object"
+      },
       "FactEdit": {
         "properties": {
           "id": {
@@ -1695,6 +1729,15 @@
           "story": {
             "$ref": "#/components/schemas/ScenarioStory"
           },
+          "timeline": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TimelineEvent"
+            },
+            "maxItems": 200,
+            "title": "Timeline",
+            "type": "array"
+          },
           "updated_at": {
             "title": "Updated At",
             "type": "string"
@@ -2107,6 +2150,65 @@
         "title": "TemplatesSource",
         "type": "object"
       },
+      "TimelineEvent": {
+        "description": "Something that happens in an era on its day, unless the story changes it (campaign/timeline.py).",
+        "properties": {
+          "access": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Access",
+            "type": "array"
+          },
+          "after": {
+            "default": "public",
+            "title": "After",
+            "type": "string"
+          },
+          "depends_on": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Depends On",
+            "type": "array"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "on": {
+            "title": "On",
+            "type": "string"
+          },
+          "until": {
+            "default": "",
+            "title": "Until",
+            "type": "string"
+          },
+          "what": {
+            "default": "",
+            "title": "What",
+            "type": "string"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "title": "TimelineEvent",
+        "type": "object"
+      },
       "TurnAction": {
         "description": "What one player character does in a turn (#6, SEVERAL_PLAYERS_PLAN.md D-2).",
         "properties": {
@@ -2318,6 +2420,15 @@
             "default": "",
             "title": "Starts",
             "type": "string"
+          },
+          "timeline": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TimelineEvent"
+            },
+            "maxItems": 200,
+            "title": "Timeline",
+            "type": "array"
           },
           "updated_at": {
             "title": "Updated At",
@@ -4358,6 +4469,155 @@
           }
         },
         "summary": "Restore Summary",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/campaigns/{campaign_id}/timeline": {
+      "get": {
+        "description": "What has happened in the campaign's era: `on` (its day), and the `events` whose day has passed and that the\nplayer's character may know, oldest first, each with its `status` and how it went. Nothing says that more\nare coming, unless `secrets` (the GM's and the author's), which gives every one.",
+        "operationId": "campaign_timeline",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "secrets",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Secrets",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "player_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Player Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Campaign Timeline",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/campaigns/{campaign_id}/timeline/{event_id}": {
+      "put": {
+        "description": "Set what became of an event: `happened`, `changed` or `prevented`, with a note, or \"\" to take the mark\naway. One whose day hasn't come is 404 without `secrets`.",
+        "operationId": "mark_event",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "event_id",
+            "required": true,
+            "schema": {
+              "title": "Event Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "secrets",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Secrets",
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EventMarkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Event",
         "tags": [
           "campaigns"
         ]

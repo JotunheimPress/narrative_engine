@@ -309,6 +309,70 @@ class PlayerCharacter(BaseModel):
 RELATIONSHIP_MODES = ("qualitative", "numeric")
 WORLD_KINDS = ("world", "setting")
 LEAVES_OUT_MAX = 200
+TIMELINE_MAX = 200
+
+
+class TimelineEvent(BaseModel):
+    """Something that happens in an era on its day, unless the story changes it (campaign/timeline.py)."""
+    id: str = Field(default_factory=lambda: uuid.uuid4().hex[:12])
+    name: str = ""
+    on: str                              # its day (ISO)
+    until: str = ""                      # its last day, when it takes more than one
+    what: str = ""
+    access: List[str] = []               # template ids who know of it before it happens
+    after: str = "public"                # who knows it once it has: LORE_VISIBILITY
+    depends_on: List[str] = []           # events that must go as written for this one to
+    enabled: bool = True
+
+    _days = field_validator("on", "until", mode="before")(classmethod(lambda cls, v: calendar.iso(v)))
+
+    @field_validator("what", mode="before")
+    @classmethod
+    def _what(cls, v: Any) -> str:
+        return _words(v, 600)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _name(cls, v: Any) -> str:
+        return _words(v, 120)
+
+    @field_validator("after", mode="before")
+    @classmethod
+    def _known_after(cls, v: Any) -> str:
+        v = str(v or "public").strip().lower()
+        return v if v in LORE_VISIBILITY else "narrator"      # an unknown label must not widen access
+
+    @model_validator(mode="after")
+    def _in_order(self):
+        if not self.on:
+            raise ValueError("an event needs its day")
+        if self.until and self.until < self.on:
+            raise ValueError("an event can't end before it begins")
+        return self
+
+
+EVENT_MARKS = ("happened", "changed", "prevented")
+
+
+class EventMark(BaseModel):
+    """What became of a timeline event in one campaign."""
+    status: Literal["happened", "changed", "prevented"]
+    note: str = ""                       # how it goes now, or why it didn't
+    on: str = ""                         # the campaign's day when the story settled it, or the event's own
+    seq: int = 0                         # the turn that did
+    by: Literal["date", "story", "player"] = "date"
+
+    @field_validator("note", mode="before")
+    @classmethod
+    def _short(cls, v: Any) -> str:
+        return _words(v, 200)
+
+
+class EventMarkRequest(BaseModel):
+    """`PUT …/timeline/{event_id}`: what became of it. An empty `status` takes the mark away."""
+    status: Literal["", "happened", "changed", "prevented"] = ""
+    note: str = ""
+    revision: Optional[int] = None
 
 
 class World(BaseModel):
@@ -324,6 +388,7 @@ class World(BaseModel):
     description: str = ""
     starts: str = ""                     # its first and last day (ISO), or "": a world without dates (D-8)
     ends: str = ""
+    timeline: List[TimelineEvent] = Field(default=[], max_length=TIMELINE_MAX)   # an era's own; none in a setting
     rules: str = ""                      # how the world works (magic, limits, tone)
     narrator_guidance: str = ""          # how to narrate it
     lore: List[LoreEntry] = []
@@ -417,6 +482,7 @@ class Scenario(BaseModel):
     player_id: str = ""                  # the suggested player character
     start_date: str = ""                 # in-world date, free text
     starts_on: str = ""                  # its day (ISO), in a world with dates; "" is the day the world starts
+    timeline: List[TimelineEvent] = Field(default=[], max_length=TIMELINE_MAX)   # this story's, beside the world's
     start_location: str = ""
     cast: List[str] = []                 # template ids present at the start
     # Template ids of everyone in this storyline: the cast at the start and anyone else who belongs to it,
@@ -427,7 +493,7 @@ class Scenario(BaseModel):
     lore: List[LoreEntry] = []           # lore of this story only, beside the world's
     rules: str = ""                      # this story's own, after the world's
     narrator_guidance: str = ""
-    leaves_out: List[str] = []           # what of its world this story does without: ids of cast and lore (D-7)
+    leaves_out: List[str] = []           # what of its world this story does without: ids of cast, lore and events (D-7)
     opening: List[OpeningLine] = []
     initial_state: Dict[str, Any] = {}   # WorldState fields to start from (checked at campaign start)
     scene_beats: List[Dict[str, Any]] = []   # its own scene buttons (scene_limits.clean_beats; Whimsy #58)
@@ -763,6 +829,7 @@ class WorldState(BaseModel):
     catch_up: Dict[str, CatchUp] = {}    # member id -> since they last spoke (Whimsy #101)
     notes_through: Dict[str, int] = {}   # member id -> last event seq their notes cover (Whimsy #100)
     circles: List[StoryCircle] = []      # the storyteller's, hidden from every view (STORY_CIRCLE_PLAN.md)
+    timeline: Dict[str, EventMark] = {}  # timeline event id -> what became of it (campaign/timeline.py)
     updated_at: str = Field(default_factory=_now)
 
     @field_validator("on", mode="before")
