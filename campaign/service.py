@@ -678,7 +678,7 @@ def debug(tenant: Tenant, campaign_id: str, context_tokens: int = 8192) -> dict:
     p = load(tenant, campaign_id)
     st = p.state
     events = tenant.campaigns.read_timeline(campaign_id)
-    out = {"state": st.model_dump(),
+    out = {"state": st.model_dump(exclude={"circles"}),      # the plan is asked for by name (STORY_CIRCLE_PLAN.md D-10)
            "notes": {mid: {"name": st.cast[mid].display_name if mid in st.cast else mid,
                            "notes": [n.model_dump() for n in ns]} for mid, ns in st.memories.items()},
            "scene_records": [r.model_dump() for r in st.scene_records],
@@ -1982,7 +1982,8 @@ def branch(tenant: Tenant, campaign_id: str, revision: int, name: str = "", scen
             played[member_of(camp, p.state, old)] = now
     new = Campaign(name=(name or "").strip()[:120] or f"{camp.name} (branch)", project_id=tenant.project_id,
                    world_id=camp.world_id, scenario_id=scenario_id or camp.scenario_id,
-                   player_id=ids[0], player_ids=ids, played_by=played)
+                   player_id=ids[0], player_ids=ids, played_by=played,
+                   options=CampaignOptions(story=camp.options.story, story_want=camp.options.story_want))
     try:
         tenant.campaigns.branch(campaign_id, revision, new)
     except CampaignError as exc:

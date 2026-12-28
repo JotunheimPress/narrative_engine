@@ -64,7 +64,7 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
 
 ## Steps
 
-### [ ] S-1: a campaign can hold story circles
+### [x] S-1: a campaign can hold story circles
 - Files: `campaign/models.py`, `campaign/story.py` (new), `openapi/v1.json`, `campaign/tests/test_story.py` (new).
 - Interfaces: `WorldState.circles: List[StoryCircle]`; `CampaignOptions.story: "off"|"hidden"|"gm"`;
   `Scenario.story: {want, need, question}`.
@@ -77,6 +77,7 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
   old state loads with no circles; rollback and branch keep the circles of their revision.
 - Needs: nothing.
 - Ticket: #46
+- Done 2026-12-27: campaign/tests/test_story.py → 6 passed; whole suite → 1406 passed, 66 skipped (live Postgres tests off)
 
 ### [ ] S-2: the storyteller plans a main circle
 - Files: `campaign/story.py`, `campaign/jobs.py`, `campaign/service.py`, `campaign/tests/test_story.py`.
@@ -208,3 +209,7 @@ are built on what the proof of concept taught.
 - MythWarden's screens.
 
 ## Decided while building
+
+- **D-12: What the player says their character wants is a campaign option, `story_want`,** beside `story`, since it
+  belongs to one playthrough and not to the scenario. A branch keeps both. Cost if wrong: moving one field. (S-1)
+- **D-13: The plan is left out of views and debug from S-1,** not S-7, so no build in between can leak it. (S-1)

@@ -374,6 +374,19 @@ class PackRequest(BaseModel):
     persona_secrets: bool = False
 
 
+class ScenarioStory(BaseModel):
+    """What a story is about, for the storyteller (STORY_CIRCLE_PLAN.md). `need` is the author's alone: what
+    the player's character would find at the end, which a player finds out by playing."""
+    want: str = ""
+    need: str = ""
+    question: str = ""
+
+    @field_validator("want", "need", "question", mode="before")
+    @classmethod
+    def _short(cls, v: Any) -> str:
+        return _words(v, 300)
+
+
 class Scenario(BaseModel):
     """Where a campaign in a world starts: date, place, who is there, the opening scene."""
     schema_version: int = 1
@@ -397,6 +410,7 @@ class Scenario(BaseModel):
     opening: List[OpeningLine] = []
     initial_state: Dict[str, Any] = {}   # WorldState fields to start from (checked at campaign start)
     scene_beats: List[Dict[str, Any]] = []   # its own scene buttons (scene_limits.clean_beats; Whimsy #58)
+    story: ScenarioStory = Field(default_factory=ScenarioStory)
     pack: Optional[PackOffer] = None     # made into an adventure pack (kept by a PUT that leaves it out)
     extra: Dict[str, Any] = {}
     created_at: str = Field(default_factory=_now)
@@ -426,6 +440,10 @@ CAMPAIGN_STATUSES = ("active", "paused", "finished", "archived")
 CAMPAIGN_LENGTHS = ("", "short", "paragraph", "two", "passage")
 
 
+# The storyteller: off, planned and moved by the engine and never shown, or run by a GM.
+STORY_MODES = ("off", "hidden", "gm")
+
+
 class CampaignOptions(BaseModel):
     """How a campaign's turns are written (Whimsy #58). `reply_length` "" keeps each voice's own
     length; `guard` False skips the judging call that removes sentences written for the player's
@@ -436,6 +454,19 @@ class CampaignOptions(BaseModel):
     reply_length: str = ""
     guard: bool = True
     addressed_voice: bool = True
+    story: str = "off"                   # the storyteller: STORY_MODES (STORY_CIRCLE_PLAN.md D-9)
+    story_want: str = ""                 # what the player says their character wants
+
+    @field_validator("story", mode="before")
+    @classmethod
+    def _known_story(cls, v: Any) -> str:
+        v = str(v or "").strip().lower()
+        return v if v in STORY_MODES else "off"
+
+    @field_validator("story_want", mode="before")
+    @classmethod
+    def _want(cls, v: Any) -> str:
+        return _words(v, 300)
 
     @field_validator("reply_length", mode="before")
     @classmethod
@@ -623,6 +654,53 @@ class CatchUp(BaseModel):
     at: str = Field(default_factory=_now)
 
 
+CIRCLE_KINDS = ("main", "episode", "quest")
+CIRCLE_STATUSES = ("proposed", "active", "held", "complete", "faded")
+CIRCLE_BEATS = 8
+
+
+class StoryBeat(BaseModel):
+    """One of a circle's eight beats. `intent` is the plan; `told` what the story made of it."""
+    n: int = Field(ge=1, le=CIRCLE_BEATS)
+    intent: str = ""
+    status: Literal["ahead", "now", "landed"] = "ahead"
+    told: str = ""
+    evidence_seq: int = 0                # the turn it landed in
+    on: str = ""                         # the in-world date it landed
+    event_id: str = ""                   # the era event it is tied to
+    revealed: bool = False               # a player may see `told`
+
+
+class StoryCircle(BaseModel):
+    """A story circle (STORY_CIRCLE_PLAN.md): You, Need, Go, Search, Find, Take, Return, Change. What it plans is
+    never a player's to see: every view of a state leaves `circles` out (knowledge.view_for, service.debug)."""
+    id: str = Field(default_factory=lambda: uuid.uuid4().hex[:12])
+    kind: str = "main"
+    title: str = ""
+    owner: str = ""                      # the member whose want and need it is, or "party"
+    players: List[str] = []              # the player members it is for; [] = all
+    want: str = ""
+    need: str = ""
+    beats: List[StoryBeat] = Field(default_factory=lambda: [StoryBeat(n=n) for n in range(1, CIRCLE_BEATS + 1)])
+    current: int = Field(1, ge=1, le=CIRCLE_BEATS)
+    status: str = "active"
+    parent: str = ""                     # the main circle's id, for one inside it
+    opened_seq: int = 0
+    beat_seq: int = 0                    # the last event when the present beat began: its patience counts from here
+    judged_seq: int = 0                  # the last event a check has read
+    diverged: int = 0                    # checks in a row that found the story elsewhere
+    by: Literal["engine", "gm"] = "engine"
+
+    _kind = field_validator("kind", mode="before")(_one_of(CIRCLE_KINDS, "main"))
+    _status = field_validator("status", mode="before")(_one_of(CIRCLE_STATUSES, "active"))
+
+    @model_validator(mode="after")
+    def _eight(self) -> "StoryCircle":
+        if [b.n for b in self.beats] != list(range(1, CIRCLE_BEATS + 1)):
+            raise ValueError(f"a circle has beats 1 to {CIRCLE_BEATS}, in order")
+        return self
+
+
 class WorldState(BaseModel):
     """A campaign's mutable state at one revision."""
     schema_version: int = 1
@@ -654,6 +732,7 @@ class WorldState(BaseModel):
     scene_records: List[SceneRecord] = []   # finished scenes, oldest first (Whimsy #99)
     catch_up: Dict[str, CatchUp] = {}    # member id -> since they last spoke (Whimsy #101)
     notes_through: Dict[str, int] = {}   # member id -> last event seq their notes cover (Whimsy #100)
+    circles: List[StoryCircle] = []      # the storyteller's, hidden from every view (STORY_CIRCLE_PLAN.md)
     updated_at: str = Field(default_factory=_now)
 
     def present(self, include_nearby: bool = False) -> List[str]:
@@ -813,6 +892,8 @@ class CampaignOptionsRequest(BaseModel):
     reply_length: Optional[str] = None
     guard: Optional[bool] = None
     addressed_voice: Optional[bool] = None
+    story: Optional[Literal["off", "hidden", "gm"]] = None
+    story_want: Optional[str] = None
 
 
 class WriteRequest(BaseModel):

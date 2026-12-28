@@ -154,6 +154,33 @@
               }
             ],
             "title": "Reply Length"
+          },
+          "story": {
+            "anyOf": [
+              {
+                "enum": [
+                  "off",
+                  "hidden",
+                  "gm"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Story"
+          },
+          "story_want": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Story Want"
           }
         },
         "title": "CampaignOptionsRequest",
@@ -1642,6 +1669,9 @@
             "title": "Start Location",
             "type": "string"
           },
+          "story": {
+            "$ref": "#/components/schemas/ScenarioStory"
+          },
           "updated_at": {
             "title": "Updated At",
             "type": "string"
@@ -1653,6 +1683,28 @@
           }
         },
         "title": "Scenario",
+        "type": "object"
+      },
+      "ScenarioStory": {
+        "description": "What a story is about, for the storyteller (STORY_CIRCLE_PLAN.md). `need` is the author's alone: what\nthe player's character would find at the end, which a player finds out by playing.",
+        "properties": {
+          "need": {
+            "default": "",
+            "title": "Need",
+            "type": "string"
+          },
+          "question": {
+            "default": "",
+            "title": "Question",
+            "type": "string"
+          },
+          "want": {
+            "default": "",
+            "title": "Want",
+            "type": "string"
+          }
+        },
+        "title": "ScenarioStory",
         "type": "object"
       },
       "SceneChange": {

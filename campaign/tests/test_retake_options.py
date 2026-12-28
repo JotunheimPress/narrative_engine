@@ -22,16 +22,19 @@ def focus(prompt) -> str:
     return prompt[-1]["content"]
 
 
+STORY_OFF = {"story": "off", "story_want": ""}
+
+
 class Options(TurnsBase):
     def opts(self, **kw):
         return service.set_options(self.t, self.cid, CampaignOptionsRequest(**kw))
 
     def test_options_change_only_what_is_given(self):
         self.assertEqual(self.t.campaigns.load_campaign(self.cid).options, CampaignOptions())
-        self.assertEqual(self.opts(reply_length="Short"), {"reply_length": "short", "guard": True, "addressed_voice": True})
-        self.assertEqual(self.opts(guard=False), {"reply_length": "short", "guard": False, "addressed_voice": True})
+        self.assertEqual(self.opts(reply_length="Short"), {"reply_length": "short", "guard": True, "addressed_voice": True, **STORY_OFF})
+        self.assertEqual(self.opts(guard=False), {"reply_length": "short", "guard": False, "addressed_voice": True, **STORY_OFF})
         self.assertEqual(self.opts(reply_length="epic")["reply_length"], "")          # unknown: the default
-        self.assertEqual(service.view(self.t, self.cid)["campaign"]["options"], {"reply_length": "", "guard": False, "addressed_voice": True})
+        self.assertEqual(service.view(self.t, self.cid)["campaign"]["options"], {"reply_length": "", "guard": False, "addressed_voice": True, **STORY_OFF})
         with self.assertRaises(NotFound):
             service.set_options(self.t, "nope", CampaignOptionsRequest(guard=True))
 
@@ -273,7 +276,7 @@ class Api(ApiBase):
     def test_options_and_another_take_over_http(self):
         cid, *_ = self.start()
         r = self.c.patch(f"{self.base}/campaigns/{cid}/options", json={"reply_length": "paragraph"})
-        self.assertEqual(r.json(), {"reply_length": "paragraph", "guard": True, "addressed_voice": True})
+        self.assertEqual(r.json(), {"reply_length": "paragraph", "guard": True, "addressed_voice": True, **STORY_OFF})
         self.assertEqual(self.c.patch(f"{self.base}/campaigns/nope/options", json={}).status_code, 404)
         r = self.turn(cid, {"retake": True}, 400)
         self.assertEqual(r.json()["detail"], service.NO_RETAKE)
