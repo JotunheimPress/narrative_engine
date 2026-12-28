@@ -155,7 +155,7 @@ def export(camp: Campaign, state: WorldState, events: List[Event], world: World,
                      **({"personas": [{"id": pid, "name": _pc_name(camp, state, pid, player)}
                                       for pid in camp.player_ids]} if len(camp.player_ids) > 1 else {}),
                      "state_revision": state.state_revision, "branched_from": camp.branched_from},
-        "scene": {"number": state.scene, "location": state.location, "date": state.date},
+        "scene": {"number": state.scene, "location": state.location, "date": state.date, "on": state.on},
         "members": members,
         "edges": [e.model_dump() for e in state.edges],
         "facts": facts,

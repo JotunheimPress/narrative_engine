@@ -33,6 +33,7 @@ from typing import Callable, Dict, Generic, Iterable, List, Optional, Type, Type
 
 from pydantic import BaseModel, ValidationError
 
+from campaign import calendar
 from campaign.models import (DEFAULT_PROJECT, Campaign, CampaignMember, Draft, Event, PlayerCharacter, Scenario, Template,
                              World, WorldState)
 from campaign.ports import DRAFT_OPEN, CampaignCopy, CampaignError, Refused, RevisionClash, Tenant, timeline, undone
@@ -339,7 +340,7 @@ class FileCampaignStore:
                 seq += 1
                 stamped.append(ev.model_copy(update={"campaign_id": campaign_id, "seq": seq,
                                                      "revision": revision,
-                                                     "world_time": ev.world_time or state.date}))
+                                                     "world_time": ev.world_time or calendar.when(state)}))
             append_lines(folder / "events.jsonl", [e.model_dump_json() for e in stamped])
             new_state = state.model_copy(update={"campaign_id": campaign_id, "state_revision": revision,
                                                  "updated_at": _now()})

@@ -20,7 +20,7 @@ from pydantic import ValidationError
 
 from campaign import assist as assist_mod
 from campaign import cast as cast_mod
-from campaign import guard, knowledge, layers, narrator
+from campaign import calendar, guard, knowledge, layers, narrator
 from campaign import memory as memory_mod
 from campaign import recall as recall_mod
 from campaign import scene_habits, scene_limits
@@ -223,6 +223,8 @@ def start(tenant: Tenant, world_id: str, player_id: str, scenario_id: str = "", 
         state, begin = initial_state(scenario)
     except ValidationError as exc:
         raise Refused(f"the scenario's starting state doesn't load: {exc.errors()[0]['msg']}")
+    if on := state.on or (scenario.starts_on if scenario else "") or world.starts:
+        state.on, state.date = on, calendar.time_of(state.date, on)
     wanted = dict.fromkeys(world.cast + (scenario.members if scenario else []) + begin["present"])
     templates = {t: tpl for t in wanted if (tpl := cat.templates.get(t)) is not None}
     state.cast, state.edges = cast_mod.build(player, world, scenario, templates, begin)
@@ -327,11 +329,17 @@ def change_scene(tenant: Tenant, campaign_id: str, req: SceneChange) -> dict:
     revision = p.state.state_revision if req.revision is None else req.revision
     state = p.state.model_copy(deep=True)
     try:
-        disposed = cast_mod.change_scene(state, req.location, req.date, req.present)
+        try:
+            on = calendar.iso(req.on)
+        except ValueError:
+            raise Refused("the day is written like 1994-10-04")
+        state.on = on or state.on
+        disposed = cast_mod.change_scene(state, req.location, req.date, req.present, by_hand=True)
+        state.on = on or state.on                          # the day given, whatever the words name
     except cast_mod.CastError as exc:
         raise Refused(str(exc))
-    ev = Event(type="scene_changed", source="player", participants=state.present(), world_time=state.date,
-               payload={"scene": state.scene, "location": state.location, "date": state.date,
+    ev = Event(type="scene_changed", source="player", participants=state.present(), world_time=calendar.when(state),
+               payload={"scene": state.scene, "location": state.location, "date": calendar.when(state), "on": state.on,
                         "present": state.present(), "disposable": disposed})
     state = tenant.campaigns.commit(campaign_id, [ev], state, revision)
     return {"scene": state.scene, "present": state.present(), "disposable": disposed,
@@ -374,15 +382,15 @@ def settle_drift(tenant: Tenant, campaign_id: str, event_id: str, req: DriftRequ
                              "location": place or "", "date": when or ""})]
     if place:
         disposed = cast_mod.change_scene(state, place, when or None,
-                                         [m for m in state.present() if m != p.player.id])
+                                         [m for m in state.present() if m != p.player.id], by_hand=True)
         events.append(Event(type="scene_changed", source="player", participants=state.present(),
-                            world_time=state.date,
-                            payload={"scene": state.scene, "location": state.location, "date": state.date,
+                            world_time=calendar.when(state),
+                            payload={"scene": state.scene, "location": state.location, "date": calendar.when(state), "on": state.on,
                                      "present": state.present(), "disposable": disposed}))
     elif when:
-        state.date = " ".join(when.split())[:80]                 # only time moved on: the same scene
+        calendar.tell(state, when, by_hand=True)                 # only time moved on: the same scene
     state = tenant.campaigns.commit(campaign_id, events, state, revision)
-    return {"location": state.location, "date": state.date, "scene": state.scene,
+    return {"location": state.location, "date": state.date, "on": state.on, "scene": state.scene,
             "revision": state.state_revision}
 
 
@@ -1088,14 +1096,15 @@ def _changes(p: Parts, state: WorldState, proposal: Optional[dict], raw_proposal
              limits: Optional[scene_limits.TurnLimits] = None, shift: Optional[dict] = None) -> tuple:
     """What a turn's proposal changes, applied to `state`: (report, the `state_update` event and a
     `scene_changed` one if the scene moved). The core AI is for the scene they're in."""
-    before = state.date
+    before = calendar.when(state)
     report = state_mod.apply(state, proposal, persona=p.player, templates=p.templates,
                              candidates=_candidates(p, lore_ids), speakers=speakers,
                              turn_text="\n".join(turn_lines), event_id=narration_id, limits=limits,
-                             shift=shift or None)
+                             shift=shift or None,
+                             said="\n".join(x for x in turn_lines[:1] if x.startswith(f"{p.player.name or 'Player'}:")))
     narrated = "\n".join(turn_lines[1:] if turn_lines and turn_lines[0].startswith(f"{p.player.name or 'Player'}:")
                          else turn_lines)
-    report.drift = scene_limits.drift(limits, report.scene_changed, state.date != before, narrated,
+    report.drift = scene_limits.drift(limits, report.scene_changed, calendar.when(state) != before, narrated,
                                       lambda place, here=state.location: state_mod._same_place(place, here))
     core = cast_mod.core_ai(state)
     if core is not None and core.presence != "present":
@@ -1109,8 +1118,8 @@ def _changes(p: Parts, state: WorldState, proposal: Optional[dict], raw_proposal
                     provenance={"raw": raw_proposal if proposal is None else ""})]
     if report.scene_changed:
         events.append(Event(type="scene_changed", source="model", participants=state.present(),
-                            world_time=state.date,
-                            payload={"scene": state.scene, "location": state.location, "date": state.date,
+                            world_time=calendar.when(state),
+                            payload={"scene": state.scene, "location": state.location, "date": calendar.when(state), "on": state.on,
                                      "present": state.present(), "disposable": report.disposed}))
     return report, events
 
@@ -1204,7 +1213,7 @@ def player_done(done: dict, parts: Parts, player_id: str = "") -> dict:
     return {"done": True, "pending": bool(done.get("pending")), "voice": voice.display_name if voice else "",
             "text": done.get("text", ""), "segments": pv.segments(done.get("segments")),
             "revision": done.get("revision"), "scene": done.get("scene"), "location": done.get("location", ""),
-            "date": done.get("date", ""), "cast": pv.cast(parts.state, parts.templates, mid)}
+            "date": done.get("date", ""), "on": done.get("on", ""), "cast": pv.cast(parts.state, parts.templates, mid)}
 
 
 def player_error(message: str, general: str = PLAYER_ERROR) -> str:
@@ -1217,7 +1226,7 @@ def done_body(c: Composed, state: WorldState, tidied: bool, note: str, voice: st
     `pending`: the turn's changes come after, in an `update` (`changes_after`)."""
     return {"done": True, "pending": pending, "voice": voice, "text": c.text, "segments": c.segments, "tidied": tidied,
             "revision": state.state_revision, "present": state.present(), "changes": c.report.accepted,
-            "scene": state.scene, "location": state.location, "date": state.date,
+            "scene": state.scene, "location": state.location, "date": state.date, "on": state.on,
             "suggestions": [x.model_dump() for x in state.suggestions],
             "cast": {mid: m.model_dump() for mid, m in state.cast.items()},
             "note": note, "retake": retake}
@@ -1251,7 +1260,7 @@ async def _commit_turn(tenant: Tenant, campaign_id: str, p: Parts, g: Generated,
 def update_body(report, state: WorldState) -> dict:
     """The `update` after a `changes_after` turn's `done`: what the turn changed, and the state after."""
     return {"update": True, "changes": report.accepted, "revision": state.state_revision,
-            "present": state.present(), "scene": state.scene, "location": state.location, "date": state.date,
+            "present": state.present(), "scene": state.scene, "location": state.location, "date": state.date, "on": state.on,
             "suggestions": [x.model_dump() for x in state.suggestions],
             "cast": {mid: m.model_dump() for mid, m in state.cast.items()}}
 

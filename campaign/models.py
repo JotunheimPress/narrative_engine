@@ -23,6 +23,8 @@ from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from campaign import calendar
+
 
 def _uid() -> str:
     return str(uuid.uuid4())
@@ -320,6 +322,8 @@ class World(BaseModel):
     builds_on: str = ""                  # the setting this world is an era of (a world id), or ""
     name: str = "New world"
     description: str = ""
+    starts: str = ""                     # its first and last day (ISO), or "": a world without dates (D-8)
+    ends: str = ""
     rules: str = ""                      # how the world works (magic, limits, tone)
     narrator_guidance: str = ""          # how to narrate it
     lore: List[LoreEntry] = []
@@ -334,6 +338,8 @@ class World(BaseModel):
     def _known_mode(cls, v: Any) -> str:
         v = str(v or "qualitative").strip().lower()
         return v if v in RELATIONSHIP_MODES else "qualitative"
+
+    _days = field_validator("starts", "ends", mode="before")(classmethod(lambda cls, v: calendar.iso(v)))
 
     @field_validator("kind", mode="before")
     @classmethod
@@ -410,6 +416,7 @@ class Scenario(BaseModel):
     premise: str = ""
     player_id: str = ""                  # the suggested player character
     start_date: str = ""                 # in-world date, free text
+    starts_on: str = ""                  # its day (ISO), in a world with dates; "" is the day the world starts
     start_location: str = ""
     cast: List[str] = []                 # template ids present at the start
     # Template ids of everyone in this storyline: the cast at the start and anyone else who belongs to it,
@@ -431,6 +438,7 @@ class Scenario(BaseModel):
     updated_at: str = Field(default_factory=_now)
 
     _people = field_validator("people", mode="before")(classmethod(lambda cls, v: _people(v)))
+    _day = field_validator("starts_on", mode="before")(classmethod(lambda cls, v: calendar.iso(v)))
 
     @field_validator("leaves_out", mode="before")
     @classmethod
@@ -727,7 +735,8 @@ class WorldState(BaseModel):
     schema_version: int = 1
     campaign_id: str = ""
     state_revision: int = 0
-    date: str = ""                       # in-world date/time, free text
+    date: str = ""                       # in-world date/time, free text; with `on`, only the time of day
+    on: str = ""                         # the day (ISO) in a world with dates (campaign/calendar.py), or ""
     location: str = ""
     scene: int = 1                       # counts scene changes; ephemerals belong to one
     scene_turn: int = 0                  # turns played in this scene (campaign/scene_limits.py)
@@ -755,6 +764,14 @@ class WorldState(BaseModel):
     notes_through: Dict[str, int] = {}   # member id -> last event seq their notes cover (Whimsy #100)
     circles: List[StoryCircle] = []      # the storyteller's, hidden from every view (STORY_CIRCLE_PLAN.md)
     updated_at: str = Field(default_factory=_now)
+
+    @field_validator("on", mode="before")
+    @classmethod
+    def _day(cls, v: Any) -> str:
+        try:
+            return calendar.iso(v)
+        except ValueError:                   # a hand-written starting state: no day rather than no campaign
+            return ""
 
     def present(self, include_nearby: bool = False) -> List[str]:
         """Member ids in the scene, in cast order; archived and disposable ones never."""
@@ -1005,5 +1022,6 @@ class SceneChange(BaseModel):
     """A new scene: place and/or date (None keeps them) and who is in it."""
     location: Optional[str] = None
     date: Optional[str] = None
+    on: Optional[str] = None             # the day (ISO); a day `date` names is read too
     present: List[str] = []
     revision: Optional[int] = None

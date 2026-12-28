@@ -13,6 +13,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Tuple
 
+from campaign import calendar
 from campaign.models import Event, StoryBeat, StoryCircle, WorldState
 from campaign.ports import RevisionClash, Tenant
 
@@ -522,7 +523,7 @@ async def check(tenant: Tenant, campaign_id: str, p, model, circle: StoryCircle,
             return False
         c.judged_seq = last
         if v.answer == "landed":
-            land(c, v.seq, v.told, st.date)
+            land(c, v.seq, v.told, calendar.when(st))
             c.beat_seq = max(v.seq, c.opened_seq) if c.kind != "main" else last     # the next may already have begun
             if c.status == "complete":
                 c.closed_seq = last

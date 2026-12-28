@@ -70,6 +70,8 @@ def composed(tenant: Tenant, world: World, scenario: Optional[Scenario] = None) 
 def check(tenant: Tenant, world: World) -> None:
     """Whether a world may be saved like this. One level only (D-4)."""
     cat = tenant.catalog
+    if world.starts and world.ends and world.ends < world.starts:
+        raise Refused("this world ends before it starts")
     if world.kind == "setting":
         if world.builds_on:
             raise Refused("a setting can't build on another one")

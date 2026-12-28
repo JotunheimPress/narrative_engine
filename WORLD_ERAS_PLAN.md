@@ -95,7 +95,7 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
 - Ticket: #37
 - Done 2026-12-28: `campaign/tests/test_layers.py` → 15 passed, and the whole suite 1472, with the saved one-player prompts unchanged.
 
-### [ ] S-3: a playthrough knows what day it is
+### [x] S-3: a playthrough knows what day it is
 - Files: `campaign/calendar.py` (new), `campaign/models.py`, `campaign/state.py`, `campaign/start.py`,
   `campaign/service.py`, `campaign/cast.py`, `campaign/narrator.py`, `campaign/player_view.py`, `openapi/v1.json`,
   `campaign/tests/test_calendar.py` (new).
@@ -108,6 +108,7 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
   the past (no move) and a 60-day jump the player didn't ask for (no move); a rollback brings the old day back.
 - Needs: S-1
 - Ticket: #38
+- Done 2026-12-28: `campaign/tests/test_calendar.py` → 9 passed, with a table of 57 phrases, and the whole suite 1481.
 
 ### [ ] S-4: an era has a timeline
 - Files: `campaign/models.py`, `campaign/timeline.py` (new), `campaign/layers.py`, `campaign/service.py`,
@@ -213,3 +214,8 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
   works in any world. Cost if wrong: an author switches one entry off. (S-1)
 - **D-13: A `PUT` that leaves out a field from this plan keeps what is stored,** and so does a scenario's `story`: a
   client from before them can't know it would drop them. To clear one, send it empty. (S-1, S-2)
+- **D-14: With a day known, `date` keeps only the time of it:** "the next morning" moves `on` and leaves "morning", so
+  the same words can't move the day twice. `calendar.when` puts them together for prompts and events. (S-3)
+- **D-15: Only a day set by hand goes back,** in the scene form or by settling a warning. A player's action may ask for
+  a long jump ahead but not for an earlier day, since one naming a past day is nearly always a memory. Cost if wrong:
+  the player sets it in the form. (S-3)

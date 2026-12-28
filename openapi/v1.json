@@ -1687,6 +1687,11 @@
             "title": "Start Location",
             "type": "string"
           },
+          "starts_on": {
+            "default": "",
+            "title": "Starts On",
+            "type": "string"
+          },
           "story": {
             "$ref": "#/components/schemas/ScenarioStory"
           },
@@ -1749,6 +1754,17 @@
               }
             ],
             "title": "Location"
+          },
+          "on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "On"
           },
           "present": {
             "default": [],
@@ -2235,6 +2251,11 @@
             "title": "Description",
             "type": "string"
           },
+          "ends": {
+            "default": "",
+            "title": "Ends",
+            "type": "string"
+          },
           "extra": {
             "additionalProperties": true,
             "default": {},
@@ -2291,6 +2312,11 @@
           "seed_id": {
             "default": "",
             "title": "Seed Id",
+            "type": "string"
+          },
+          "starts": {
+            "default": "",
+            "title": "Starts",
             "type": "string"
           },
           "updated_at": {

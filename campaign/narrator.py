@@ -28,7 +28,7 @@ from typing import Dict, List, Optional
 
 from muninn import context
 
-from campaign import guard, recall, scene_habits, scene_limits
+from campaign import calendar, guard, recall, scene_habits, scene_limits
 from campaign import cast as cast_mod
 from campaign import knowledge, memory
 from campaign.models import (CastMember, Event, LoreEntry, PlayerCharacter, Scenario, Template, World,
@@ -857,7 +857,7 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
 
     view = in_view(scene)
     shown = set(view)
-    where = [x for x in (f"Date: {state.date}" if state.date else "",
+    where = [x for x in (f"Date: {calendar.when(state)}" if calendar.when(state) else "",
                          f"Place: {state.location}" if state.location else "") if x]
     groups: Dict[str, List[str]] = {"present": [], "nearby": [], "named": []}
     for mid, how in view.items():
@@ -1648,7 +1648,7 @@ def compile_core(scene: CampaignScene, member: CastMember, context_tokens: int,
     self_l = Layer("self", f"{name.upper()} (YOU PLAY {name.upper()})",
                    head=_core_self(member, t, scene, known, shown, moving))
     player_ls = _player_layers(scene, name, secrets=False)
-    where = [x for x in (f"Date: {state.date}" if state.date else "",
+    where = [x for x in (f"Date: {calendar.when(state)}" if calendar.when(state) else "",
                          f"Place: {state.location}" if state.location else "") if x]
     others = [state.cast[m] for m, how in view.items() if how == "present" and m != member.id]
     lines = [_roster_line(o, template_of(scene, o), state.location) for o in others]

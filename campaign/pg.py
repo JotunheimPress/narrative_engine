@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.dialects.postgresql import insert
 
-from campaign import files
+from campaign import calendar, files
 from campaign.db import Db, campaign_members, campaigns, checkpoints, drafts, events, recall, records
 from campaign.files import _now, _safe_id
 from campaign.models import Campaign, CampaignMember, Draft, Event, PlayerCharacter, Scenario, Template, World, WorldState
@@ -195,7 +195,7 @@ class PgCampaignStore:
             raise RevisionClash(f"campaign is at revision {row.revision}, not {expected_revision}")
         seq = c.scalar(sa.select(sa.func.coalesce(sa.func.max(events.c.seq), 0)).where(mine))
         stamped = [ev.model_copy(update={"campaign_id": campaign_id, "seq": seq + n, "revision": revision,
-                                         "world_time": ev.world_time or state.date})
+                                         "world_time": ev.world_time or calendar.when(state)})
                    for n, ev in enumerate(new, 1)]
         self._put_events(c, campaign_id, stamped)
         state = state.model_copy(update={"campaign_id": campaign_id, "state_revision": revision, "updated_at": _now()})
