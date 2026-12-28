@@ -16,7 +16,7 @@ from campaign.models import Template
 from campaign.tests.test_adventure import png
 from campaign.tests.test_api import ApiBase
 
-ABOUT = {"by": "Someone", "basis": "original", "licence": "CC BY 4.0", "rating": "teen"}
+ABOUT = {"by": "Someone", "basis": "fan work", "rating": "teen"}
 SECRETS = ("OTHERAPP", "IMPORTSOURCE", "seedmark", "LOREEXT", "UNMAPPED", "PLAYERNAME", "secret")   # never in a file
 
 
@@ -162,7 +162,7 @@ class HubOut(ApiBase):
             hub_ids |= {r["character_id"] for r in sent.content.get("extensions", {}).get("whimsy", {}).get("relationships", [])}
             missing = {s for s in strings(sent.content) if s.strip()} - shown - hub_ids
             self.assertEqual(missing, set())
-            self.assertLessEqual({"Winter.", "First", "Someone", "CC BY 4.0"}, shown)
+            self.assertLessEqual({"Winter.", "First", "Someone"}, shown)
             for x in (self.otto, self.tam, self.wren, self.era, self.setting):         # as if never published
                 self._unmark(x["id"])
         self.assertEqual(p["picture"], True)

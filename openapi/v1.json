@@ -960,6 +960,7 @@
             "type": "string"
           },
           "licence": {
+            "default": "",
             "title": "Licence",
             "type": "string"
           },
@@ -990,7 +991,6 @@
         "required": [
           "by",
           "basis",
-          "licence",
           "rating"
         ],
         "title": "HubItemRequest",
