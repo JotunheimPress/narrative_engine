@@ -3,13 +3,16 @@ Whimsy's services/world_io.py (companion `5ecfd6c`).
 
     <pack>/
       world.json            {id, name, description, rules, narrator_guidance,
-                             relationship_mode, cast: [character ids], lore: [...]}   (required)
+                             relationship_mode, cast: [character ids], lore: [...],
+                             starts, ends, timeline: [{id, name, on, until, what, access,
+                             after, depends_on}]}                                      (required)
       narrator.md           more narrator guidance, appended                        (optional)
       personas/*.json       player character seeds (campaign/convert.players_from formats)
       characters/*.json     NPC seeds in the brief's shape, or V2/V3 cards (JSON)
       lore/*.json           one entry, a list, or {"entries": [...]}
       scenarios/*.json      {id, name, premise, world_id, start_date, start_location,
-                             cast, people, initial_state, opening, scene_beats}
+                             cast, people, initial_state, opening, scene_beats, starts_on,
+                             timeline, rules, narrator_guidance, leaves_out}
       assets/portraits/<id>.png   portraits, by seed id
 
 Every file is untrusted data. The pack is parsed and checked as a whole before anything is
@@ -40,8 +43,10 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import ValidationError
 
-from campaign.convert import lore_from_seed, players_from, template_from_seed, text
-from campaign.models import (LORE_VISIBILITY, OpeningLine, PlayerCharacter, Scenario, Template, World,
+from campaign import calendar, layers
+from campaign.convert import event_from_seed, lore_from_seed, players_from, template_from_seed, text
+from campaign.models import (LORE_VISIBILITY, TIMELINE_MAX, OpeningLine, PlayerCharacter, Scenario, Template,
+                             TimelineEvent, World,
                              clean_id)
 from campaign.ports import Refused, Tenant
 from campaign.start import initial_state
@@ -97,6 +102,27 @@ def _ids(v: Any) -> List[str]:
     return [clean_id(x) for x in v if clean_id(x)] if isinstance(v, list) else []
 
 
+def _rules(v: Any) -> str:
+    return "\n".join(f"- {r}" for r in v) if isinstance(v, list) else text(v).strip()
+
+
+def _timeline(pack: Pack, items: Any, where: str) -> List[TimelineEvent]:
+    """The events that load; the others are reported. One id each, since a playthrough's marks go by it."""
+    out: Dict[str, TimelineEvent] = {}
+    for i, d in enumerate(items if isinstance(items, list) else [], 1):
+        try:
+            e = event_from_seed(d)
+        except (ValueError, ValidationError) as exc:
+            pack.skipped.append(f"{where}: event {i}: {str(exc).splitlines()[0]}")
+            continue
+        if e.id in out or len(out) == TIMELINE_MAX:
+            pack.skipped.append(f"{where}: event {i}: " + (f"the id {e.id} is used twice" if e.id in out
+                                                           else f"more than {TIMELINE_MAX} events"))
+            continue
+        out[e.id] = e
+    return list(out.values())
+
+
 def read_pack(pack_dir: Path) -> Pack:
     """Parse and check a pack. Writes nothing."""
     pack_dir = Path(pack_dir)
@@ -117,11 +143,14 @@ def read_pack(pack_dir: Path) -> Pack:
     if nfile.is_file() and not nfile.is_symlink() and nfile.stat().st_size <= MAX_TEXT:
         guidance = "\n\n".join(t for t in (guidance, nfile.read_text(encoding="utf-8").strip()) if t)
     known = {"schema_version", "id", "name", "description", "rules", "narrator_guidance", "relationship_mode",
-             "cast", "lore"}
-    world = World(seed_id=seed, name=text(wd.get("name")).strip()[:120] or seed,
+             "cast", "lore", "starts", "ends", "timeline"}
+    try:
+        days = {k: calendar.iso(wd.get(k)) for k in ("starts", "ends")}
+    except ValueError as exc:
+        raise PackError(f"world.json: {exc}") from exc
+    world = World(**days, seed_id=seed, name=text(wd.get("name")).strip()[:120] or seed,
                   description=text(wd.get("description")).strip(),
-                  rules="\n".join(f"- {r}" for r in wd["rules"]) if isinstance(wd.get("rules"), list)
-                  else text(wd.get("rules")).strip(),
+                  rules=_rules(wd.get("rules")),
                   narrator_guidance=guidance, relationship_mode=wd.get("relationship_mode") or "qualitative",
                   extra={k: v for k, v in wd.items() if k not in known})
     pack = Pack(world=world)
@@ -153,6 +182,11 @@ def read_pack(pack_dir: Path) -> Pack:
                 pack.warnings.append(f"lore {entry.id}: visibility {raw!r} is unknown; it is narrator-only "
                                      f"until you change it")
             lore.append(entry)
+    world.timeline = _timeline(pack, wd.get("timeline"), "world.json")
+    try:
+        layers.dates(world)
+    except Refused as exc:
+        raise PackError(f"world.json: {exc}") from exc
     ids = [e.id for e in lore]
     for dup in sorted({i for i in ids if ids.count(i) > 1}):
         pack.warnings.append(f"lore id {dup} is used more than once; later ones get new ids")
@@ -206,7 +240,11 @@ def read_pack(pack_dir: Path) -> Pack:
                           start_location=text(d.get("start_location") or d.get("location")).strip()[:120],
                           people=d.get("people") if isinstance(d.get("people"), list) else [],
                           scene_beats=d.get("scene_beats") if isinstance(d.get("scene_beats"), list) else [],
-                          opening=[OpeningLine(**o) for o in opening or [] if isinstance(o, dict)])
+                          opening=[OpeningLine(**o) for o in opening or [] if isinstance(o, dict)],
+                          starts_on=d.get("starts_on") or "", rules=_rules(d.get("rules")),
+                          narrator_guidance=text(d.get("narrator_guidance")).strip(),
+                          leaves_out=_ids(d.get("leaves_out")))
+            sc.timeline = _timeline(pack, d.get("timeline"), f"scenarios/{p.name}")
         except (ValueError, ValidationError) as exc:
             pack.skipped.append(f"scenarios/{p.name}: {exc}")
             continue
@@ -232,6 +270,10 @@ def _check(pack: Pack) -> None:
         for a in e.access:
             if a not in people:
                 w.append(f"lore {e.id}: access names {a}, who isn't in the pack")
+    for e in [*pack.world.timeline, *(e for sc in pack.scenarios.values() for e in sc.timeline)]:
+        for a in e.access:
+            if a not in people:
+                w.append(f"event {e.id}: access names {a}, who isn't in the pack")
     lore_ids = {e.id for e in pack.world.lore}
     written = {s.id for p in pack.players.values() for s in p.secrets if s.text}
     for sid, player in pack.players.items():
@@ -315,6 +357,8 @@ def import_pack(pack: Pack, tenant: Tenant, *, replace: bool = False, dry_run: b
             new.id, new.created_at = old.id, old.created_at
             if getattr(new, "image", "x") is None and getattr(old, "image", None):
                 new.image = old.image
+            if kind == "world":                    # a pack can't say these: set here, so they stay
+                new.kind, new.builds_on = old.kind, old.builds_on
             report["updated"].append(label)
         else:
             report["created"].append(label)
@@ -339,7 +383,7 @@ def import_pack(pack: Pack, tenant: Tenant, *, replace: bool = False, dry_run: b
         return [template_ids.get(i) or player_ids.get(i) for i in ids if template_ids.get(i) or player_ids.get(i)]
 
     world = pack.world
-    for e in world.lore:
+    for e in [*world.lore, *world.timeline]:
         e.access = m(e.access)
     world.cast = m(pack.world_cast) if pack.world_cast is not None else list(template_ids.values())
     seen: set = set()
@@ -367,6 +411,9 @@ def import_pack(pack: Pack, tenant: Tenant, *, replace: bool = False, dry_run: b
         if isinstance(state.get("relationships"), dict):
             state["relationships"] = {template_ids[clean_id(k)]: v for k, v in state["relationships"].items()
                                       if clean_id(k) in template_ids}
+        for e in sc.timeline:
+            e.access = m(e.access)
+        sc.leaves_out = [template_ids.get(x, x) for x in sc.leaves_out]
         sc.world_id = world.id
         sc.cast = m(_ids(refs["cast"])) or state.get("active_npc_ids", [])
         sc.members = list(dict.fromkeys(m(_ids(refs["members"])) + sc.cast))   # the cast belongs to it (Whimsy #91)

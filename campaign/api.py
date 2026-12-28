@@ -43,10 +43,10 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
-from campaign import narrator, service
+from campaign import layers, narrator, service
 from campaign.jobs import MemoryJobs
 from campaign.adventure import KEY as PACK_TAG
-from campaign.models import (AssistRequest, WriteRequest, BranchRequest, CampaignCreate, CampaignPlayerAdd, MemberPut, CastChange, CheckpointRequest, DraftApproval, DriftRequest, GmNarration, PlayerCharacter,
+from campaign.models import (AssistRequest, WriteRequest, BranchRequest, CampaignCreate, CampaignPlayerAdd, MemberPut, CastChange, CheckpointRequest, DraftApproval, DriftRequest, EventMarkRequest, GmNarration, MoveRequest, PlayerCharacter,
                              PackRequest, RebuildRequest, RollbackRequest, CampaignOptionsRequest, Scenario, SummaryRestoreRequest, SceneChange, Template, TurnAction, TurnRequest, World)
 from campaign.ports import (DRAFT_OPEN, CampaignError, Model, NoPlayer, NotFound, Refused, RevisionClash, StoreUnavailable,
                             SummaryMoved, Tenant)
@@ -290,10 +290,12 @@ def build_router(deps: CampaignDeps) -> APIRouter:
 
     # --- the catalog: templates, players, worlds, scenarios ------------------------
     def catalog_routes(path: str, kind: str, cls: Type[BaseModel], collection: str, delete=None,
-                       keep: tuple = ()) -> None:
+                       keep: tuple = (), newer: tuple = (), check=None) -> None:
         """`keep`: fields only their own routes change (a scenario's `pack`, through …/pack): a POST can't set
         them and a PUT leaves them as they are. A PUT also keeps an item's import tag (`extra["adventure_pack"]`),
-        so an editor that doesn't send `extra` back can't take an item out of its adventure pack."""
+        so an editor that doesn't send `extra` back can't take an item out of its adventure pack. `newer`: fields
+        a PUT keeps when it doesn't send them, since a client from before they existed can't know it drops them.
+        `check(tenant, item)` refuses an item that can't be saved as it is."""
         coll = lambda project_id: getattr(deps.tenant(project_id).catalog, collection)   # noqa: E731
 
         def get_or_404(project_id: str, item_id: str):
@@ -309,6 +311,8 @@ def build_router(deps: CampaignDeps) -> APIRouter:
         async def create_item(project_id: str, body: cls):        # type: ignore[valid-type]
             item = cls.model_validate({**body.model_dump(exclude={"id", "created_at", "updated_at", *keep}),
                                        "project_id": project_id})
+            if check:
+                check(deps.tenant(project_id), item)
             return coll(project_id).save(item).model_dump()
 
         async def get_item(project_id: str, item_id: str):
@@ -316,12 +320,14 @@ def build_router(deps: CampaignDeps) -> APIRouter:
 
         async def replace_item(project_id: str, item_id: str, body: cls):   # type: ignore[valid-type]
             old = get_or_404(project_id, item_id)
-            kept = {k: getattr(old, k) for k in keep}
+            kept = {k: getattr(old, k) for k in (*keep, *(n for n in newer if n not in body.model_fields_set))}
             if PACK_TAG in (old.extra or {}):
                 kept["extra"] = {**(body.extra or {}), PACK_TAG: old.extra[PACK_TAG]}
             item = cls.model_validate({**body.model_dump(exclude={"created_at"}), **kept, "id": item_id,
                                        "project_id": project_id, "created_at": old.created_at,
                                        "updated_at": service.now()})
+            if check:
+                check(deps.tenant(project_id), item)
             return coll(project_id).save(item).model_dump()
 
         async def delete_item(project_id: str, item_id: str):
@@ -366,8 +372,10 @@ def build_router(deps: CampaignDeps) -> APIRouter:
 
     catalog_routes("/templates", "template", Template, "templates", service.delete_template)
     catalog_routes("/players", "player", PlayerCharacter, "players", service.delete_player)
-    catalog_routes("/worlds", "world", World, "worlds", service.delete_world)
-    catalog_routes("/scenarios", "scenario", Scenario, "scenarios", keep=("pack",))
+    catalog_routes("/worlds", "world", World, "worlds", service.delete_world,
+                   newer=("kind", "builds_on", "starts", "ends", "timeline"), check=layers.check)
+    catalog_routes("/scenarios", "scenario", Scenario, "scenarios", keep=("pack",),
+                   newer=("rules", "narrator_guidance", "leaves_out", "story", "starts_on", "timeline"))
 
     # --- campaigns ----------------------------------------------------------------
     @r.get("/campaigns", response_model=Page, operation_id="list_campaigns")
@@ -433,6 +441,28 @@ def build_router(deps: CampaignDeps) -> APIRouter:
         secrets, the facts they know, the inventory, the story so far and the built-in scene buttons.
         `GET …/campaigns/{id}` is the author's and the GM's view."""
         return service.player_view(deps.tenant(project_id), campaign_id, auth.own_player(player_id))
+
+    @r.get("/campaigns/{campaign_id}/story", operation_id="campaign_story")
+    async def campaign_story(project_id: str, campaign_id: str, secrets: bool = False, player_id: str = ""):
+        """What the storyteller has revealed: `told`, a line for each beat the story has told, oldest first, and
+        `complete`, the circles that have closed, whole. Never what is planned, unless `secrets` (the GM's and
+        the author's), which adds every circle."""
+        return service.story_told(deps.tenant(project_id), campaign_id, secrets, auth.own_player(player_id))
+
+    @r.get("/campaigns/{campaign_id}/timeline", operation_id="campaign_timeline")
+    async def campaign_timeline(project_id: str, campaign_id: str, secrets: bool = False, player_id: str = ""):
+        """What has happened in the campaign's era: `on` (its day), and the `events` whose day has passed and that the
+        player's character may know, oldest first, each with its `status` and how it went. `coming` has only those
+        the character was told of beforehand (in its `access`); nothing says that there are more, unless `secrets`
+        (the GM's and the author's), which gives every one in `events`."""
+        return service.timeline(deps.tenant(project_id), campaign_id, secrets, auth.own_player(player_id))
+
+    @r.put("/campaigns/{campaign_id}/timeline/{event_id}", operation_id="mark_event")
+    async def mark_event(project_id: str, campaign_id: str, event_id: str, body: EventMarkRequest,
+                         secrets: bool = False):
+        """Set what became of an event: `happened`, `changed` or `prevented`, with a note, or "" to take the mark
+        away. One whose day hasn't come is 404 without `secrets`."""
+        return service.mark_event(deps.tenant(project_id), campaign_id, event_id, body, secrets)
 
     @r.delete("/campaigns/{campaign_id}", operation_id="delete_campaign")
     async def delete_campaign(project_id: str, campaign_id: str):
@@ -676,6 +706,21 @@ def build_router(deps: CampaignDeps) -> APIRouter:
         await deps.jobs.stop(t, campaign_id)               # it may be folding undone turns (Whimsy #86)
         return {"revision": rev, **service.view(t, campaign_id)}
 
+    @r.post("/campaigns/{campaign_id}/move", operation_id="move_campaign")
+    async def move_campaign(project_id: str, campaign_id: str, body: MoveRequest):
+        """Play on in another world, or another story of this one: `{moved, on, revision, lore_missing,
+        cast_missing}`. The cast, relationships, memories and story stay as they are. `lore_missing` names what
+        someone here knows and that place doesn't have: 400 unless `force`. `cast_missing` names who isn't one of
+        its characters; they stay. With `dry_run`, only report. It can't be rolled back, but a branch from before
+        it plays in the old place."""
+        t = deps.tenant(project_id)
+        await service.settle(t, campaign_id)               # the last turn's late changes
+        if body.dry_run:
+            return service.move(t, campaign_id, body)
+        await deps.jobs.stop(t, campaign_id)
+        async with deps.jobs.lock(t, campaign_id):
+            return service.move(t, campaign_id, body)
+
     @r.post("/campaigns/{campaign_id}/branch", status_code=201, operation_id="branch_campaign")
     async def branch_campaign(project_id: str, campaign_id: str, body: BranchRequest):
         """A new campaign from this one's state at a revision; the original is untouched. With
@@ -824,18 +869,20 @@ def build_router(deps: CampaignDeps) -> APIRouter:
             world, warnings = worldinfo.parse(data, {x.id: x for x in t.catalog.templates.list()}, name)
         except ValueError as exc:
             raise Refused(str(exc))
+        layers.check(t, world)
         world.project_id = project_id
         return {"world": t.catalog.worlds.save(world).model_dump(), "warnings": warnings}
 
     @r.get("/worlds/{world_id}/world-info", operation_id="export_world_info")
     async def export_world_info(project_id: str, world_id: str):
-        """The world as a SillyTavern World Info file that also carries the whole world."""
+        """The world as a SillyTavern World Info file that also carries the whole world, with the setting it
+        builds on combined into it."""
         from campaign import worldinfo
         t = deps.tenant(project_id)
         world = t.catalog.worlds.get(world_id)
         if world is None:
             raise NotFound("world not found")
-        return worldinfo.export_world(world, {x.id: x for x in t.catalog.templates.list()})
+        return worldinfo.export_world(layers.whole(t, world), {x.id: x for x in t.catalog.templates.list()})
 
     @r.post("/imports/template", status_code=201, operation_id="import_template")
     async def import_template(project_id: str, data: dict = Body(...)):

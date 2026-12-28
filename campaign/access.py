@@ -28,6 +28,10 @@ PLAYER = {
     "recap_campaign": {"gets": "a recap made only from the player's events", "args": {"player_id": VIEWER}},
     "campaign_scenario": {"gets": "the kept scenario as its player may see it (export._PLAYER_FIELDS)",
                           "args": {"secrets": False}},
+    "campaign_story": {"gets": "what the storyteller has revealed (story.revealed)",
+                       "args": {"secrets": False, "player_id": VIEWER}},
+    "campaign_timeline": {"gets": "the events that have passed and their character may know (timeline.told)",
+                          "args": {"secrets": False, "player_id": VIEWER}},
 }
 PUBLIC = frozenset({"health"})
 NOT_PLAYER = frozenset({
@@ -38,7 +42,7 @@ NOT_PLAYER = frozenset({
     "delete_player", "delete_scenario", "delete_template", "delete_world", "edit_chat_message", "export_adventure",
     "export_campaign", "export_project", "export_world_info", "get_campaign", "get_chat", "get_chat_memory",
     "get_chat_settings", "get_draft", "get_pairing", "get_player", "get_scenario", "get_template", "get_world",
-    "gm_narration", "import_adventure", "import_players", "import_project", "import_seed_pack", "import_template",
+    "gm_narration", "mark_event", "move_campaign", "import_adventure", "import_players", "import_project", "import_seed_pack", "import_template",
     "import_whimsy_cast", "import_world_info", "keep_checkpoint", "list_campaigns", "list_chats", "list_checkpoints",
     "list_drafts", "list_campaign_members", "list_packs", "list_player", "list_scenario", "list_summaries", "list_template", "list_world",
     "move_templates_to_npc_maker", "preview_turn", "rebuild_memory", "reject_draft", "remove_campaign_member",
@@ -79,7 +83,7 @@ _RULE_OPS = {
     "gm": {"list_campaign_members", "set_campaign_member", "remove_campaign_member", "add_campaign_player", "remove_campaign_player", "get_campaign", "delete_campaign", "debug_campaign",
            "preview_turn", "gm_narration", "list_drafts", "get_draft", "approve_draft", "reject_draft", "change_cast",
            "change_scene", "settle_drift", "list_checkpoints", "keep_checkpoint", "list_summaries", "restore_summary",
-           "rebuild_memory", "set_campaign_options", "rollback_campaign", "branch_campaign", "export_campaign"},
+           "rebuild_memory", "mark_event", "move_campaign", "set_campaign_options", "rollback_campaign", "branch_campaign", "export_campaign"},
     "player": set(PLAYER),
     "chat": {"get_chat_settings", "change_chat_settings", "get_pairing", "set_pairing_context", "set_pairing_default",
              "clear_pairing_default", "set_pairing_memory", "get_chat_memory", "set_chat_memory", "sweep_chat",

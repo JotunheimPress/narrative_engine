@@ -154,6 +154,33 @@
               }
             ],
             "title": "Reply Length"
+          },
+          "story": {
+            "anyOf": [
+              {
+                "enum": [
+                  "off",
+                  "hidden",
+                  "gm"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Story"
+          },
+          "story_want": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Story Want"
           }
         },
         "title": "CampaignOptionsRequest",
@@ -697,6 +724,40 @@
         "title": "DriftRequest",
         "type": "object"
       },
+      "EventMarkRequest": {
+        "description": "`PUT \u2026/timeline/{event_id}`: what became of it. An empty `status` takes the mark away.",
+        "properties": {
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "status": {
+            "default": "",
+            "enum": [
+              "",
+              "happened",
+              "changed",
+              "prevented"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "EventMarkRequest",
+        "type": "object"
+      },
       "FactEdit": {
         "properties": {
           "id": {
@@ -915,6 +976,51 @@
           "content"
         ],
         "title": "MessageEdit",
+        "type": "object"
+      },
+      "MoveRequest": {
+        "description": "POST \u2026/campaigns/{id}/move (WORLD_ERAS_PLAN.md S-8): play on in another world, or another story of this one.",
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "force": {
+            "default": false,
+            "title": "Force",
+            "type": "boolean"
+          },
+          "on": {
+            "default": "",
+            "title": "On",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "scenario_id": {
+            "default": "",
+            "title": "Scenario Id",
+            "type": "string"
+          },
+          "world_id": {
+            "title": "World Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "world_id"
+        ],
+        "title": "MoveRequest",
         "type": "object"
       },
       "MovedTemplate": {
@@ -1551,6 +1657,14 @@
             "title": "Initial State",
             "type": "object"
           },
+          "leaves_out": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Leaves Out",
+            "type": "array"
+          },
           "lore": {
             "default": [],
             "items": {
@@ -1570,6 +1684,11 @@
           "name": {
             "default": "New scenario",
             "title": "Name",
+            "type": "string"
+          },
+          "narrator_guidance": {
+            "default": "",
+            "title": "Narrator Guidance",
             "type": "string"
           },
           "opening": {
@@ -1613,6 +1732,11 @@
             "title": "Project Id",
             "type": "string"
           },
+          "rules": {
+            "default": "",
+            "title": "Rules",
+            "type": "string"
+          },
           "scene_beats": {
             "default": [],
             "items": {
@@ -1642,6 +1766,23 @@
             "title": "Start Location",
             "type": "string"
           },
+          "starts_on": {
+            "default": "",
+            "title": "Starts On",
+            "type": "string"
+          },
+          "story": {
+            "$ref": "#/components/schemas/ScenarioStory"
+          },
+          "timeline": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TimelineEvent"
+            },
+            "maxItems": 200,
+            "title": "Timeline",
+            "type": "array"
+          },
           "updated_at": {
             "title": "Updated At",
             "type": "string"
@@ -1653,6 +1794,28 @@
           }
         },
         "title": "Scenario",
+        "type": "object"
+      },
+      "ScenarioStory": {
+        "description": "What a story is about, for the storyteller (STORY_CIRCLE_PLAN.md). `need` is the author's alone: what\nthe player's character would find at the end, which a player finds out by playing.",
+        "properties": {
+          "need": {
+            "default": "",
+            "title": "Need",
+            "type": "string"
+          },
+          "question": {
+            "default": "",
+            "title": "Question",
+            "type": "string"
+          },
+          "want": {
+            "default": "",
+            "title": "Want",
+            "type": "string"
+          }
+        },
+        "title": "ScenarioStory",
         "type": "object"
       },
       "SceneChange": {
@@ -1679,6 +1842,17 @@
               }
             ],
             "title": "Location"
+          },
+          "on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "On"
           },
           "present": {
             "default": [],
@@ -2021,6 +2195,65 @@
         "title": "TemplatesSource",
         "type": "object"
       },
+      "TimelineEvent": {
+        "description": "Something that happens in an era on its day, unless the story changes it (campaign/timeline.py).",
+        "properties": {
+          "access": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Access",
+            "type": "array"
+          },
+          "after": {
+            "default": "public",
+            "title": "After",
+            "type": "string"
+          },
+          "depends_on": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Depends On",
+            "type": "array"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "on": {
+            "title": "On",
+            "type": "string"
+          },
+          "until": {
+            "default": "",
+            "title": "Until",
+            "type": "string"
+          },
+          "what": {
+            "default": "",
+            "title": "What",
+            "type": "string"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "title": "TimelineEvent",
+        "type": "object"
+      },
       "TurnAction": {
         "description": "What one player character does in a turn (#6, SEVERAL_PLAYERS_PLAN.md D-2).",
         "properties": {
@@ -2141,8 +2374,13 @@
         "type": "object"
       },
       "World": {
-        "description": "A setting shared by campaigns: rules, narrator guidance, lore and a cast.",
+        "description": "Where campaigns are played: rules, narrator guidance, lore and a cast. `kind: \"setting\"` is one that holds\nin every era and isn't played in; a world that `builds_on` it is one of its eras (WORLD_ERAS_PLAN.md D-4).",
         "properties": {
+          "builds_on": {
+            "default": "",
+            "title": "Builds On",
+            "type": "string"
+          },
           "cast": {
             "default": [],
             "items": {
@@ -2160,6 +2398,11 @@
             "title": "Description",
             "type": "string"
           },
+          "ends": {
+            "default": "",
+            "title": "Ends",
+            "type": "string"
+          },
           "extra": {
             "additionalProperties": true,
             "default": {},
@@ -2168,6 +2411,11 @@
           },
           "id": {
             "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "default": "world",
+            "title": "Kind",
             "type": "string"
           },
           "lore": {
@@ -2212,6 +2460,20 @@
             "default": "",
             "title": "Seed Id",
             "type": "string"
+          },
+          "starts": {
+            "default": "",
+            "title": "Starts",
+            "type": "string"
+          },
+          "timeline": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/TimelineEvent"
+            },
+            "maxItems": 200,
+            "title": "Timeline",
+            "type": "array"
           },
           "updated_at": {
             "title": "Updated At",
@@ -3436,6 +3698,66 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/campaigns/{campaign_id}/move": {
+      "post": {
+        "description": "Play on in another world, or another story of this one: `{moved, on, revision, lore_missing,\ncast_missing}`. The cast, relationships, memories and story stay as they are. `lore_missing` names what\nsomeone here knows and that place doesn't have: 400 unless `force`. `cast_missing` names who isn't one of\nits characters; they stay. With `dry_run`, only report. It can't be rolled back, but a branch from before\nit plays in the old place.",
+        "operationId": "move_campaign",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Move Campaign",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/campaigns/{campaign_id}/narration": {
       "post": {
         "description": "Narration the GM writes, committed as a turn (`source: \"gm\"`). Never the player's words.\nWith `extract`, the engine also works out what else it changed. A turn's `done` body.",
@@ -4068,6 +4390,76 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/campaigns/{campaign_id}/story": {
+      "get": {
+        "description": "What the storyteller has revealed: `told`, a line for each beat the story has told, oldest first, and\n`complete`, the circles that have closed, whole. Never what is planned, unless `secrets` (the GM's and\nthe author's), which adds every circle.",
+        "operationId": "campaign_story",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "secrets",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Secrets",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "player_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Player Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Campaign Story",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/campaigns/{campaign_id}/summaries": {
       "get": {
         "description": "The story summary now and the earlier ones kept (the last 5), oldest first.",
@@ -4182,6 +4574,155 @@
           }
         },
         "summary": "Restore Summary",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/campaigns/{campaign_id}/timeline": {
+      "get": {
+        "description": "What has happened in the campaign's era: `on` (its day), and the `events` whose day has passed and that the\nplayer's character may know, oldest first, each with its `status` and how it went. `coming` has only those\nthe character was told of beforehand (in its `access`); nothing says that there are more, unless `secrets`\n(the GM's and the author's), which gives every one in `events`.",
+        "operationId": "campaign_timeline",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "secrets",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Secrets",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "player_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Player Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Campaign Timeline",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/campaigns/{campaign_id}/timeline/{event_id}": {
+      "put": {
+        "description": "Set what became of an event: `happened`, `changed` or `prevented`, with a note, or \"\" to take the mark\naway. One whose day hasn't come is 404 without `secrets`.",
+        "operationId": "mark_event",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "event_id",
+            "required": true,
+            "schema": {
+              "title": "Event Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "secrets",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Secrets",
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EventMarkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Event",
         "tags": [
           "campaigns"
         ]
@@ -7747,7 +8288,7 @@
     },
     "/api/v1/projects/{project_id}/worlds/{world_id}/world-info": {
       "get": {
-        "description": "The world as a SillyTavern World Info file that also carries the whole world.",
+        "description": "The world as a SillyTavern World Info file that also carries the whole world, with the setting it\nbuilds on combined into it.",
         "operationId": "export_world_info",
         "parameters": [
           {

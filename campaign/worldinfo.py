@@ -16,7 +16,7 @@ shape names go to ``extensions["_st"]`` and come back out on a World Info export
 
 The engine's own fields travel in ``extensions.whimsy`` (Whimsy's key, kept so the files are
 shared): per entry (id, tags, visibility, access) and for the file (the world's rules,
-narrator guidance, cast, …). Access lists and the cast are template ids in a project; the file
+narrator guidance, cast, days, timeline, …). Access lists and the cast are template ids in a project; the file
 carries their **names**, and an import maps names back to templates in the importing project.
 
 `parse` reads all three: a Whimsy or engine export, a SillyTavern World Info file, and a card's
@@ -55,7 +55,8 @@ EXT_ST = {v: k for k, v in ST_EXT.items()}
 _ST_MAPPED = {"uid", "key", "keysecondary", "comment", "content", "constant", "selective", "order",
               "disable", "extensions", "addMemo", "caseSensitive"}
 ST_BEFORE, ST_AFTER = 0, 1
-_WORLD_FIELDS = ("name", "description", "rules", "narrator_guidance", "relationship_mode", "seed_id", "extra")
+_WORLD_FIELDS = ("name", "description", "rules", "narrator_guidance", "relationship_mode", "seed_id", "extra",
+                 "kind", "starts", "ends")
 
 
 # --------------------------------------------------------------------------
@@ -91,11 +92,14 @@ def entry_to_st(e: LoreEntry, uid: int, templates: Dict[str, Template]) -> Dict[
 
 
 def export_world(world: World, templates: Dict[str, Template]) -> Dict[str, Any]:
-    """A SillyTavern World Info file that also carries the whole world (for Whimsy or another engine)."""
+    """A SillyTavern World Info file that also carries the whole world (for Whimsy or another engine). `world` has
+    its setting combined into it (layers.whole): the file is one world on its own."""
+    timeline = [{**e.model_dump(), "access": _names(e.access, templates)} for e in world.timeline]
     entries = {str(i): entry_to_st(e, i, templates) for i, e in enumerate(world.lore)}
     return {"name": world.name, "entries": entries,
             "extensions": {"whimsy": {"spec": SPEC, "spec_version": SPEC_VERSION,
                                       **{k: getattr(world, k) for k in _WORLD_FIELDS},
+                                      **({"timeline": timeline} if timeline else {}),
                                       "cast": _names(world.cast, templates)}}}
 
 
@@ -191,8 +195,10 @@ def parse(data: Any, templates: Dict[str, Template], name: str = "") -> Tuple[Wo
         rest = {k: v for k, v in data.items() if k not in known}
         if rest:
             fields["extra"] = {"sillytavern": rest}
-    world = World(**fields, lore=[e for e in lore if e.content.strip()],
+    world = World(**fields, timeline=meta.get("timeline") or [], lore=[e for e in lore if e.content.strip()],
                   cast=to_ids(meta.get("cast") or [], "cast"))
+    for ev in world.timeline:
+        ev.access = to_ids(ev.access, f"event {ev.name or ev.id}")
     dropped = len(lore) - len(world.lore)
     if dropped:
         warnings.append(f"{dropped} empty note{'s' if dropped != 1 else ''} left out")

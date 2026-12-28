@@ -7,13 +7,13 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Generic, List, Optional, Type, TypeVar
+from typing import Any, Dict, Generic, List, Optional, Type, TypeVar
 
 import sqlalchemy as sa
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.dialects.postgresql import insert
 
-from campaign import files
+from campaign import calendar, files
 from campaign.db import Db, campaign_members, campaigns, checkpoints, drafts, events, recall, records
 from campaign.files import _now, _safe_id
 from campaign.models import Campaign, CampaignMember, Draft, Event, PlayerCharacter, Scenario, Template, World, WorldState
@@ -178,12 +178,13 @@ class PgCampaignStore:
             self._insert(c, campaign, state)
             return self._commit(c, campaign.id, first, state, 0)
 
-    def commit(self, campaign_id: str, events: List[Event], state: WorldState, expected_revision: int) -> WorldState:
+    def commit(self, campaign_id: str, events: List[Event], state: WorldState, expected_revision: int,
+               place: Optional[Dict[str, str]] = None) -> WorldState:
         with self.db.tx() as c:
-            return self._commit(c, campaign_id, events, state, expected_revision)
+            return self._commit(c, campaign_id, events, state, expected_revision, place)
 
     def _commit(self, c: sa.Connection, campaign_id: str, new: List[Event], state: WorldState,
-                expected_revision: int) -> WorldState:
+                expected_revision: int, place: Optional[Dict[str, str]] = None) -> WorldState:
         row = self._lock(c, campaign_id)
         mine, revision = self._of(events, campaign_id), expected_revision + 1
         if row.revision != expected_revision:
@@ -195,12 +196,12 @@ class PgCampaignStore:
             raise RevisionClash(f"campaign is at revision {row.revision}, not {expected_revision}")
         seq = c.scalar(sa.select(sa.func.coalesce(sa.func.max(events.c.seq), 0)).where(mine))
         stamped = [ev.model_copy(update={"campaign_id": campaign_id, "seq": seq + n, "revision": revision,
-                                         "world_time": ev.world_time or state.date})
+                                         "world_time": ev.world_time or calendar.when(state)})
                    for n, ev in enumerate(new, 1)]
         self._put_events(c, campaign_id, stamped)
         state = state.model_copy(update={"campaign_id": campaign_id, "state_revision": revision, "updated_at": _now()})
         camp = _read("campaign", Campaign, row.doc).model_copy(
-            update={"state_revision": revision, "updated_at": state.updated_at})
+            update={**(place or {}), "state_revision": revision, "updated_at": state.updated_at})
         c.execute(sa.update(campaigns).where(self._row(campaign_id)).values(
             revision=revision, updated_at=camp.updated_at, doc=camp.model_dump_json(), state=state.model_dump_json()))
         self._checkpoint(c, campaign_id, state)

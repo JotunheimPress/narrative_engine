@@ -20,12 +20,14 @@ from pydantic import ValidationError
 
 from campaign import assist as assist_mod
 from campaign import cast as cast_mod
-from campaign import guard, knowledge, narrator
+from campaign import calendar, guard, knowledge, layers, narrator
 from campaign import memory as memory_mod
 from campaign import recall as recall_mod
 from campaign import scene_habits, scene_limits
 from campaign import state as state_mod
-from campaign.models import (Campaign, CampaignOptions, CharacterKnowledge, CampaignOptionsRequest, CastChange, CastMember, Draft, DraftChange, DriftRequest, Event, PlayerCharacter, Scenario, SceneChange,
+from campaign import story as story_mod
+from campaign import timeline as timeline_mod
+from campaign.models import (Campaign, CampaignOptions, CharacterKnowledge, CampaignOptionsRequest, CastChange, CastMember, Draft, DraftChange, DriftRequest, Event, EventMark, EventMarkRequest, MoveRequest, PlayerCharacter, Scenario, SceneChange,
                              Template, World, WorldState)
 from campaign.ports import DRAFT_OPEN, Model, NotFound, Refused, RevisionClash, StoreUnavailable, Tenant
 from campaign.start import initial_state
@@ -106,6 +108,7 @@ def load(tenant: Tenant, campaign_id: str) -> Parts:
         m.display_name = other.name or m.display_name
         players[pid], members[pid] = other, m.id
     scenario = cat.scenarios.get(camp.scenario_id) if camp.scenario_id else None
+    world = layers.composed(tenant, world, scenario)
     templates = {}
     for tid in dict.fromkeys(world.cast + [m.template_id for m in state.cast.values() if m.template_id]):
         t = cat.templates.get(tid)
@@ -173,7 +176,9 @@ def scenario_view(tenant: Tenant, campaign_id: str, secrets: bool = False) -> di
     camp = tenant.campaigns.load_campaign(campaign_id)
     if camp is None:
         raise NotFound("campaign not found")
-    created = next((e for e in tenant.campaigns.read_timeline(campaign_id) if e.type == "campaign_created"), None)
+    # The one it moved to since, if it did (WORLD_ERAS_PLAN.md S-8).
+    created = next((e for e in reversed(tenant.campaigns.read_timeline(campaign_id))
+                    if e.type in ("campaign_created", "campaign_moved")), None)
     from campaign.export import kept_scenario, scenario_player_view
     kept = kept_scenario(created.payload.get("scenario")) if created is not None else None
     live = tenant.catalog.scenarios.get(camp.scenario_id) if camp.scenario_id else None
@@ -198,6 +203,8 @@ def start(tenant: Tenant, world_id: str, player_id: str, scenario_id: str = "", 
     world = cat.worlds.get(world_id)
     if world is None:
         raise NotFound("world not found")
+    if world.kind == "setting":
+        raise Refused("a setting isn't played in: pick one of its worlds")
     ids = list(dict.fromkeys(x for x in [player_id, *(player_ids or [])] if x))
     if not ids:
         raise Refused("say which player character plays")
@@ -214,10 +221,14 @@ def start(tenant: Tenant, world_id: str, player_id: str, scenario_id: str = "", 
             raise NotFound("scenario not found")
         if scenario.world_id != world.id:
             raise Refused("that scenario belongs to another world")
+    world = layers.composed(tenant, world, scenario)
     try:
         state, begin = initial_state(scenario)
     except ValidationError as exc:
         raise Refused(f"the scenario's starting state doesn't load: {exc.errors()[0]['msg']}")
+    if on := state.on or (scenario.starts_on if scenario else "") or world.starts:
+        state.on, state.date = on, calendar.time_of(state.date, on)
+        timeline_mod.settle(state, world.timeline)
     wanted = dict.fromkeys(world.cast + (scenario.members if scenario else []) + begin["present"])
     templates = {t: tpl for t in wanted if (tpl := cat.templates.get(t)) is not None}
     state.cast, state.edges = cast_mod.build(player, world, scenario, templates, begin)
@@ -322,11 +333,20 @@ def change_scene(tenant: Tenant, campaign_id: str, req: SceneChange) -> dict:
     revision = p.state.state_revision if req.revision is None else req.revision
     state = p.state.model_copy(deep=True)
     try:
-        disposed = cast_mod.change_scene(state, req.location, req.date, req.present)
+        try:
+            on = calendar.iso(req.on)
+        except ValueError:
+            raise Refused("the day is written like 1994-10-04")
+        if on and not state.on and state.scene_records:    # its first day: the scenes before it changed nothing to come
+            state.timeline_through = state.scene_records[-1].through_seq
+        state.on = on or state.on
+        disposed = cast_mod.change_scene(state, req.location, req.date, req.present, by_hand=True)
+        state.on = on or state.on                          # the day given, whatever the words name
+        timeline_mod.settle(state, p.world.timeline)
     except cast_mod.CastError as exc:
         raise Refused(str(exc))
-    ev = Event(type="scene_changed", source="player", participants=state.present(), world_time=state.date,
-               payload={"scene": state.scene, "location": state.location, "date": state.date,
+    ev = Event(type="scene_changed", source="player", participants=state.present(), world_time=calendar.when(state),
+               payload={"scene": state.scene, "location": state.location, "date": calendar.when(state), "on": state.on,
                         "present": state.present(), "disposable": disposed})
     state = tenant.campaigns.commit(campaign_id, [ev], state, revision)
     return {"scene": state.scene, "present": state.present(), "disposable": disposed,
@@ -369,15 +389,16 @@ def settle_drift(tenant: Tenant, campaign_id: str, event_id: str, req: DriftRequ
                              "location": place or "", "date": when or ""})]
     if place:
         disposed = cast_mod.change_scene(state, place, when or None,
-                                         [m for m in state.present() if m != p.player.id])
+                                         [m for m in state.present() if m != p.player.id], by_hand=True)
         events.append(Event(type="scene_changed", source="player", participants=state.present(),
-                            world_time=state.date,
-                            payload={"scene": state.scene, "location": state.location, "date": state.date,
+                            world_time=calendar.when(state),
+                            payload={"scene": state.scene, "location": state.location, "date": calendar.when(state), "on": state.on,
                                      "present": state.present(), "disposable": disposed}))
     elif when:
-        state.date = " ".join(when.split())[:80]                 # only time moved on: the same scene
+        calendar.tell(state, when, by_hand=True)                 # only time moved on: the same scene
+    timeline_mod.settle(state, p.world.timeline)
     state = tenant.campaigns.commit(campaign_id, events, state, revision)
-    return {"location": state.location, "date": state.date, "scene": state.scene,
+    return {"location": state.location, "date": state.date, "on": state.on, "scene": state.scene,
             "revision": state.state_revision}
 
 
@@ -489,6 +510,8 @@ def turn_voice(state: WorldState, mode: str, player_input: str = "", limits=None
 def _voice(p: Parts, scene: narrator.CampaignScene, mode: str, to: str = "") -> Optional[CastMember]:
     voice = turn_voice(p.state, mode, scene.player_input, scene.limits,
                        p.templates if p.campaign.options.addressed_voice else None, to, p.templates)
+    if voice is not None and scene.story_now and not mode and not to and voice is not cast_mod.core_ai(p.state):
+        voice = None                                       # something is to happen, and only the narrator is told what
     for_voice(scene.limits, p.state, voice.id if voice is not None else "")
     return voice
 
@@ -602,7 +625,24 @@ def scene_for(p: Parts, tenant: Tenant, input_text: str, direction: str = "",
     core = cast_mod.core_ai(p.state)
     scene.limits.rested = set(scene_habits.to_rest(
         scene.events, p.state, f"{scene.player_input}\n{own}", core.id if core is not None else ""))
+    if not own:                                                      # the player's own direction leads its turn
+        scene.story, scene.story_now = story_mod.for_turn(p, events)
     return scene
+
+
+STORY_HIDDEN = "(the storyteller's, kept hidden)"
+COMING_HIDDEN = "(what is to come, kept hidden)"
+
+
+def _without_story(c: narrator.Compiled, scene: narrator.CampaignScene, p: Parts) -> narrator.Compiled:
+    """A prompt as a debug view may show it: a hidden story's layer is only named (STORY_CIRCLE_PLAN.md D-10),
+    and so is what the timeline has still to bring."""
+    if p.campaign.options.story != "gm":
+        for text, name in ((scene.story, STORY_HIDDEN), (scene.story_now, STORY_HIDDEN), (scene.coming, COMING_HIDDEN)):
+            text = narrator._data(text)
+            for m in c.messages if text else []:
+                m["content"] = m["content"].replace(text, name)
+    return c
 
 
 @dataclass
@@ -678,7 +718,7 @@ def debug(tenant: Tenant, campaign_id: str, context_tokens: int = 8192) -> dict:
     p = load(tenant, campaign_id)
     st = p.state
     events = tenant.campaigns.read_timeline(campaign_id)
-    out = {"state": st.model_dump(),
+    out = {"state": st.model_dump(exclude={"circles"}),      # the plan is asked for by name (STORY_CIRCLE_PLAN.md D-10)
            "notes": {mid: {"name": st.cast[mid].display_name if mid in st.cast else mid,
                            "notes": [n.model_dump() for n in ns]} for mid, ns in st.memories.items()},
            "scene_records": [r.model_dump() for r in st.scene_records],
@@ -714,7 +754,7 @@ def debug(tenant: Tenant, campaign_id: str, context_tokens: int = 8192) -> dict:
     voice = _replay_voice(again.base, again.voice)
     scene.recalled = recall_mod.search(tenant.campaigns, campaign_id, again.base, scene.events, voice,
                                        scene.player_input, scene.direction)
-    c = _compile(scene, voice, context_tokens)
+    c = _without_story(_compile(scene, voice, context_tokens), scene, p)
     out["prompt"] = {"messages": c.messages, "layers": c.layers, "lore": c.lore, "active": c.active,
                      "budget": c.budget, "voice": voice.id if voice is not None else ""}
     out["prompt_note"] = LAST_PROMPT_NOTE
@@ -742,7 +782,7 @@ def preview(tenant: Tenant, campaign_id: str, input_text: str, direction: str = 
     voice = _voice(p, scene, mode, to)
     scene.recalled = recall_mod.search(tenant.campaigns, campaign_id, p.state, scene.events, voice,
                                        scene.player_input, scene.direction)
-    c = _compile(scene, voice, context_tokens)
+    c = _without_story(_compile(scene, voice, context_tokens), scene, p)
     return {"messages": c.messages, "layers": c.layers, "lore": c.lore, "active": c.active,
             "budget": c.budget, "voice": voice.id if voice is not None else ""}
 
@@ -1066,14 +1106,16 @@ def _changes(p: Parts, state: WorldState, proposal: Optional[dict], raw_proposal
              limits: Optional[scene_limits.TurnLimits] = None, shift: Optional[dict] = None) -> tuple:
     """What a turn's proposal changes, applied to `state`: (report, the `state_update` event and a
     `scene_changed` one if the scene moved). The core AI is for the scene they're in."""
-    before = state.date
+    before = calendar.when(state)
     report = state_mod.apply(state, proposal, persona=p.player, templates=p.templates,
                              candidates=_candidates(p, lore_ids), speakers=speakers,
                              turn_text="\n".join(turn_lines), event_id=narration_id, limits=limits,
-                             shift=shift or None)
+                             shift=shift or None,
+                             said="\n".join(x for x in turn_lines[:1] if x.startswith(f"{p.player.name or 'Player'}:")))
+    timeline_mod.settle(state, p.world.timeline)
     narrated = "\n".join(turn_lines[1:] if turn_lines and turn_lines[0].startswith(f"{p.player.name or 'Player'}:")
                          else turn_lines)
-    report.drift = scene_limits.drift(limits, report.scene_changed, state.date != before, narrated,
+    report.drift = scene_limits.drift(limits, report.scene_changed, calendar.when(state) != before, narrated,
                                       lambda place, here=state.location: state_mod._same_place(place, here))
     core = cast_mod.core_ai(state)
     if core is not None and core.presence != "present":
@@ -1087,8 +1129,8 @@ def _changes(p: Parts, state: WorldState, proposal: Optional[dict], raw_proposal
                     provenance={"raw": raw_proposal if proposal is None else ""})]
     if report.scene_changed:
         events.append(Event(type="scene_changed", source="model", participants=state.present(),
-                            world_time=state.date,
-                            payload={"scene": state.scene, "location": state.location, "date": state.date,
+                            world_time=calendar.when(state),
+                            payload={"scene": state.scene, "location": state.location, "date": calendar.when(state), "on": state.on,
                                      "present": state.present(), "disposable": report.disposed}))
     return report, events
 
@@ -1182,7 +1224,7 @@ def player_done(done: dict, parts: Parts, player_id: str = "") -> dict:
     return {"done": True, "pending": bool(done.get("pending")), "voice": voice.display_name if voice else "",
             "text": done.get("text", ""), "segments": pv.segments(done.get("segments")),
             "revision": done.get("revision"), "scene": done.get("scene"), "location": done.get("location", ""),
-            "date": done.get("date", ""), "cast": pv.cast(parts.state, parts.templates, mid)}
+            "date": done.get("date", ""), "on": done.get("on", ""), "cast": pv.cast(parts.state, parts.templates, mid)}
 
 
 def player_error(message: str, general: str = PLAYER_ERROR) -> str:
@@ -1195,7 +1237,7 @@ def done_body(c: Composed, state: WorldState, tidied: bool, note: str, voice: st
     `pending`: the turn's changes come after, in an `update` (`changes_after`)."""
     return {"done": True, "pending": pending, "voice": voice, "text": c.text, "segments": c.segments, "tidied": tidied,
             "revision": state.state_revision, "present": state.present(), "changes": c.report.accepted,
-            "scene": state.scene, "location": state.location, "date": state.date,
+            "scene": state.scene, "location": state.location, "date": state.date, "on": state.on,
             "suggestions": [x.model_dump() for x in state.suggestions],
             "cast": {mid: m.model_dump() for mid, m in state.cast.items()},
             "note": note, "retake": retake}
@@ -1229,7 +1271,7 @@ async def _commit_turn(tenant: Tenant, campaign_id: str, p: Parts, g: Generated,
 def update_body(report, state: WorldState) -> dict:
     """The `update` after a `changes_after` turn's `done`: what the turn changed, and the state after."""
     return {"update": True, "changes": report.accepted, "revision": state.state_revision,
-            "present": state.present(), "scene": state.scene, "location": state.location, "date": state.date,
+            "present": state.present(), "scene": state.scene, "location": state.location, "date": state.date, "on": state.on,
             "suggestions": [x.model_dump() for x in state.suggestions],
             "cast": {mid: m.model_dump() for mid, m in state.cast.items()}}
 
@@ -1764,6 +1806,47 @@ def player_view(tenant: Tenant, campaign_id: str, player_id: str = "") -> dict:
                    tenant.campaigns.read_timeline(campaign_id), narrator.all_lore(scene, whole_cast=True), mid)
 
 
+def story_told(tenant: Tenant, campaign_id: str, secrets: bool = False, player_id: str = "") -> dict:
+    """What the storyteller has revealed (STORY_CIRCLE_PLAN.md S-7), or with `secrets` its circles whole."""
+    p = load(tenant, campaign_id)
+    _, mid = viewer(p, player_id) if player_id or not secrets else (None, None)
+    out = {"mode": p.campaign.options.story,
+           **story_mod.revealed(p.state, tenant.campaigns.read_timeline(campaign_id), mid)}
+    return {**out, "circles": [c.model_dump() for c in p.state.circles]} if secrets else out
+
+
+def timeline(tenant: Tenant, campaign_id: str, secrets: bool = False, player_id: str = "") -> dict:
+    """The era's events: those that have passed and the player's character may know, and in `coming` those they were
+    told of beforehand; or with `secrets` every one."""
+    p = load(tenant, campaign_id)
+    out = {"on": p.state.on, "starts": p.world.starts, "ends": p.world.ends}
+    if secrets:
+        return {**out, "events": timeline_mod.whole(p.world.timeline, p.state)}
+    pc, mid = viewer(p, player_id)
+    first = p.state.player()
+    who = (p.state, mid or (first.id if first else ""), p.templates, pc)
+    return {**out, "events": timeline_mod.told(p.world.timeline, *who),
+            "coming": timeline_mod.ahead(p.world.timeline, *who)}
+
+
+def mark_event(tenant: Tenant, campaign_id: str, event_id: str, req: EventMarkRequest, secrets: bool = False) -> dict:
+    """Set what became of an event (D-10). Without `secrets` only one whose day has passed: that another exists
+    isn't said."""
+    p = load(tenant, campaign_id)
+    e = next((e for e in p.world.timeline if e.id == event_id and e.enabled), None)
+    if e is None or not (secrets or timeline_mod.passed(e, p.state)):
+        raise NotFound("no such event has happened yet" if not secrets else "event not found")
+    revision = p.state.state_revision if req.revision is None else req.revision
+    state = p.state.model_copy(deep=True)
+    state.timeline.pop(event_id, None)
+    if req.status:
+        state.timeline[event_id] = EventMark(status=req.status, note=req.note, on=state.on, by="player")
+    timeline_mod.settle(state, p.world.timeline)
+    ev = Event(type="timeline_marked", source="player", payload={"event_id": event_id, "status": req.status})
+    state = tenant.campaigns.commit(campaign_id, [ev], state, revision)
+    return {"event": timeline_mod.row(e, state), "revision": state.state_revision}
+
+
 def _retake_id(events: List[Event]) -> str:
     """The turn Another take would replace, or "" (Whimsy #58's `retake_id`): the last model narration,
     unless anything but its own changes and the memory job's events came after it."""
@@ -1804,12 +1887,88 @@ def rollback(tenant: Tenant, campaign_id: str, revision: int, expected_revision:
     from campaign.ports import CampaignError
     p = load(tenant, campaign_id)
     expected = p.state.state_revision if expected_revision is None else expected_revision
+    if any(e.revision > revision for e in _moves(tenant, campaign_id)):
+        raise Refused("this campaign has moved to another world or story since then, so it can't go back to before "
+                      "that. A branch from that point plays on in the old one")
     try:
         return tenant.campaigns.rollback(campaign_id, revision, expected).state_revision
     except RevisionClash:
         raise
     except CampaignError as exc:
         raise Refused(str(exc))
+
+
+MOVE_BUSY = "a turn is being written for this campaign: move it when it's done"
+
+
+def _moves(tenant: Tenant, campaign_id: str) -> List[Event]:
+    """The campaign's moves to another world or story, oldest first."""
+    return [e for e in tenant.campaigns.read_timeline(campaign_id) if e.type == "campaign_moved"]
+
+
+def _day_there(state: WorldState, world: World, scenario: Optional[Scenario], given: str) -> str:
+    """The day a campaign moves to: the one given, else its own when the world has it, else where that story starts."""
+    try:
+        on = calendar.iso(given)
+    except ValueError:
+        raise Refused("the day is written like 1994-10-04")
+    fits = state.on and (not world.starts or state.on >= world.starts) and (not world.ends or state.on <= world.ends)
+    return on or (state.on if fits else "") or (scenario.starts_on if scenario else "") or world.starts or state.on
+
+
+def move(tenant: Tenant, campaign_id: str, req: MoveRequest) -> dict:
+    """The campaign plays on in another world or story (WORLD_ERAS_PLAN.md S-8). Its cast, relationships, memories
+    and story aren't touched; what its members know is matched by lore id."""
+    p, cat = load(tenant, campaign_id), tenant.catalog
+    if writing(tenant, campaign_id):
+        raise Refused(MOVE_BUSY)
+    world = cat.worlds.get(req.world_id)
+    if world is None:
+        raise NotFound("world not found")
+    if world.kind == "setting":
+        raise Refused("a setting isn't played in: pick one of its worlds")
+    scenario = cat.scenarios.get(req.scenario_id) if req.scenario_id else None
+    if req.scenario_id and scenario is None:
+        raise NotFound("scenario not found")
+    if scenario is not None and scenario.world_id != world.id:
+        raise Refused("that scenario belongs to another world")
+    if (world.id, req.scenario_id) == (p.campaign.world_id, p.campaign.scenario_id):
+        raise Refused("the campaign is already there")
+    world = layers.composed(tenant, world, scenario)
+    state = p.state.model_copy(deep=True)
+    if on := _day_there(state, world, scenario, req.on):
+        if not state.on:                                   # its first day: as in change_scene, and in start
+            state.date = calendar.time_of(state.date, on)
+            if state.scene_records:
+                state.timeline_through = state.scene_records[-1].through_seq
+        state.on = on
+        timeline_mod.settle(state, world.timeline)
+    theirs = list(dict.fromkeys(world.cast + (scenario.members if scenario else [])))
+    templates = {**p.templates, **{t: x for t in theirs if (x := cat.templates.get(t)) is not None}}
+    here = narrator.CampaignScene(world=p.world, player=p.player, state=p.state, templates=p.templates,
+                                  events=[], player_input="", scenario=p.scenario)
+    there = narrator.CampaignScene(world=world, player=p.player, state=state, templates=templates,
+                                   events=[], player_input="", scenario=scenario)
+    held = {e.id for e in narrator.all_lore(there, whole_cast=True)}
+    by_member = narrator.member_templates(here)
+    people = {knowledge.EVERYONE, *p.state.cast}
+    lore = list(dict.fromkeys(e.name or e.id for e in narrator.all_lore(here, whole_cast=True)
+                              if e.id not in held and people & knowledge.knowers(e, p.state, by_member, p.player)))
+    cast = [m.display_name for m in state.cast.values()
+            if m.template_id and m.status == "active" and m.template_id not in theirs]
+    out = {"moved": False, "on": state.on, "revision": p.state.state_revision, "lore_missing": lore, "cast_missing": cast}
+    if req.dry_run:
+        return out
+    if lore and not req.force:
+        raise Refused(f"{len(lore)} thing(s) known in this campaign aren't there: {', '.join(lore[:5])}"
+                      f"{', …' if len(lore) > 5 else ''}. Send force to move it anyway")
+    place = {"world_id": req.world_id, "scenario_id": req.scenario_id}
+    ev = Event(type="campaign_moved", source="player", payload={
+        "from": {"world_id": p.campaign.world_id, "scenario_id": p.campaign.scenario_id}, "to": place, "on": state.on,
+        "lore_missing": lore, **({"scenario": scenario_copy(scenario, templates)} if scenario else {})})
+    revision = p.state.state_revision if req.revision is None else req.revision
+    state = tenant.campaigns.commit(campaign_id, [ev], state, revision, place=place)
+    return {**out, "moved": True, "revision": state.state_revision}
 
 
 def set_options(tenant: Tenant, campaign_id: str, req: CampaignOptionsRequest) -> dict:
@@ -1956,11 +2115,16 @@ def branch(tenant: Tenant, campaign_id: str, revision: int, name: str = "", scen
     original's member (`Campaign.played_by`)."""
     from campaign.ports import CampaignError
     p = load(tenant, campaign_id)
+    # From before a move, it plays where the campaign was then (WORLD_ERAS_PLAN.md S-8).
+    moved = next((e.payload["from"] for e in _moves(tenant, campaign_id) if e.revision > revision), None)
+    place = moved or {"world_id": p.campaign.world_id, "scenario_id": p.campaign.scenario_id}
+    if moved and tenant.catalog.worlds.get(place["world_id"]) is None:
+        raise Refused("the world this campaign was in then was deleted")
     if scenario_id:
         sc = tenant.catalog.scenarios.get(scenario_id)
         if sc is None:
             raise NotFound("scenario not found")
-        if sc.world_id and sc.world_id != p.campaign.world_id:
+        if sc.world_id and sc.world_id != place["world_id"]:
             raise Refused("that scenario is for another world")
     camp = p.campaign
     swap = dict(players or {})
@@ -1981,8 +2145,9 @@ def branch(tenant: Tenant, campaign_id: str, revision: int, name: str = "", scen
         if old != camp.player_id:                        # the first plays the first player member anyway
             played[member_of(camp, p.state, old)] = now
     new = Campaign(name=(name or "").strip()[:120] or f"{camp.name} (branch)", project_id=tenant.project_id,
-                   world_id=camp.world_id, scenario_id=scenario_id or camp.scenario_id,
-                   player_id=ids[0], player_ids=ids, played_by=played)
+                   world_id=place["world_id"], scenario_id=scenario_id or place["scenario_id"],
+                   player_id=ids[0], player_ids=ids, played_by=played,
+                   options=CampaignOptions(story=camp.options.story, story_want=camp.options.story_want))
     try:
         tenant.campaigns.branch(campaign_id, revision, new)
     except CampaignError as exc:
@@ -2040,4 +2205,6 @@ def delete_world(tenant: Tenant, world_id: str) -> bool:
     left = [s.name for s in cat.scenarios.list() if s.world_id == world_id]
     if left:
         raise Refused(f"this world still has {len(left)} scenario(s): delete them first ({', '.join(left[:5])})")
+    if left := layers.eras(tenant, world_id):
+        raise Refused(f"{len(left)} world(s) build on this setting: delete them first ({', '.join(left[:5])})")
     return cat.worlds.delete(world_id)

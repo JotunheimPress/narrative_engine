@@ -28,14 +28,16 @@ from typing import Dict, List, Optional
 
 from muninn import context
 
-from campaign import guard, recall, scene_habits, scene_limits
+from campaign import calendar, guard, recall, scene_habits, scene_limits
 from campaign import cast as cast_mod
 from campaign import knowledge, memory
+from campaign import timeline as timeline_mod
 from campaign.models import (CastMember, Event, LoreEntry, PlayerCharacter, Scenario, Template, World,
                              WorldState)
 from campaign.player import about_user, control_note, secrets_note, substitute_macros
 
 # Share of the prompt budget per layer (the turns get the rest).
+STORY_SHARE = 0.05         # the storyteller's layer: left out whole when it would need more (a small window)
 SHARES = {"world": 0.15, "player": 0.10, "scene": 0.25, "lore": 0.15, "memory": 0.10}
 TURNS_SCANNED = 3          # recent turns whose words trigger lore
 LORE_MAX = 12              # entries per turn, before the budget
@@ -280,6 +282,9 @@ class CampaignScene:
     retake: str = ""                      # Another take's quote of the turn it replaces (retake_note)
     players: List[PlayerCharacter] = field(default_factory=list)   # every player character (#6); [] = [player]
     actors: List[str] = field(default_factory=list)                # who acted this turn, by member id (#6)
+    story: str = ""                       # the storyteller's pressure for this turn (campaign/story.py); narrator only
+    story_now: str = ""                   # and its closing line, when something should happen this turn
+    coming: str = ""                      # what the timeline told the narrator is to come, for a debug view to hide
 
 
 def pcs(scene: CampaignScene) -> List[PlayerCharacter]:
@@ -677,6 +682,7 @@ def all_lore(scene: CampaignScene, whole_cast: bool = False) -> List[LoreEntry]:
     out = list(scene.world.lore)
     if scene.scenario:
         out += list(scene.scenario.lore)
+    out += timeline_mod.facts(scene.world.timeline, scene.state)      # what has happened is a fact like any other
     for mid in (list(scene.state.cast) if whole_cast else scene.state.present()):
         t = template_of(scene, scene.state.cast[mid])
         if t is not None:
@@ -854,7 +860,7 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
 
     view = in_view(scene)
     shown = set(view)
-    where = [x for x in (f"Date: {state.date}" if state.date else "",
+    where = [x for x in (f"Date: {calendar.when(state)}" if calendar.when(state) else "",
                          f"Place: {state.location}" if state.location else "") if x]
     groups: Dict[str, List[str]] = {"present": [], "nearby": [], "named": []}
     for mid, how in view.items():
@@ -889,7 +895,8 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
     # The roster goes first when the scene is over its share; its heading goes with the last.
     scene_l = Layer("scene", "THE SCENE NOW", head=head, items=list(reversed(roster[1:])) + roster[:1])
 
-    chosen = select_lore(scene)
+    near = timeline_mod.shown(world.timeline, state, member_templates(scene))
+    chosen = [e for e in select_lore(scene) if e.id not in near.past_ids]      # those have their own layer
     notes, lore_out = [], []
     for e in chosen:
         note = knowledge.annotation(e, state, member_templates(scene), player, names,
@@ -897,6 +904,8 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
         title = e.name or e.id
         notes.append((f"lore:{e.id}", _data(f"- {title}. {note}\n  {e.content.strip()}")))
         lore_out.append({"id": e.id, "name": title, "note": note})
+    # A recent event may be found out in play too, so the extraction hears of it.
+    lore_out += [{"id": i, "name": lore_by_id[i].name or i, "note": "From the timeline."} for i in near.past_ids if i in lore_by_id]
     lore_l = Layer("lore", "NOTES (each says who knows it)", items=list(reversed(notes)))
 
     setup = [event_text(e) for e in scene.events if e.type == "setup"]
@@ -909,6 +918,15 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
 
     fixed = [world_l, *player_ls, scene_l, lore_l, memory_l]
     _fit_all(fixed, budget, SHARES)
+    story_l = Layer("story", "THE STORY UNDERNEATH (for you alone)", head=_data(scene.story),
+                    cap=int(budget * STORY_SHARE))
+    scene.coming = timeline_mod.coming_text(near)
+    time_l = Layer("timeline", "THE TIMES", head=_data(timeline_mod.layer(near))) if state.on else None
+    if time_l is not None:
+        fixed.append(time_l)
+    pressing = bool(scene.story) and story_l.tokens() <= story_l.cap
+    if pressing:
+        fixed.append(story_l)
     # Both are stored in the order they are dropped; the prompt reads them the other way round:
     # lore highest-priority first, the roster under its heading (#131).
     lore_l.items.reverse()
@@ -918,7 +936,9 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
         # The story so far changes only at a fold; the scene, lore and recalled moments every turn.
         story = Layer("memory", memory_l.title, head=memory_l.head).text()
         system = "\n\n".join(t for t in [rules.text(), world_l.text(), *[l.text() for l in player_ls], story] if t)
-        now = "\n\n".join(t for t in [scene_l.text(), lore_l.text(), _now_recalled(memory_l)] if t)
+        now = "\n\n".join(t for t in [scene_l.text(), lore_l.text(), _now_recalled(memory_l),
+                                      time_l.text() if time_l is not None else "",
+                                      story_l.text() if pressing else ""] if t)
         ahead = [{"role": "system", "content": now}] if now else []
     else:
         system = "\n\n".join(t for t in [rules.text()] + [l.text() for l in fixed] if t)
@@ -974,6 +994,8 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
     limit = scene_limits.prompt_line(scene.limits, state, user)
     if limit:
         focus = f"[{limit}]\n" + focus
+    if pressing and scene.story_now:         # last, where it is followed: before "continue from …" it was passed over
+        focus += f"\n[{_data(scene.story_now)}]"
     if scene.retake:                         # its own line: joined to the note, it buried the note (D-27)
         focus = f"[{_data(scene.retake)}]\n" + focus
     if note and scene.player_input.strip():
@@ -1624,6 +1646,8 @@ def compile_core(scene: CampaignScene, member: CastMember, context_tokens: int,
         if (knowledge.EVERYONE in who and e.visibility != "undiscovered"
                 and e.id not in state.undiscovered_secret_ids) or member.id in who:
             known.append(e)
+    near = timeline_mod.shown(scene.world.timeline, state, templates, member.id)
+    known = [e for e in known if e.id not in near.past_ids]
 
     if several(scene):                     # #6: "Humans play Ana and Bo", "never … what Ana or Bo says"
         user = everyone(scene)
@@ -1637,7 +1661,7 @@ def compile_core(scene: CampaignScene, member: CastMember, context_tokens: int,
     self_l = Layer("self", f"{name.upper()} (YOU PLAY {name.upper()})",
                    head=_core_self(member, t, scene, known, shown, moving))
     player_ls = _player_layers(scene, name, secrets=False)
-    where = [x for x in (f"Date: {state.date}" if state.date else "",
+    where = [x for x in (f"Date: {calendar.when(state)}" if calendar.when(state) else "",
                          f"Place: {state.location}" if state.location else "") if x]
     others = [state.cast[m] for m, how in view.items() if how == "present" and m != member.id]
     lines = [_roster_line(o, template_of(scene, o), state.location) for o in others]
@@ -1657,13 +1681,17 @@ def compile_core(scene: CampaignScene, member: CastMember, context_tokens: int,
                      + _recall_items(scene))
     fixed = [self_l, *player_ls, scene_l, lore_l, memory_l]
     _fit_all(fixed, budget, CORE_SHARES)
+    time_l = Layer("timeline", "THE TIMES", head=_data(timeline_mod.layer(near, name))) if state.on else None
+    if time_l is not None:
+        fixed.append(time_l)
     lore_l.items.reverse()
     if order == "stable_first":
         story = Layer("memory", memory_l.title, head=memory_l.head,
                       items=[i for i in memory_l.items if i[0] != "recall"]).text()
         system = "\n\n".join(x for x in [rules.text(), self_l.text(), *[l.text() for l in player_ls], story] if x)
         now_self = (f"=== {name.upper()} NOW ===\n" + _data("\n".join(moving))) if moving else ""
-        now = "\n\n".join(x for x in [scene_l.text(), now_self, lore_l.text(), _now_recalled(memory_l)] if x)
+        now = "\n\n".join(x for x in [scene_l.text(), now_self, lore_l.text(), _now_recalled(memory_l),
+                                      time_l.text() if time_l is not None else ""] if x)
         ahead = [{"role": "system", "content": now}] if now else []
     else:
         system = "\n\n".join(x for x in [rules.text()] + [l.text() for l in fixed] if x)

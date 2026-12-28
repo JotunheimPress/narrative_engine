@@ -38,7 +38,7 @@ class PlayerView(ViewBase):
         self.assertEqual(set(v), KEYS)
         self.assertEqual(v["campaign"], {"id": self.cid, "name": service.load(self.t, self.cid).campaign.name})
         self.assertEqual(v["world"], {"name": "Lantern Harbor"})
-        self.assertEqual(v["scene"], {"number": 1, "location": "The pier", "date": "Spring"})
+        self.assertEqual(v["scene"], {"number": 1, "location": "The pier", "date": "Spring", "on": ""})
         for m in v["cast"]:
             self.assertEqual(set(m), {"id", "display_name", "presence", "portrait"})
 
@@ -109,7 +109,7 @@ class Route(ApiBase):
         self.assertEqual(self.c.get(self.base + "/campaigns/nope/player-view").status_code, 404)
 
 
-DONE_KEYS = {"done", "pending", "voice", "text", "segments", "revision", "scene", "location", "date", "cast"}
+DONE_KEYS = {"done", "pending", "voice", "text", "segments", "revision", "scene", "location", "date", "on", "cast"}
 
 
 class PlayerTurn(ApiBase):
@@ -203,7 +203,7 @@ class PlayerTurn(ApiBase):
         self.assertIn("changes", done)
         self.assertEqual([s["member_id"] for s in done["segments"]][-1], self.mara["id"])
         self.assertEqual(set(done), {"done", "pending", "voice", "text", "segments", "tidied", "revision", "present",
-                                     "changes", "scene", "location", "date", "suggestions", "cast", "note", "retake"})
+                                     "changes", "scene", "location", "date", "on", "suggestions", "cast", "note", "retake"})
 
     def test_a_core_ais_voice_is_their_name(self):
         from campaign.files import open_tenant

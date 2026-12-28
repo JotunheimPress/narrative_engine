@@ -100,6 +100,9 @@ def view_for(state: WorldState, viewer: str) -> dict:
     and knowledge rows that aren't their own or revealed to them."""
     data = state.model_dump()
     data.pop("undiscovered_secret_ids", None)
+    data.pop("circles", None)                    # the storyteller's plan (STORY_CIRCLE_PLAN.md D-10)
+    data.pop("timeline_through", None)
+    data.pop("timeline", None)                   # a mark on a coming event gives it away (WORLD_ERAS_PLAN.md D-10)
     old = state.knowledge_version < 1 and viewer == (_first(state) or viewer)   # no player member: the one
     data["knowledge"] = [k.model_dump() for k in state.knowledge
                          if k.character_id == viewer or viewer in k.revealed_to or (old and k.revealed_to_player)]

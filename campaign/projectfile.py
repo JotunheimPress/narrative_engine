@@ -211,6 +211,8 @@ def import_file(tenant: Tenant, contents: Contents, dry_run: bool = False) -> di
                 listed.append({"kind": kind, "id": item.id, "name": _name(item)})
             else:
                 todo.append((kind, item.model_copy(update={"project_id": project})))
+    # A setting before the worlds that build on it (WORLD_ERAS_PLAN.md S-7). Sorting keeps the rest in order.
+    todo.sort(key=lambda x: (list(contents.records).index(x[0]), getattr(x[1], "kind", "") != "setting"))
     players = {p.id for p in cat.players.list()} | {i.id for i in contents.records.get("players", [])}
     todo = [(kind, item.model_copy(update={"default_player_id": ""}))
             if kind == "chat_settings" and item.default_player_id not in players else (kind, item)

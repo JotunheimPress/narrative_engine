@@ -21,6 +21,7 @@ from difflib import SequenceMatcher
 import uuid
 from typing import Dict, Iterable, List, Optional, Tuple
 
+from campaign import calendar
 from campaign.models import (CastMember, PlayerCharacter, RelationshipEdge, Scenario, Template,
                              TierChange, World, WorldState)
 
@@ -663,14 +664,14 @@ def end_core(state: WorldState, why: str, event_id: str = "") -> Optional[str]:
 
 
 def change_scene(state: WorldState, location: Optional[str], date: Optional[str],
-                 present: Optional[Iterable[str]]) -> List[str]:
-    """A new scene: place and/or date, and who is in it (None = nobody but the player).
+                 present: Optional[Iterable[str]], said: str = "", by_hand: bool = False) -> List[str]:
+    """A new scene: place and/or date (`said`, `by_hand`: calendar.tell), and who is in it (None = nobody but the player).
     Ephemerals of the old scene become disposable unless pinned. Returns their ids.
     The core AI was for the scene that ended: they go back to side."""
     if location is not None:
         state.location = " ".join(location.split())[:120]
     if date is not None:
-        state.date = " ".join(date.split())[:80]
+        calendar.tell(state, date, said, by_hand)
     state.scene += 1
     state.scene_turn, state.last_arrival, state.turned_away = 0, -99, {}
     keep = set(present or [])

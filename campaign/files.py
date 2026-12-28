@@ -33,6 +33,7 @@ from typing import Callable, Dict, Generic, Iterable, List, Optional, Type, Type
 
 from pydantic import BaseModel, ValidationError
 
+from campaign import calendar
 from campaign.models import (DEFAULT_PROJECT, Campaign, CampaignMember, Draft, Event, PlayerCharacter, Scenario, Template,
                              World, WorldState)
 from campaign.ports import DRAFT_OPEN, CampaignCopy, CampaignError, Refused, RevisionClash, Tenant, timeline, undone
@@ -322,7 +323,7 @@ class FileCampaignStore:
             return self.commit(campaign.id, first, state, expected_revision=0)
 
     def commit(self, campaign_id: str, events: List[Event], state: WorldState,
-               expected_revision: int) -> WorldState:
+               expected_revision: int, place: Optional[Dict[str, str]] = None) -> WorldState:
         """Store a turn: its events and the state after it, as one new revision."""
         folder = self._folder(campaign_id)
         with _lock(folder):
@@ -339,7 +340,7 @@ class FileCampaignStore:
                 seq += 1
                 stamped.append(ev.model_copy(update={"campaign_id": campaign_id, "seq": seq,
                                                      "revision": revision,
-                                                     "world_time": ev.world_time or state.date}))
+                                                     "world_time": ev.world_time or calendar.when(state)}))
             append_lines(folder / "events.jsonl", [e.model_dump_json() for e in stamped])
             new_state = state.model_copy(update={"campaign_id": campaign_id, "state_revision": revision,
                                                  "updated_at": _now()})
@@ -347,7 +348,8 @@ class FileCampaignStore:
             self._auto_checkpoint(folder, new_state)
             camp = self.load_campaign(campaign_id)
             if camp is not None:
-                camp = camp.model_copy(update={"state_revision": revision, "updated_at": new_state.updated_at})
+                camp = camp.model_copy(update={**(place or {}), "state_revision": revision,
+                                               "updated_at": new_state.updated_at})
                 write_text(folder / "campaign.json", camp.model_dump_json(indent=2))
             return new_state
 

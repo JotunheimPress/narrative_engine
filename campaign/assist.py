@@ -15,7 +15,7 @@ import re
 from collections import OrderedDict
 from typing import List, Optional, Tuple
 
-from campaign import knowledge
+from campaign import calendar, knowledge
 from campaign.export import PLAYER_EVENTS
 from campaign.models import Event, LoreEntry, PlayerCharacter, WorldState
 from campaign.player import about_user
@@ -109,7 +109,7 @@ def player_context(state: WorldState, player: PlayerCharacter, events: List[Even
             if m in state.cast and (state.cast[m].role != "player" or (viewer is not None and m != viewer))]
     parts = [x for x in (about_user(player, "", user),
                          "\n".join(x for x in (f"Place: {state.location}" if state.location else "",
-                                               f"Date: {state.date}" if state.date else "") if x),
+                                               f"Date: {calendar.when(state)}" if calendar.when(state) else "") if x),
                          f"Here with {user}: {', '.join(here)}" if here else f"{user} is alone here.") if x]
     facts = known_facts(lore, state, player, templates, viewer)
     if facts:

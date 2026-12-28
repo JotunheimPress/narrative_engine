@@ -78,7 +78,7 @@ def view(camp, world, state: WorldState, player: Optional[PlayerCharacter], temp
     return {
         "campaign": {"id": camp.id, "name": camp.name},
         "world": {"name": world.name},
-        "scene": {"number": state.scene, "location": state.location, "date": state.date},
+        "scene": {"number": state.scene, "location": state.location, "date": state.date, "on": state.on},
         "cast": cast(state, templates, viewer),
         "me": me(player),
         "knows": knows(lore, state, player, templates, viewer),

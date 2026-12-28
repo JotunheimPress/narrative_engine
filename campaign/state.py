@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 from campaign import cast as cast_mod
-from campaign import knowledge, scene_limits
+from campaign import calendar, knowledge, scene_limits
 from campaign.models import (CharacterKnowledge, LoreEntry, PlayerCharacter, PromotionSuggestion,
                              RelationshipEdge, Template, WorldState)
 
@@ -71,7 +71,7 @@ WHERE_WHEN_TOKENS = 80
 
 def where_when_prompt(state: WorldState, persona: PlayerCharacter, turn_lines: List[str], last_narration: str) -> str:
     name = persona.name or "the player"
-    before = f"Before this turn: {state.location or 'somewhere'}, {state.date or 'some time'}."
+    before = f"Before this turn: {state.location or 'somewhere'}, {calendar.when(state) or 'some time'}."
     earlier = f"The turn before:\n{last_narration.strip()[-1500:]}\n\n" if last_narration.strip() else ""
     return ("You track where and when a story is. " + before + "\n\n" + earlier +
             "This turn:\n" + "\n".join(turn_lines)[-3000:] + "\n\n"
@@ -129,7 +129,7 @@ def build_prompt(state: WorldState, persona: PlayerCharacter, turn_lines: List[s
         "what CHANGED in it, as JSON. Use only names and fact ids from the lists. Leave out "
         "anything that did not clearly happen in this turn.\n\n"
         f"Player character: {user}\n"
-        f"Place now: {state.location or 'unknown'}\nTime now: {state.date or 'unknown'}\n"
+        f"Place now: {state.location or 'unknown'}\nTime now: {calendar.when(state) or 'unknown'}\n"
         f"Characters: {'; '.join(people) or 'none'}\n"
         f"Facts {user} doesn't know yet (id: title): {'; '.join(new_facts) or 'none'}\n"
         f"Facts in play (id: title): {'; '.join(facts) or 'none'}\n\n"
@@ -334,9 +334,11 @@ async def ask_here(model, state: WorldState, persona: PlayerCharacter, turn_line
 def apply(state: WorldState, proposal: Optional[dict], *, persona: PlayerCharacter,
           templates: Dict[str, Template], candidates: List[LoreEntry],
           speakers: List[str], turn_text: str, event_id: str,
-          limits: Optional[scene_limits.TurnLimits] = None, shift: Optional[dict] = None) -> Report:
+          limits: Optional[scene_limits.TurnLimits] = None, shift: Optional[dict] = None,
+          said: str = "") -> Report:
     """Apply what passes the checks to `state` (mutated). Returns what was accepted and
-    what was rejected, with why. `limits` are the turn's scene limits (campaign/scene_limits.py)."""
+    what was rejected, with why. `limits` are the turn's scene limits (campaign/scene_limits.py);
+    `said` is the player's action, which may ask for a long jump in time."""
     r = Report()
     # Minor characters who took no part in this turn fade, whatever the extraction says (Whimsy #125).
     took_part = set(speakers) | set(cast_mod.mentioned(state, turn_text))
@@ -439,12 +441,14 @@ def apply(state: WorldState, proposal: Optional[dict], *, persona: PlayerCharact
         # followed the player everywhere).
         along = [m for m in state.present() if m not in pids and (m in speakers or m in arrived
                                                              or (limits is not None and m in limits.plan_by))]
-        r.disposed = cast_mod.change_scene(state, place, time or None, along)
+        r.disposed = cast_mod.change_scene(state, place, time or None, along, said)
         r.scene_changed = True
         r.accepted.append(f"the scene moved to {place}" + (f" ({time})" if time else ""))
     elif time and time != state.date:
-        state.date = time
-        r.accepted.append(f"time is now {time}")
+        was = calendar.when(state)
+        calendar.tell(state, time, said)
+        if calendar.when(state) != was:
+            r.accepted.append(f"time is now {calendar.when(state)}")
 
     by_id = {e.id: e for e in candidates}
     here = set(state.present()) | set(speakers)

@@ -4,7 +4,7 @@
   Whimsy kept in a card's `extensions.whimsy` are plain fields here. Cards convert at import.
 - **PlayerCharacter**: who the human plays (Whimsy's persona).
 - **World**: rules, narrator guidance and lore shared by campaigns. Canon: a campaign reads it
-  and never writes it.
+  and never writes it. One may be a setting, which other worlds, its eras, build on (campaign/layers.py).
 - **Scenario**: where a campaign in a world starts.
 - **Campaign**: one playthrough of a world (jp-parent #12's session).
 - **CastMember**: someone in a campaign's cast (#12's instance). `template_id` is empty for an
@@ -22,6 +22,8 @@ from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
+
+from campaign import calendar
 
 
 def _uid() -> str:
@@ -305,16 +307,88 @@ class PlayerCharacter(BaseModel):
 # Worlds and scenarios
 # ---------------------------------------------------------------------------
 RELATIONSHIP_MODES = ("qualitative", "numeric")
+WORLD_KINDS = ("world", "setting")
+LEAVES_OUT_MAX = 200
+TIMELINE_MAX = 200
+
+
+class TimelineEvent(BaseModel):
+    """Something that happens in an era on its day, unless the story changes it (campaign/timeline.py)."""
+    id: str = Field(default_factory=lambda: uuid.uuid4().hex[:12])
+    name: str = ""
+    on: str                              # its day (ISO)
+    until: str = ""                      # its last day, when it takes more than one
+    what: str = ""
+    access: List[str] = []               # template ids who know of it before it happens
+    after: str = "public"                # who knows it once it has: LORE_VISIBILITY
+    depends_on: List[str] = []           # events that must go as written for this one to
+    enabled: bool = True
+
+    _days = field_validator("on", "until", mode="before")(classmethod(lambda cls, v: calendar.iso(v)))
+
+    @field_validator("what", mode="before")
+    @classmethod
+    def _what(cls, v: Any) -> str:
+        return _words(v, 600)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _name(cls, v: Any) -> str:
+        return _words(v, 120)
+
+    @field_validator("after", mode="before")
+    @classmethod
+    def _known_after(cls, v: Any) -> str:
+        v = str(v or "public").strip().lower()
+        return v if v in LORE_VISIBILITY else "narrator"      # an unknown label must not widen access
+
+    @model_validator(mode="after")
+    def _in_order(self):
+        if not self.on:
+            raise ValueError("an event needs its day")
+        if self.until and self.until < self.on:
+            raise ValueError("an event can't end before it begins")
+        return self
+
+
+EVENT_MARKS = ("happened", "changed", "prevented")
+
+
+class EventMark(BaseModel):
+    """What became of a timeline event in one campaign."""
+    status: Literal["happened", "changed", "prevented"]
+    note: str = ""                       # how it goes now, or why it didn't
+    on: str = ""                         # the campaign's day when the story settled it, or the event's own
+    seq: int = 0                         # the turn that did
+    by: Literal["date", "story", "player"] = "date"
+
+    @field_validator("note", mode="before")
+    @classmethod
+    def _short(cls, v: Any) -> str:
+        return _words(v, 200)
+
+
+class EventMarkRequest(BaseModel):
+    """`PUT …/timeline/{event_id}`: what became of it. An empty `status` takes the mark away."""
+    status: Literal["", "happened", "changed", "prevented"] = ""
+    note: str = ""
+    revision: Optional[int] = None
 
 
 class World(BaseModel):
-    """A setting shared by campaigns: rules, narrator guidance, lore and a cast."""
+    """Where campaigns are played: rules, narrator guidance, lore and a cast. `kind: "setting"` is one that holds
+    in every era and isn't played in; a world that `builds_on` it is one of its eras (WORLD_ERAS_PLAN.md D-4)."""
     schema_version: int = 1
     id: str = Field(default_factory=_uid)
     project_id: str = DEFAULT_PROJECT
     seed_id: str = ""
+    kind: str = "world"
+    builds_on: str = ""                  # the setting this world is an era of (a world id), or ""
     name: str = "New world"
     description: str = ""
+    starts: str = ""                     # its first and last day (ISO), or "": a world without dates (D-8)
+    ends: str = ""
+    timeline: List[TimelineEvent] = Field(default=[], max_length=TIMELINE_MAX)   # an era's own; none in a setting
     rules: str = ""                      # how the world works (magic, limits, tone)
     narrator_guidance: str = ""          # how to narrate it
     lore: List[LoreEntry] = []
@@ -329,6 +403,14 @@ class World(BaseModel):
     def _known_mode(cls, v: Any) -> str:
         v = str(v or "qualitative").strip().lower()
         return v if v in RELATIONSHIP_MODES else "qualitative"
+
+    _days = field_validator("starts", "ends", mode="before")(classmethod(lambda cls, v: calendar.iso(v)))
+
+    @field_validator("kind", mode="before")
+    @classmethod
+    def _known_kind(cls, v: Any) -> str:
+        v = str(v or "world").strip().lower()
+        return v if v in WORLD_KINDS else "world"
 
 
 OPENING_KINDS = ("narrator", "char", "note_user", "note_ai")
@@ -374,6 +456,19 @@ class PackRequest(BaseModel):
     persona_secrets: bool = False
 
 
+class ScenarioStory(BaseModel):
+    """What a story is about, for the storyteller (STORY_CIRCLE_PLAN.md). `need` is the author's alone: what
+    the player's character would find at the end, which a player finds out by playing."""
+    want: str = ""
+    need: str = ""
+    question: str = ""
+
+    @field_validator("want", "need", "question", mode="before")
+    @classmethod
+    def _short(cls, v: Any) -> str:
+        return _words(v, 300)
+
+
 class Scenario(BaseModel):
     """Where a campaign in a world starts: date, place, who is there, the opening scene."""
     schema_version: int = 1
@@ -386,6 +481,8 @@ class Scenario(BaseModel):
     premise: str = ""
     player_id: str = ""                  # the suggested player character
     start_date: str = ""                 # in-world date, free text
+    starts_on: str = ""                  # its day (ISO), in a world with dates; "" is the day the world starts
+    timeline: List[TimelineEvent] = Field(default=[], max_length=TIMELINE_MAX)   # this story's, beside the world's
     start_location: str = ""
     cast: List[str] = []                 # template ids present at the start
     # Template ids of everyone in this storyline: the cast at the start and anyone else who belongs to it,
@@ -394,15 +491,26 @@ class Scenario(BaseModel):
     members: List[str] = []
     people: List[Person] = []            # people in this story without a template
     lore: List[LoreEntry] = []           # lore of this story only, beside the world's
+    rules: str = ""                      # this story's own, after the world's
+    narrator_guidance: str = ""
+    leaves_out: List[str] = []           # what of its world this story does without: ids of cast, lore and events (D-7)
     opening: List[OpeningLine] = []
     initial_state: Dict[str, Any] = {}   # WorldState fields to start from (checked at campaign start)
     scene_beats: List[Dict[str, Any]] = []   # its own scene buttons (scene_limits.clean_beats; Whimsy #58)
+    story: ScenarioStory = Field(default_factory=ScenarioStory)
     pack: Optional[PackOffer] = None     # made into an adventure pack (kept by a PUT that leaves it out)
     extra: Dict[str, Any] = {}
     created_at: str = Field(default_factory=_now)
     updated_at: str = Field(default_factory=_now)
 
     _people = field_validator("people", mode="before")(classmethod(lambda cls, v: _people(v)))
+    _day = field_validator("starts_on", mode="before")(classmethod(lambda cls, v: calendar.iso(v)))
+
+    @field_validator("leaves_out", mode="before")
+    @classmethod
+    def _left_out(cls, v: Any) -> List[str]:
+        ids = [str(x).strip()[:80] for x in (v if isinstance(v, list) else [])]
+        return list(dict.fromkeys(x for x in ids if x))[:LEAVES_OUT_MAX]
 
     @field_validator("scene_beats", mode="before")
     @classmethod
@@ -426,6 +534,10 @@ CAMPAIGN_STATUSES = ("active", "paused", "finished", "archived")
 CAMPAIGN_LENGTHS = ("", "short", "paragraph", "two", "passage")
 
 
+# The storyteller: off, planned and moved by the engine and never shown, or run by a GM.
+STORY_MODES = ("off", "hidden", "gm")
+
+
 class CampaignOptions(BaseModel):
     """How a campaign's turns are written (Whimsy #58). `reply_length` "" keeps each voice's own
     length; `guard` False skips the judging call that removes sentences written for the player's
@@ -436,6 +548,19 @@ class CampaignOptions(BaseModel):
     reply_length: str = ""
     guard: bool = True
     addressed_voice: bool = True
+    story: str = "off"                   # the storyteller: STORY_MODES (STORY_CIRCLE_PLAN.md D-9)
+    story_want: str = ""                 # what the player says their character wants
+
+    @field_validator("story", mode="before")
+    @classmethod
+    def _known_story(cls, v: Any) -> str:
+        v = str(v or "").strip().lower()
+        return v if v in STORY_MODES else "off"
+
+    @field_validator("story_want", mode="before")
+    @classmethod
+    def _want(cls, v: Any) -> str:
+        return _words(v, 300)
 
     @field_validator("reply_length", mode="before")
     @classmethod
@@ -623,12 +748,62 @@ class CatchUp(BaseModel):
     at: str = Field(default_factory=_now)
 
 
+CIRCLE_KINDS = ("main", "episode", "quest")
+CIRCLE_STATUSES = ("proposed", "active", "held", "complete", "faded")
+CIRCLE_BEATS = 8
+
+
+class StoryBeat(BaseModel):
+    """One of a circle's eight beats. `intent` is the plan; `told` what the story made of it."""
+    n: int = Field(ge=1, le=CIRCLE_BEATS)
+    intent: str = ""
+    status: Literal["ahead", "now", "landed"] = "ahead"
+    told: str = ""
+    evidence_seq: int = 0                # the turn it landed in
+    on: str = ""                         # the in-world date it landed
+    event_id: str = ""                   # the era event it is tied to
+    revealed: bool = False               # a player may see `told`
+
+
+class StoryCircle(BaseModel):
+    """A story circle (STORY_CIRCLE_PLAN.md): You, Need, Go, Search, Find, Take, Return, Change. What it plans is
+    never a player's to see: every view of a state leaves `circles` out (knowledge.view_for, service.debug)."""
+    id: str = Field(default_factory=lambda: uuid.uuid4().hex[:12])
+    kind: str = "main"
+    title: str = ""
+    owner: str = ""                      # the member whose want and need it is, or "party"
+    players: List[str] = []              # the player members it is for; [] = all
+    want: str = ""
+    need: str = ""
+    beats: List[StoryBeat] = Field(default_factory=lambda: [StoryBeat(n=n) for n in range(1, CIRCLE_BEATS + 1)])
+    current: int = Field(1, ge=1, le=CIRCLE_BEATS)
+    status: str = "active"
+    parent: str = ""                     # the main circle's id, for one inside it
+    opened_seq: int = 0
+    beat_seq: int = 0                    # the last event when the present beat began: its patience counts from here
+    judged_seq: int = 0                  # the last event a check has read
+    came_seq: int = 0                    # the last event when the day of the present beat's era event was found to have come
+    closed_seq: int = 0                  # the last event when it was completed or faded
+    diverged: int = 0                    # checks in a row that found the story elsewhere
+    by: Literal["engine", "gm"] = "engine"
+
+    _kind = field_validator("kind", mode="before")(_one_of(CIRCLE_KINDS, "main"))
+    _status = field_validator("status", mode="before")(_one_of(CIRCLE_STATUSES, "active"))
+
+    @model_validator(mode="after")
+    def _eight(self) -> "StoryCircle":
+        if [b.n for b in self.beats] != list(range(1, CIRCLE_BEATS + 1)):
+            raise ValueError(f"a circle has beats 1 to {CIRCLE_BEATS}, in order")
+        return self
+
+
 class WorldState(BaseModel):
     """A campaign's mutable state at one revision."""
     schema_version: int = 1
     campaign_id: str = ""
     state_revision: int = 0
-    date: str = ""                       # in-world date/time, free text
+    date: str = ""                       # in-world date/time, free text; with `on`, only the time of day
+    on: str = ""                         # the day (ISO) in a world with dates (campaign/calendar.py), or ""
     location: str = ""
     scene: int = 1                       # counts scene changes; ephemerals belong to one
     scene_turn: int = 0                  # turns played in this scene (campaign/scene_limits.py)
@@ -654,7 +829,18 @@ class WorldState(BaseModel):
     scene_records: List[SceneRecord] = []   # finished scenes, oldest first (Whimsy #99)
     catch_up: Dict[str, CatchUp] = {}    # member id -> since they last spoke (Whimsy #101)
     notes_through: Dict[str, int] = {}   # member id -> last event seq their notes cover (Whimsy #100)
+    circles: List[StoryCircle] = []      # the storyteller's, hidden from every view (STORY_CIRCLE_PLAN.md)
+    timeline: Dict[str, EventMark] = {}  # timeline event id -> what became of it (campaign/timeline.py)
+    timeline_through: int = 0            # the last scene (its through_seq) looked at for what it changes of the timeline
     updated_at: str = Field(default_factory=_now)
+
+    @field_validator("on", mode="before")
+    @classmethod
+    def _day(cls, v: Any) -> str:
+        try:
+            return calendar.iso(v)
+        except ValueError:                   # a hand-written starting state: no day rather than no campaign
+            return ""
 
     def present(self, include_nearby: bool = False) -> List[str]:
         """Member ids in the scene, in cast order; archived and disposable ones never."""
@@ -813,6 +999,8 @@ class CampaignOptionsRequest(BaseModel):
     reply_length: Optional[str] = None
     guard: Optional[bool] = None
     addressed_voice: Optional[bool] = None
+    story: Optional[Literal["off", "hidden", "gm"]] = None
+    story_want: Optional[str] = None
 
 
 class WriteRequest(BaseModel):
@@ -869,6 +1057,16 @@ class RollbackRequest(BaseModel):
     expected_revision: Optional[int] = None
 
 
+class MoveRequest(BaseModel):
+    """POST …/campaigns/{id}/move (WORLD_ERAS_PLAN.md S-8): play on in another world, or another story of this one."""
+    world_id: str
+    scenario_id: str = ""                # a story of that world; "" plays in it without one
+    on: str = ""                         # the day it is there; "" keeps the campaign's, if that world has it
+    dry_run: bool = False
+    force: bool = False                  # move even if something they know isn't there
+    revision: Optional[int] = None
+
+
 class CampaignPlayerAdd(BaseModel):
     """POST …/campaigns/{id}/players: a player character joins the campaign, present in the scene."""
     player_id: str
@@ -903,5 +1101,6 @@ class SceneChange(BaseModel):
     """A new scene: place and/or date (None keeps them) and who is in it."""
     location: Optional[str] = None
     date: Optional[str] = None
+    on: Optional[str] = None             # the day (ISO); a day `date` names is read too
     present: List[str] = []
     revision: Optional[int] = None
