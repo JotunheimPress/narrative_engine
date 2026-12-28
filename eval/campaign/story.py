@@ -10,6 +10,7 @@
 sees only what a player does), or with `--moves file.json` the moves of an earlier run. Each turn's story, the
 pressure it was under, what landed, and the time to its first word.
 `judge`: the cases of story_cases.json, each `--count` times: is a beat said to have landed only when it has?
+`blind`: after a play with each of `--story off` and `hidden`, their turns as two unnamed files, A and B, to be read.
 `plan`: main circles for two campaigns, to be read by hand: does each want pull against its need?
 Results go to eval/campaign/results/story-<what>-<time>.md (git-ignored).
 """
@@ -19,6 +20,7 @@ import argparse
 import asyncio
 import json
 import os
+import random
 import sys
 import tempfile
 import time
@@ -130,7 +132,7 @@ async def play(model, which: str, count: int, mode: str, moves: list) -> str:
     tenant, cid = fresh(which)
     service.set_options(tenant, cid, CampaignOptionsRequest(story=mode))
     jobs, window = MemoryJobs(), min(await model.context_limit() or 16384, 16384)
-    out, said, first_words, tidied, seen = [], [], [], 0, 0
+    out, said, first_words, tidied, seen, log_ = [], [], [], 0, 0, []
     for n in range(1, count + 1):
         if n <= len(moves):
             move = moves[n - 1]
@@ -152,6 +154,8 @@ async def play(model, which: str, count: int, mode: str, moves: list) -> str:
             done = ev if "done" in ev or "error" in ev else done
         first_words.append(first)
         tidied += bool(done.get("tidied"))
+        log_.append({"move": move, "text": done.get("text") or done.get("error") or "", "first": round(first, 1),
+                     "tidied": bool(done.get("tidied"))})
         await asyncio.gather(*jobs.tasks)                    # a person reads for about as long as the job takes
         log = [e.payload for e in tenant.campaigns.read_events(cid) if e.type in ("story_planned", "story_beat")]
         news, seen = log[seen:], len(log)
@@ -167,18 +171,34 @@ async def play(model, which: str, count: int, mode: str, moves: list) -> str:
     path = ROOT / "eval/campaign/results" / f"story-moves-{which}-{mode}.json"
     path.parent.mkdir(exist_ok=True)
     path.write_text(json.dumps(said, indent=1), encoding="utf-8")
+    path.with_name(f"story-turns-{which}-{mode}.json").write_text(json.dumps(log_, indent=1), encoding="utf-8")
     return "\n".join(out)
+
+
+def blind(which: str, count: int) -> str:
+    """The plays with and without the storyteller, side by side and unnamed (S-8). Which is which goes in a file."""
+    folder, modes = ROOT / "eval/campaign/results", ["off", "hidden"]
+    random.shuffle(modes)
+    for name, mode in zip("AB", modes):
+        log = json.loads((folder / f"story-turns-{which}-{mode}.json").read_text())[:count]
+        (folder / f"story-blind-{name}.md").write_text(f"# Story {name}\n\n" + "\n\n".join(
+            f"## {i}\n\n> {x['move']}\n\n{x['text']}" for i, x in enumerate(log, 1)) + "\n", encoding="utf-8")
+    (folder / "story-blind-key.json").write_text(json.dumps(dict(zip("AB", modes))), encoding="utf-8")
+    return "story-blind-A.md, story-blind-B.md"
 
 
 async def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["plan", "judge", "play"])
+    ap.add_argument("what", choices=["plan", "judge", "play", "blind"])
     ap.add_argument("--count", type=int, default=5)
     ap.add_argument("--world", choices=list(WORLDS), default="academy")
     ap.add_argument("--turns", type=int, default=40)
     ap.add_argument("--story", choices=["off", "hidden"], default="hidden")
     ap.add_argument("--moves", type=Path)
     a = ap.parse_args()
+    if a.what == "blind":
+        print(blind(a.world, a.turns))
+        return
     model = KoboldClient(os.environ.get("KOBOLD_URL", "http://127.0.0.1:5001"))
     if a.what == "play":
         moves = json.loads(a.moves.read_text()) if a.moves else []

@@ -61,11 +61,6 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
 
 - **Q-1:** In MythWarden, may the storyteller suggest that a beat has landed, for the GM to confirm, or does the GM
   mark every beat? The owner's. S-9 builds the suggestion and leaves it off by default.
-- **Q-2: How long is an episode?** (the owner's; S-5 and S-8 wait for it) The third 40-turn run, 2026-12-27: one
-  episode, none on top of another, opened at turn 7 and on beat 6 of 8 at turn 40, so about 6 turns a beat. S-5 asks for
-  one completed within 40. Either the check gets 60 turns, or something is pushed on more often than every fifth turn.
-- **Q-3: Which moves does S-8's comparison use?** (the owner's; S-8 waits for it) The same 40 moves were written for the
-  story with the storyteller, and name people and things the other one never had, which makes `off` read worse than it is.
 
 ## Steps
 
@@ -133,7 +128,7 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
   loose thread in the last 3 scene records, or an event due within 14 days. Its owner is a character with their own
   want and need; the player does the going, as in rhapsode. The same owner isn't used twice running. One untouched for
   12 turns fades, and its consequence is a line for the narrator. A finished episode is evidence for the main beat.
-- Check: tests for each source, the limits and fading. Then 40 live turns on a throwaway campaign: at least one
+- Check: tests for each source, the limits and fading. Then 60 live turns on a throwaway campaign: at least one
   episode completes, and none opens on top of another.
 - Needs: S-4
 - Ticket: #50
@@ -166,8 +161,9 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
 
 ### [ ] S-8: tried in play, then live for Whimsy
 - **Changes a running service: ask first.** Whimsy's S-1 and S-2 go live with it.
-- Work: `eval/campaign/story.py` (new) plays the same 40 player turns with the story `off` and `hidden`, on an invented
-  campaign. The owner reads both without being told which is which, then plays on a branch of a real playthrough.
+- Work: `eval/campaign/story.py` plays 40 turns with the story `off` and 40 with it `hidden`, on an invented campaign,
+  from the same first scene and with each player's moves written for their own story (D-26). The owner reads both without
+  being told which is which, then plays on a branch of a real playthrough.
 - Check: the owner prefers `hidden`; the player's character is written for no more often than with `off`; the reply's
   first word comes no more than 1 s later. Undo: set the option to `off`, or run the rollback image.
 - Needs: S-5, S-7 (S-6 may follow later)
@@ -242,3 +238,7 @@ are built on what the proof of concept taught.
   last in the prompt and names the beat. Pushed beats that happened in that very turn, on the live model: 2 of 6
   before, 12 of 12 after. Cost if wrong: now and then a character is voiced by the narrator. (S-3)
 - **D-24: An episode's first beat may be found in the 6 turns before it,** since it says how things already are. (S-5)
+- **D-25: An episode takes about 50 turns, and something is brought on every fifth turn at the most.** The owner's,
+  2026-12-28: S-5's check gets 60 turns, not 40, since a faster pace leaves the player less room. (S-5)
+- **D-26: S-8's two plays each have their own moves.** The owner's, 2026-12-28: moves written for one story name people
+  and things the other never had. It is judged on how each reads, not turn by turn. (S-8)
