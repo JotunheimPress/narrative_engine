@@ -426,8 +426,8 @@ class HubItemRequest(BaseModel):
     """What its author says about an item for a content hub (campaign/hub_out.py)."""
     by: str                              # a name they chose, never taken from an account
     basis: Literal["original", "fan work", "licensed"]
-    licence: str
     rating: Literal["everyone", "teen", "mature"]
+    licence: str = ""                    # in words, if they name one
     about: str = ""
     notes: str = ""                      # what changed in this version
     suggests: List[HubSuggestion] = Field(default=[], max_length=20)

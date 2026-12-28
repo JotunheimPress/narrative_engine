@@ -22,7 +22,7 @@ COPY --from=muninn-git /src /
 #   podman build --build-context bifrost-src=../bifrost .
 FROM python:3.12-slim AS bifrost-git
 ARG BIFROST_REPO=https://github.com/JotunheimPress/bifrost.git
-ARG BIFROST_REF=0bc8b2f866023b2e5279969f4993c1705b3f9198
+ARG BIFROST_REF=ae7d4b2ca8559a0bf833b623c363e605c5c36f8e
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 RUN git clone --filter=blob:none "$BIFROST_REPO" /src \
