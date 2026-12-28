@@ -128,7 +128,7 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
 - Ticket: #39
 - Done 2026-12-28: `campaign/tests/test_timeline.py` → 12 passed; `test_secrecy.py` plants a coming event, a hidden past one and a mark, and finds them in no player route.
 
-### [ ] S-5: turns know today, what has happened, and what is coming
+### [x] S-5: turns know today, what has happened, and what is coming
 - Files: `campaign/narrator.py`, `campaign/knowledge.py`, `campaign/recall.py`, `campaign/tests/test_timeline.py`.
 - Interfaces: a `timeline` layer in `compile_turn`; in `compile_core`, only what that character knows.
 - Values: the narrator gets today's events, up to 3 due in the next 14 days (marked as theirs alone, to foreshadow and
@@ -139,6 +139,7 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
   a character who knows the future.
 - Needs: S-4
 - Ticket: #40
+- Done 2026-12-28: `campaign/tests/test_timeline.py` → 19 passed; 20 live turns aboard a famous ship two days and one day before she sinks, ten of them the narrator's own, with moves that fish for it → nobody knew.
 
 ### [ ] S-6: the story can change what is coming
 - Files: `campaign/timeline.py`, `campaign/jobs.py`, `campaign/tests/test_timeline.py`.
@@ -224,3 +225,9 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
   coming one may be marked. A player with a GM reads the timeline and asks the GM. (S-4)
 - **D-17: An event that has passed is read as a lore entry with its own id,** so `after`, `access` and discoveries follow
   the rules of lore and nothing new decides who knows what. An event on its own day hasn't passed yet. (S-4)
+- **D-18: On its own day an event is known only to those in its `access`,** and to the narrator, who may let it happen.
+  What everyone knows tomorrow may be a surprise tonight. (S-5)
+- **D-19: An event that has passed is also found by meaning, like a lore entry without keys,** so one from longer ago than
+  30 days still comes up when a turn is about it. A prevented one is no fact, and only the narrator hears of it. (S-5)
+- **D-20: Debug and preview hide what is coming,** as they hide the storyteller's plan, since Whimsy's player opens
+  them. (S-5)

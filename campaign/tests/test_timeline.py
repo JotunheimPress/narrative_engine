@@ -9,7 +9,7 @@ import unittest
 
 from pydantic import ValidationError
 
-from campaign import layers, service, timeline
+from campaign import layers, narrator, service, timeline
 from campaign.models import (CharacterKnowledge, Event, EventMark, EventMarkRequest, Scenario, SceneChange, TimelineEvent,
                              World, WorldState)
 from campaign.ports import NotFound, Refused
@@ -133,6 +133,89 @@ class Played(TurnsBase):
                   World(starts="1994-10-04", ends="1994-10-01")):
             with self.assertRaises(Refused):
                 layers.check(self.t, w)
+
+
+class Prompts(TurnsBase):
+    COMING = [ev("ball", "1994-10-10", "BALL-9c1 opens."), ev("raid", "1994-10-08", "RAID-9c1 comes.", access=["MARA"]),
+              ev("late", "1994-12-24", "LATE-9c1 comes.")]
+    PAST = [ev("flood", "1994-10-01", "FLOOD-9c1 rose."), ev("theft", "1994-10-02", "THEFT-9c1 was done.", after="restricted",
+                                                              access=["MARA"]),
+            ev("old", "1994-05-01", "OLD-9c1 was built.")]
+    TODAY = [ev("market", "1994-10-03", "MARKET-9c1 is on.", until="1994-10-05")]
+
+    def setUp(self):
+        super().setUp()
+        events = [e.model_copy(update={"access": [self.mara.id for _ in e.access]}) for e in self.COMING + self.PAST + self.TODAY]
+        self.t.catalog.worlds.save(self.world.model_copy(update={"starts": "1994-10-04", "timeline": events}))
+        self.cid = service.start(self.t, self.world.id, self.player.id, self.sc.id).campaign.id
+
+    def prompt(self, member="", cid=None):
+        p = service.load(self.t, cid or self.cid)
+        scene = service.scene_for(p, self.t, "I look around.")
+        c = narrator.compile_core(scene, p.state.cast[member], 16384) if member else narrator.compile_turn(scene, 16384)
+        return "\n".join(m["content"] for m in c.messages), c
+
+    def test_the_narrator_gets_what_is_near(self):
+        text, c = self.prompt()
+        for x in ("MARKET-9c1", "FLOOD-9c1", "THEFT-9c1", "in 4 days, Raid: RAID-9c1", "in 6 days, Ball: BALL-9c1", timeline.NO_FUTURE):
+            self.assertIn(x, text)
+        self.assertNotIn("LATE-9c1", text)
+        self.assertIn("RAID-9c1 comes. (Known to Mara Vell.)", text)
+        self.assertEqual(text.count("FLOOD-9c1"), 1)                       # not in the notes as well
+        self.assertLessEqual(len(next(m for m in [timeline.layer(timeline.shown(
+            service.load(self.t, self.cid).world.timeline, service.load(self.t, self.cid).state, {}))])), timeline.LAYER_CHARS)
+
+    def test_a_character_gets_only_what_they_know(self):
+        mara, _ = self.prompt(self.mara.id)
+        for x in ("RAID-9c1", "THEFT-9c1", "FLOOD-9c1", timeline.NO_FUTURE):
+            self.assertIn(x, mara)
+        for x in ("BALL-9c1", "MARKET-9c1", "LATE-9c1"):
+            self.assertNotIn(x, mara)
+        tom, _ = self.prompt(self.tom.id)
+        self.assertIn("FLOOD-9c1", tom)
+        for x in ("RAID-9c1", "THEFT-9c1", "BALL-9c1", "LATE-9c1"):
+            self.assertNotIn(x, tom)
+
+    def test_a_changed_event_is_given_as_it_went_and_a_prevented_one_not_to_characters(self):
+        for i, status, note in (("flood", "changed", "The dam held."), ("raid", "prevented", "They were warned.")):
+            service.mark_event(self.t, self.cid, i, EventMarkRequest(status=status, note=note), secrets=True)
+        text, _ = self.prompt()
+        self.assertNotIn("FLOOD-9c1", text)
+        self.assertIn("The dam held.", text)
+        self.assertIn("It didn't happen. They were warned.", text)
+        self.assertNotIn("They were warned.", self.prompt(self.mara.id)[0])
+
+    def test_an_old_event_is_a_fact_found_by_meaning(self):
+        p = service.load(self.t, self.cid)
+        scene = service.scene_for(p, self.t, "I look around.")
+        old = next(e for e in narrator.all_lore(scene) if e.id == "old")
+        self.assertEqual((old.keys, old.constant, old.visibility), ([], False, "public"))
+        scene.found_lore = ["old"]
+        self.assertIn("OLD-9c1", json.dumps(narrator.compile_turn(scene, 16384).messages))
+        self.assertNotIn("ball", [e.id for e in narrator.all_lore(scene)])
+
+    def test_debug_and_preview_do_not_give_away_what_is_coming(self):
+        self.model.tokens = ["The gulls go quiet."]
+        self.turn("I look at the sea.")
+        self.assertIn("BALL-9c1", json.dumps(self.model.prompts, default=str))
+        for out in (service.debug(self.t, self.cid), service.preview(self.t, self.cid, "I look up.")):
+            text = json.dumps(out, default=str)
+            self.assertNotIn("BALL-9c1", text)
+            self.assertIn(service.COMING_HIDDEN, text)
+
+    def test_a_full_timeline_stays_short(self):
+        many = [ev(f"e{i}", f"1994-10-{i + 1:02d}", "word " * 110) for i in range(14)]
+        st = service.load(self.t, self.cid).state
+        got = timeline.shown(many, st, {})
+        self.assertLessEqual(len(timeline.layer(got)), timeline.LAYER_CHARS)
+        self.assertTrue(got.today)
+
+    def test_a_world_without_dates_has_no_layer(self):
+        self.t.catalog.worlds.save(self.world)
+        cid = service.start(self.t, self.world.id, self.player.id, self.sc.id).campaign.id
+        text, c = self.prompt(cid=cid)
+        self.assertNotIn("timeline", [l["name"] for l in c.layers])
+        self.assertNotIn(timeline.NO_FUTURE, text)
 
 
 if __name__ == "__main__":

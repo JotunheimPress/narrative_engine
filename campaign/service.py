@@ -627,15 +627,17 @@ def scene_for(p: Parts, tenant: Tenant, input_text: str, direction: str = "",
 
 
 STORY_HIDDEN = "(the storyteller's, kept hidden)"
+COMING_HIDDEN = "(what is to come, kept hidden)"
 
 
 def _without_story(c: narrator.Compiled, scene: narrator.CampaignScene, p: Parts) -> narrator.Compiled:
-    """A prompt as a debug view may show it: a hidden story's layer is only named (STORY_CIRCLE_PLAN.md D-10)."""
+    """A prompt as a debug view may show it: a hidden story's layer is only named (STORY_CIRCLE_PLAN.md D-10),
+    and so is what the timeline has still to bring."""
     if p.campaign.options.story != "gm":
-        for text in (x for x in (scene.story, scene.story_now) if x):
+        for text, name in ((scene.story, STORY_HIDDEN), (scene.story_now, STORY_HIDDEN), (scene.coming, COMING_HIDDEN)):
             text = narrator._data(text)
-            for m in c.messages:
-                m["content"] = m["content"].replace(text, STORY_HIDDEN)
+            for m in c.messages if text else []:
+                m["content"] = m["content"].replace(text, name)
     return c
 
 
