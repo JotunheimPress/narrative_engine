@@ -50,7 +50,7 @@ NOT_PLAYER = frozenset({
     "replace_scenario", "replace_template", "replace_world", "restore_summary", "rollback_campaign",
     "set_campaign_member", "set_campaign_options", "set_chat_memory", "set_pairing_context", "set_pairing_default", "set_pairing_memory",
     "set_scenario_pack", "settle_drift", "sweep_chat", "swipe_chat", "template_npc", "templates_source",
-    "truncate_chat", "unmark_scenario_pack",
+    "template_hub_item", "truncate_chat", "unmark_scenario_pack", "world_hub_item",
 })
 
 
@@ -77,7 +77,8 @@ _RULE_OPS = {
                        "create_player", "replace_player", "delete_player", "create_world", "replace_world",
                        "delete_world", "create_scenario", "replace_scenario", "delete_scenario", "import_seed_pack",
                        "import_adventure", "set_scenario_pack", "unmark_scenario_pack", "delete_adventure_import",
-                       "import_project", "import_world_info", "import_template", "import_players"},
+                       "import_project", "import_world_info", "import_template", "import_players",
+                       "world_hub_item", "template_hub_item"},
     "create": {"create_campaign", "import_whimsy_cast"},
     "campaigns": {"list_campaigns"},
     "gm": {"list_campaign_members", "set_campaign_member", "remove_campaign_member", "add_campaign_player", "remove_campaign_player", "get_campaign", "delete_campaign", "debug_campaign",

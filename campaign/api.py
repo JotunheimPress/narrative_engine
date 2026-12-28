@@ -46,7 +46,8 @@ from starlette.background import BackgroundTask
 from campaign import layers, narrator, service
 from campaign.jobs import MemoryJobs
 from campaign.adventure import KEY as PACK_TAG
-from campaign.models import (AssistRequest, WriteRequest, BranchRequest, CampaignCreate, CampaignPlayerAdd, MemberPut, CastChange, CheckpointRequest, DraftApproval, DriftRequest, EventMarkRequest, GmNarration, MoveRequest, PlayerCharacter,
+from campaign.hub_out import KEY as HUB_TAG
+from campaign.models import (AssistRequest, WriteRequest, BranchRequest, CampaignCreate, CampaignPlayerAdd, MemberPut, CastChange, CheckpointRequest, DraftApproval, DriftRequest, EventMarkRequest, GmNarration, HubItemRequest, MoveRequest, PlayerCharacter,
                              PackRequest, RebuildRequest, RollbackRequest, CampaignOptionsRequest, Scenario, SummaryRestoreRequest, SceneChange, Template, TurnAction, TurnRequest, World)
 from campaign.ports import (DRAFT_OPEN, CampaignError, Model, NoPlayer, NotFound, Refused, RevisionClash, StoreUnavailable,
                             SummaryMoved, Tenant)
@@ -293,6 +294,7 @@ def build_router(deps: CampaignDeps) -> APIRouter:
                        keep: tuple = (), newer: tuple = (), check=None) -> None:
         """`keep`: fields only their own routes change (a scenario's `pack`, through …/pack): a POST can't set
         them and a PUT leaves them as they are. A PUT also keeps an item's import tag (`extra["adventure_pack"]`),
+        and its hub mark (`extra["hub"]`, content hub D-6),
         so an editor that doesn't send `extra` back can't take an item out of its adventure pack. `newer`: fields
         a PUT keeps when it doesn't send them, since a client from before they existed can't know it drops them.
         `check(tenant, item)` refuses an item that can't be saved as it is."""
@@ -321,8 +323,9 @@ def build_router(deps: CampaignDeps) -> APIRouter:
         async def replace_item(project_id: str, item_id: str, body: cls):   # type: ignore[valid-type]
             old = get_or_404(project_id, item_id)
             kept = {k: getattr(old, k) for k in (*keep, *(n for n in newer if n not in body.model_fields_set))}
-            if PACK_TAG in (old.extra or {}):
-                kept["extra"] = {**(body.extra or {}), PACK_TAG: old.extra[PACK_TAG]}
+            tags = {k: old.extra[k] for k in (PACK_TAG, HUB_TAG) if k in (old.extra or {})}
+            if tags:
+                kept["extra"] = {**(body.extra or {}), **tags}
             item = cls.model_validate({**body.model_dump(exclude={"created_at"}), **kept, "id": item_id,
                                        "project_id": project_id, "created_at": old.created_at,
                                        "updated_at": service.now()})
@@ -789,6 +792,30 @@ def build_router(deps: CampaignDeps) -> APIRouter:
         data, manifest = adventure.export_scenario(t, scenario_id, player, player_secrets)
         return Response(data, media_type="application/zip", headers={
             "Content-Disposition": f'attachment; filename="{adventure.filename(manifest)}"'})
+
+    # --- content hubs (jp-parent docs/spec-content-hub.md) ------------------------
+    async def hub_item(project_id: str, collection: str, item_id: str, body: HubItemRequest, preview: bool):
+        from campaign import hub_out
+        t = deps.tenant(project_id)
+        if preview:
+            return await asyncio.to_thread(hub_out.preview, t, collection, item_id, body)
+        data, m = await asyncio.to_thread(hub_out.publish, t, collection, item_id, body)
+        return Response(data, media_type="application/zip", headers={
+            "Content-Disposition": f'attachment; filename="{m.id}-{m.version}.zip"'})
+
+    hub_file = {200: {"content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}},
+                      "description": "a `jp_hub_item` file; with `preview`, JSON"}}
+
+    @r.post("/worlds/{world_id}/hub-item", operation_id="world_hub_item", responses=hub_file)
+    async def world_hub_item(project_id: str, world_id: str, body: HubItemRequest, preview: bool = False):
+        """The world or setting as a content hub item: its next version. It goes nowhere from here. `preview`: every
+        text that would go out (`texts`) and what stays behind (`left_out`), with nothing saved."""
+        return await hub_item(project_id, "worlds", world_id, body, preview)
+
+    @r.post("/templates/{template_id}/hub-item", operation_id="template_hub_item", responses=hub_file)
+    async def template_hub_item(project_id: str, template_id: str, body: HubItemRequest, preview: bool = False):
+        """The character as a content hub item, with their portrait, their own lore and their secrets; as for a world."""
+        return await hub_item(project_id, "templates", template_id, body, preview)
 
     @r.put("/scenarios/{scenario_id}/pack", operation_id="set_scenario_pack")
     async def set_scenario_pack(project_id: str, scenario_id: str, body: PackRequest):

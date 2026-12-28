@@ -818,6 +818,10 @@ modes and touches neither.
     npc_maker itself (Whimsy's portraits); a moved template's NPC has another id; null when local.
   - Tests use a stand-in, never a running npc_maker (`campaign/tests/npcmaker_stub.py`);
     `campaign/tests/test_on_npcmaker.py` reruns the campaign, chat and pack suites with every project on it.
+- **Content hub items** (jp-parent `docs/spec-content-hub.md`; the file format is `bifrost.hub`): `campaign/hub_out.py`
+  writes a world, a setting or a template as a file for a hub (`POST …/worlds|templates/{id}/hub-item`, `?preview=true` for
+  every text that would go out). Card fields and settings are an allowlist, and a new `World`,
+  `Template`, `LoreEntry` or `TimelineEvent` field fails `test_hub_out` until someone says whether it may go out. `extra.hub` is kept by a PUT, like the adventure pack tag.
 - **Imports** (phase 5b): `campaign/convert.py` (cards, NPC seeds, persona files),
   `campaign/worldinfo.py` (SillyTavern World Info both ways), `campaign/seedpack.py` (seed
   packs: `python -m campaign.seedpack PACK` (into `DATABASE_URL`), or a zip to

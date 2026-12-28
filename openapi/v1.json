@@ -832,6 +832,100 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HubItemRequest": {
+        "description": "What its author says about an item for a content hub (campaign/hub_out.py).",
+        "properties": {
+          "about": {
+            "default": "",
+            "title": "About",
+            "type": "string"
+          },
+          "basis": {
+            "enum": [
+              "original",
+              "fan work",
+              "licensed"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "by": {
+            "title": "By",
+            "type": "string"
+          },
+          "licence": {
+            "title": "Licence",
+            "type": "string"
+          },
+          "notes": {
+            "default": "",
+            "title": "Notes",
+            "type": "string"
+          },
+          "rating": {
+            "enum": [
+              "everyone",
+              "teen",
+              "mature"
+            ],
+            "title": "Rating",
+            "type": "string"
+          },
+          "suggests": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/HubSuggestion"
+            },
+            "maxItems": 20,
+            "title": "Suggests",
+            "type": "array"
+          }
+        },
+        "required": [
+          "by",
+          "basis",
+          "licence",
+          "rating"
+        ],
+        "title": "HubItemRequest",
+        "type": "object"
+      },
+      "HubSuggestion": {
+        "description": "Something that goes well with an item: its `id` is a hub id, or a world's or template's of this project.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "setting",
+              "era",
+              "character",
+              "style",
+              "pack"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
+          "why": {
+            "default": "",
+            "title": "Why",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "HubSuggestion",
+        "type": "object"
+      },
       "LoreEntry": {
         "description": "A world-info entry: injected when a key matches the recent story (or always, `constant`).\n\n`visibility` is only the default; who knows it is decided by knowledge records\n(campaign/knowledge.py).",
         "properties": {
@@ -8015,6 +8109,82 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/templates/{template_id}/hub-item": {
+      "post": {
+        "description": "The character as a content hub item, with their portrait, their own lore and their secrets; as for a world.",
+        "operationId": "template_hub_item",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "template_id",
+            "required": true,
+            "schema": {
+              "title": "Template Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "preview",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Preview",
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HubItemRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "application/zip": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "a `jp_hub_item` file; with `preview`, JSON"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Template Hub Item",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/worlds": {
       "get": {
         "operationId": "list_world",
@@ -8281,6 +8451,82 @@
           }
         },
         "summary": "Replace World",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/worlds/{world_id}/hub-item": {
+      "post": {
+        "description": "The world or setting as a content hub item: its next version. It goes nowhere from here. `preview`: every\ntext that would go out (`texts`) and what stays behind (`left_out`), with nothing saved.",
+        "operationId": "world_hub_item",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "world_id",
+            "required": true,
+            "schema": {
+              "title": "World Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "preview",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Preview",
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HubItemRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "application/zip": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "a `jp_hub_item` file; with `preview`, JSON"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "World Hub Item",
         "tags": [
           "campaigns"
         ]
