@@ -17,7 +17,7 @@ from campaign.tests.test_adventure import png
 from campaign.tests.test_api import ApiBase
 
 ABOUT = {"by": "Someone", "basis": "original", "licence": "CC BY 4.0", "rating": "teen"}
-SECRETS = ("OTHERAPP", "IMPORTSOURCE", "SEEDID", "LOREEXT", "UNMAPPED", "PLAYERNAME", "secret")   # never in a file
+SECRETS = ("OTHERAPP", "IMPORTSOURCE", "seedmark", "LOREEXT", "UNMAPPED", "PLAYERNAME", "secret")   # never in a file
 
 
 def inside(data: bytes) -> bytes:
@@ -28,13 +28,13 @@ def inside(data: bytes) -> bytes:
 class HubOut(ApiBase):
     def setUp(self):
         super().setUp()
-        self.player = self.post("/players", {"name": "PLAYERNAME", "seed_id": "SEEDID-player"}, 201).json()
-        self.wren = self.post("/templates", {"name": "Wren", "seed_id": "SEEDID-wren"}, 201).json()
+        self.player = self.post("/players", {"name": "PLAYERNAME", "seed_id": "seedmark-player"}, 201).json()
+        self.wren = self.post("/templates", {"name": "Wren", "seed_id": "seedmark-wren"}, 201).json()
         self.tam = self.post("/templates", {"name": "Tam", "secret_ids": ["l-tide"]}, 201).json()
         self.otto = self.post("/templates", {
             "name": "Ottoline Pike", "description": "A ferrywoman.", "image": png(), "people": [{"name": "Old Bo"}],
-            "relationships": [{"character_id": "SEEDID-wren", "type": "aunt"},
-                              {"character_id": "SEEDID-player", "type": "friend"}],
+            "relationships": [{"character_id": "seedmark-wren", "type": "aunt"},
+                              {"character_id": "seedmark-player", "type": "friend"}],
             "lore": [{"id": "own", "name": "Her boat", "content": "It leaks.", "visibility": "restricted",
                       "extensions": {"min_stage": "close", "x": "LOREEXT"}}],
             "extra": {"book": "OTHERAPP", "card": {

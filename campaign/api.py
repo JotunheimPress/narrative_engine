@@ -37,6 +37,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Awaitable, Callable, List, Optional, Type
 
+from bifrost.hub import Hub, HubError, sources_from
 from fastapi import APIRouter, Body, Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
@@ -47,7 +48,7 @@ from campaign import layers, narrator, service
 from campaign.jobs import MemoryJobs
 from campaign.adventure import KEY as PACK_TAG
 from campaign.hub_out import KEY as HUB_TAG
-from campaign.models import (AssistRequest, WriteRequest, BranchRequest, CampaignCreate, CampaignPlayerAdd, MemberPut, CastChange, CheckpointRequest, DraftApproval, DriftRequest, EventMarkRequest, GmNarration, HubItemRequest, MoveRequest, PlayerCharacter,
+from campaign.models import (AssistRequest, WriteRequest, BranchRequest, CampaignCreate, CampaignPlayerAdd, MemberPut, CastChange, CheckpointRequest, DraftApproval, DriftRequest, EventMarkRequest, GmNarration, HubAddRequest, HubItemRequest, HubMark, HubUpdateRequest, MoveRequest, PlayerCharacter,
                              PackRequest, RebuildRequest, RollbackRequest, CampaignOptionsRequest, Scenario, SummaryRestoreRequest, SceneChange, Template, TurnAction, TurnRequest, World)
 from campaign.ports import (DRAFT_OPEN, CampaignError, Model, NoPlayer, NotFound, Refused, RevisionClash, StoreUnavailable,
                             SummaryMoved, Tenant)
@@ -72,6 +73,8 @@ class CampaignDeps:
     # verifier of their own keys.
     verify: Optional[Callable[[str], Awaitable[Any]]] = None
     require_caller: Optional[bool] = None
+    # The content hubs people may add from (campaign/hub_in.py): None = HUB_SOURCES decides.
+    hub: Optional[Hub] = None
 
 
 async def context_for(deps: CampaignDeps, project_id: str) -> int:
@@ -139,6 +142,11 @@ def install(app: FastAPI) -> None:
     @app.exception_handler(CampaignError)
     async def _other(request: Request, exc: CampaignError):
         return problem(400, "refused", "Not allowed", str(exc))
+
+    @app.exception_handler(HubError)
+    async def _hub(request: Request, exc: HubError):
+        status = {"not-found": 404, "unavailable": 503}.get(exc.code, 400)
+        return problem(status, f"hub-{exc.code}", "The content hub", exc.detail)
 
     @app.exception_handler(StoreUnavailable)
     async def _down(request: Request, exc: StoreUnavailable):
@@ -803,6 +811,48 @@ def build_router(deps: CampaignDeps) -> APIRouter:
         data, m = await asyncio.to_thread(hub_out.publish, t, collection, item_id, body)
         return Response(data, media_type="application/zip", headers={
             "Content-Disposition": f'attachment; filename="{m.id}-{m.version}.zip"'})
+
+    hub = deps.hub if deps.hub is not None else Hub(sources_from(os.environ.get("HUB_SOURCES")))
+
+    @r.get("/hub/items", operation_id="list_hub_items")
+    async def list_hub_items(project_id: str, kind: str = ""):
+        """What the content hubs this server reads hold, the newest version of each item: `items` (`source`, and the
+        item's manifest) and `problems` (`source`, `detail`), hubs or files that can't be read now. Not paged."""
+        from campaign import hub_in
+        deps.tenant(project_id)
+        return await asyncio.to_thread(hub_in.listing, hub, kind)
+
+    @r.get("/hub/items/{kind}/{hub_id}", operation_id="hub_item")
+    async def get_hub_item(project_id: str, kind: str, hub_id: str, version: Optional[int] = None,
+                           source: Optional[str] = None, full: bool = False):
+        """One item before it is added. It tells no secrets, only how many there are: whoever asks may be about to
+        play it. `full`: its whole content too, for a GM or an author."""
+        from campaign import hub_in
+        deps.tenant(project_id)
+        return await asyncio.to_thread(hub_in.show, hub, kind, hub_id, version, source, full)
+
+    @r.post("/hub/add", operation_id="hub_add")
+    async def hub_add(project_id: str, body: HubAddRequest):
+        """Add an era, a setting and characters from a content hub, each only if it is named, as the project's own
+        copies. A secret of a character who wasn't picked waits for them (`waiting`), known to the narrator only. All
+        or nothing. `dry_run`: what would be added and what is there already, with nothing written."""
+        from campaign import hub_in
+        return await asyncio.to_thread(hub_in.add, deps.tenant(project_id), hub, body)
+
+    @r.get("/hub/updates", operation_id="list_hub_updates")
+    async def list_hub_updates(project_id: str, owner: str = ""):
+        """The project's copies whose hub has a newer version. `edited`: it was changed here, so it isn't updated in
+        place; the new version can be added beside it. `owner`: only Mythwarden's items of that GM."""
+        from campaign import hub_in
+        mark = HubMark(key="mythwarden", value={"owner": owner}) if owner else None
+        return {"items": await asyncio.to_thread(hub_in.updates, deps.tenant(project_id), hub, mark)}
+
+    @r.post("/hub/update", operation_id="hub_update")
+    async def hub_update(project_id: str, body: HubUpdateRequest):
+        """Bring an unedited copy up to its hub's newest version, in place: its id, its cast, its portrait and who
+        knows what stay."""
+        from campaign import hub_in
+        return await asyncio.to_thread(hub_in.update, deps.tenant(project_id), hub, body)
 
     hub_file = {200: {"content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}},
                       "description": "a `jp_hub_item` file; with `preview`, JSON"}}

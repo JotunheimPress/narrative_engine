@@ -832,6 +832,112 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HubAddRequest": {
+        "description": "What to add from a content hub (campaign/hub_in.py): every part is optional, one is needed.",
+        "properties": {
+          "characters": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/HubCharacterPick"
+            },
+            "maxItems": 200,
+            "title": "Characters",
+            "type": "array"
+          },
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "era": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HubPick"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mark": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HubMark"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "setting": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HubSettingPick"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "HubAddRequest",
+        "type": "object"
+      },
+      "HubCharacterPick": {
+        "description": "`name_taken`: what to do when the project has them, or someone of that name, already. `into`: worlds of the\nproject whose cast they join, or \"era\" for the one being added.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "into": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Into",
+            "type": "array"
+          },
+          "name_taken": {
+            "default": "keep",
+            "enum": [
+              "keep",
+              "beside",
+              "replace"
+            ],
+            "title": "Name Taken",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "HubCharacterPick",
+        "type": "object"
+      },
       "HubItemRequest": {
         "description": "What its author says about an item for a content hub (campaign/hub_out.py).",
         "properties": {
@@ -890,6 +996,115 @@
         "title": "HubItemRequest",
         "type": "object"
       },
+      "HubMark": {
+        "description": "Whose items these are, for an app that keeps several people's in one project (content hub D-18): stamped on\nwhat is added as `extra[key]`, and only items with it count as already there.",
+        "properties": {
+          "key": {
+            "const": "mythwarden",
+            "title": "Key",
+            "type": "string"
+          },
+          "value": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "maxProperties": 5,
+            "title": "Value",
+            "type": "object"
+          }
+        },
+        "required": [
+          "key",
+          "value"
+        ],
+        "title": "HubMark",
+        "type": "object"
+      },
+      "HubPick": {
+        "description": "An item of a hub. Without a version the newest, without a source the first that has it.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "HubPick",
+        "type": "object"
+      },
+      "HubSettingPick": {
+        "description": "`suggested`: the one the era names, or the hub's setting `id`. `mine`: the project's own `world_id`.",
+        "properties": {
+          "id": {
+            "default": "",
+            "title": "Id",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "use": {
+            "default": "suggested",
+            "enum": [
+              "suggested",
+              "mine",
+              "none"
+            ],
+            "title": "Use",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "world_id": {
+            "default": "",
+            "title": "World Id",
+            "type": "string"
+          }
+        },
+        "title": "HubSettingPick",
+        "type": "object"
+      },
       "HubSuggestion": {
         "description": "Something that goes well with an item: its `id` is a hub id, or a world's or template's of this project.",
         "properties": {
@@ -924,6 +1139,40 @@
           "id"
         ],
         "title": "HubSuggestion",
+        "type": "object"
+      },
+      "HubUpdateRequest": {
+        "description": "Which copy to bring up to its hub's newest version: `id` is the project's own.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "setting",
+              "era",
+              "character"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "mark": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HubMark"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "HubUpdateRequest",
         "type": "object"
       },
       "LoreEntry": {
@@ -6074,6 +6323,311 @@
           }
         },
         "summary": "Export Project",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/hub/add": {
+      "post": {
+        "description": "Add an era, a setting and characters from a content hub, each only if it is named, as the project's own\ncopies. A secret of a character who wasn't picked waits for them (`waiting`), known to the narrator only. All\nor nothing. `dry_run`: what would be added and what is there already, with nothing written.",
+        "operationId": "hub_add",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HubAddRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Hub Add",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/hub/items": {
+      "get": {
+        "description": "What the content hubs this server reads hold, the newest version of each item: `items` (`source`, and the\nitem's manifest) and `problems` (`source`, `detail`), hubs or files that can't be read now. Not paged.",
+        "operationId": "list_hub_items",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Hub Items",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/hub/items/{kind}/{hub_id}": {
+      "get": {
+        "description": "One item before it is added. It tells no secrets, only how many there are: whoever asks may be about to\nplay it. `full`: its whole content too, for a GM or an author.",
+        "operationId": "hub_item",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "hub_id",
+            "required": true,
+            "schema": {
+              "title": "Hub Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "in": "query",
+            "name": "full",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Full",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Hub Item",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/hub/update": {
+      "post": {
+        "description": "Bring an unedited copy up to its hub's newest version, in place: its id, its cast, its portrait and who\nknows what stay.",
+        "operationId": "hub_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HubUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Hub Update",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/hub/updates": {
+      "get": {
+        "description": "The project's copies whose hub has a newer version. `edited`: it was changed here, so it isn't updated in\nplace; the new version can be added beside it. `owner`: only Mythwarden's items of that GM.",
+        "operationId": "list_hub_updates",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "owner",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Owner",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Hub Updates",
         "tags": [
           "campaigns"
         ]

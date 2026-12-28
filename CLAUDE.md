@@ -343,6 +343,7 @@ the prompt before sending to ComfyUI.
 | `FORTUNA_URL` | empty (run-podman.sh: `http://fortuna-local:8009` when it is on `ai-net`) | Fortuna for the chat emotion, intimacy and guard reads; empty turns it off |
 | `EMOTION_ENGINE`, `INTIMACY_ENGINE`, `GUARD_ENGINE` | `fortuna` | `fortuna` (KoboldCPP when it can't answer) or `kobold` (KoboldCPP only), per chat read |
 | `NPC_MAKER_URL` | `http://npc_maker:7865` | npc_maker, for a project whose characters are there (`campaign/npc_templates.py`) |
+| `HUB_SOURCES` | empty (no hubs) | The content hubs to add from, JSON: `[{"name": "Halo", "path": "/hub"}, {"name": "Public", "url": "https://…/index.json"}]`; a mistake in it stops the start |
 
 All are settable at container runtime with `-e VAR=value`.
 The first two can also be changed live via the Settings panel in the UI without restart.
@@ -824,7 +825,12 @@ modes and touches neither.
 - **Content hub items** (jp-parent `docs/spec-content-hub.md`; the file format is `bifrost.hub`): `campaign/hub_out.py`
   writes a world, a setting or a template as a file for a hub (`POST …/worlds|templates/{id}/hub-item`, `?preview=true` for
   every text that would go out). Card fields and settings are an allowlist, and a new `World`,
-  `Template`, `LoreEntry` or `TimelineEvent` field fails `test_hub_out` until someone says whether it may go out. `extra.hub` is kept by a PUT, like the adventure pack tag.
+  `Template`, `LoreEntry` or `TimelineEvent` field fails `test_hub_out` until someone says whether it may go out.
+  `campaign/hub_in.py` adds what was picked from the hubs in `HUB_SOURCES` (`GET …/hub/items`, `POST …/hub/add`, `dry_run`
+  first). A secret of a character who wasn't picked waits in the world's `extra.hub.waiting`, with the narrator only.
+  They are connected when the character is added, or when a refresh brings one in from npc_maker whose card has
+  `extensions.hub` `{id, version, source}` (`SourcedTemplates.arrived`). `GET …/hub/updates` and `POST …/hub/update`: a newer
+  version replaces a copy only if nobody edited it (`hub_in.fingerprint`). `extra.hub` is kept by a PUT, like the adventure pack tag.
 - **Imports** (phase 5b): `campaign/convert.py` (cards, NPC seeds, persona files),
   `campaign/worldinfo.py` (SillyTavern World Info both ways), `campaign/seedpack.py` (seed
   packs: `python -m campaign.seedpack PACK` (into `DATABASE_URL`), or a zip to

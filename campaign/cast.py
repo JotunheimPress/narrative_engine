@@ -156,8 +156,10 @@ def build(player: PlayerCharacter, world: World, scenario: Optional[Scenario], t
     for person in (scenario.people if scenario else []):
         add_associate(person, None)
 
-    # Seeded relationships between templates (and toward the player), by seed id.
-    by_seed = {templates[c].seed_id: c for c in sides if templates[c].seed_id}
+    # Seeded relationships between templates (and toward the player), by seed id, or by template id where a
+    # character added from a content hub knows one that has no seed id (campaign/hub_in.py).
+    by_seed = {c: c for c in sides}
+    by_seed.update({templates[c].seed_id: c for c in sides if templates[c].seed_id})
     if player.seed_id:
         by_seed[player.seed_id] = pid
     for cid in sides:
