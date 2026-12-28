@@ -8,9 +8,10 @@ import asyncio
 import json
 import unittest
 
-from campaign import service, story
+from campaign import narrator, service, story
 from campaign.jobs import MemoryJobs
-from campaign.models import CampaignOptions, CampaignOptionsRequest, Event, ScenarioStory, StoryBeat, StoryCircle, WorldState
+from campaign.models import (CampaignOptions, CampaignOptionsRequest, Event, EventMarkRequest, SceneChange, ScenarioStory, StoryBeat,
+                             StoryCircle, TimelineEvent, WorldState)
 from campaign.tests.test_narrator import TurnsBase
 from rhapsode import beats as rhapsode_beats
 
@@ -653,6 +654,192 @@ class Lines(unittest.TestCase):
             self.assertTrue(story._HEARSAY.search(quote), quote)
         for quote in ("We don't work with liars, he says, loud enough for the room.", "It was me, Mara says."):
             self.assertFalse(story._HEARSAY.search(quote), quote)
+
+
+STORM = "The Great Gale tears the ferry from its moorings."
+WITH_STORM = GOOD[:3] + [STORM] + GOOD[4:]
+
+
+class EraEvents(StoryBase):
+    """An event of the era becomes a beat (S-6)."""
+    TEXT = "Mara trims the wick and counts the coins twice."
+
+    def setUp(self):
+        super().setUp()
+        w = self.world.model_copy(update={"starts": "1994-10-04", "timeline": [
+            TimelineEvent(id="gale", name="The Great Gale", on="1994-10-08", what="WINDSECRET: boats are lost."),
+            TimelineEvent(id="vote", name="The council vote", on="1994-10-20", what="The harbour is sold.")]})
+        self.t.catalog.worlds.save(w)
+        self.cid = service.start(self.t, w.id, self.player.id, self.sc.id).campaign.id
+        self.options(story="hidden")
+        self.told()
+
+    def plan(self, beats=WITH_STORM, current=1, **kw):
+        m = Planner(answer(beats, **kw))
+        self.work(m)
+        st = self.state()
+        for b in st.circles[0].beats:
+            b.status = "landed" if b.n < current else "now" if b.n == current else "ahead"
+        st.circles[0].current = current
+        self.t.campaigns.commit(self.cid, [Event(type="note")], st, st.state_revision)
+        return m
+
+    def c(self):
+        return story.main(self.state())
+
+    def ties(self):
+        return {b.n: b.event_id for b in self.c().beats if b.event_id}
+
+    def go(self, day):
+        service.change_scene(self.t, self.cid, SceneChange(on=day, present=[self.mara.id]))
+
+    def push(self):
+        return story.pressure(self.c(), self.t.campaigns.read_timeline(self.cid), service.load(self.t, self.cid))
+
+    def layer(self):
+        return story.for_turn(service.load(self.t, self.cid), self.t.campaigns.read_timeline(self.cid))
+
+    def test_planning_sees_what_is_coming_and_ties_a_beat_to_it(self):
+        m = self.plan(event=1, event_beat=4)
+        self.assertIn("1. Saturday 8 October 1994, in 4 days: The Great Gale: WINDSECRET", m.prompts[0])
+        self.assertIn("2. Thursday 20 October 1994", m.prompts[0])
+        self.assertEqual(self.ties(), {4: "gale"})
+
+    def test_a_tie_its_line_says_nothing_of_is_dropped_and_one_left_unsaid_is_made(self):
+        self.plan(event=2, event_beat=6)                               # beat 6 isn't about the vote; beat 4 names the gale
+        self.assertEqual(self.ties(), {4: "gale"})
+
+    def dates(self, known="", gone=()):
+        w = self.t.catalog.worlds.get(self.cid and service.load(self.t, self.cid).campaign.world_id)
+        return story.Dates([e for e in w.timeline if e.id not in gone], [e for e in w.timeline if e.id in gone], story._plain(known))
+
+    def test_a_name_the_story_already_uses_is_not_enough_to_tie(self):
+        old = "Nobody has spoken of her father since the Great Gale."
+        self.assertIsNone(self.dates("The town lost its fleet in the Great Gale.").ties([old], 1, {})[0])
+        self.assertEqual(self.dates().ties([old], 1, {})[0].id, "gale")
+        self.assertEqual(self.dates("the great gale").ties(["The Great Gale comes, and boats are lost."], 1, {})[0].id, "gale")
+
+    def test_beats_keep_the_days_and_their_order(self):
+        d = self.dates()
+        self.assertIn("keep the order", d.check(["The council vote is lost.", "The Great Gale comes."], 1, {})[1])
+        self.assertIn("day is fixed", d.check(["The Great Gale comes two days early."], 1, {})[0])
+        self.assertEqual(d.check(["The Great Gale comes.", "The council vote is lost."], 1, {}), {})
+
+    def test_what_was_prevented_may_only_be_spoken_of_as_off(self):
+        d = self.dates(gone=("vote",))
+        self.assertIn("won't happen", d.check(["The council vote sells the pier."], 1, {})[0])
+        self.assertEqual(d.check(["The council vote is called off, and the mayor wants to know why."], 1, {}), {})
+        d.known = "the council vote"                                   # one of long ago, by the same name
+        self.assertEqual(d.check(["Mara keeps the papers of the council vote her father lost."], 1, {}), {})
+        self.assertIn("won't happen", d.check(["The council vote comes: the harbour is sold."], 1, {})[0])
+
+    def test_a_line_that_moves_an_event_goes_back(self):
+        bad = GOOD[:3] + ["The Great Gale comes two days early."] + GOOD[4:]
+        m = Planner(answer(bad), answer(WITH_STORM))
+        self.work(m)
+        self.assertIn("beat 4 moves The Great Gale", m.prompts[1])
+        self.assertEqual(self.ties(), {4: "gale"})
+
+    def test_no_dates_no_calendar(self):
+        w = self.t.catalog.worlds.get(self.world.id)
+        self.t.catalog.worlds.save(w.model_copy(update={"timeline": []}))
+        self.assertNotIn("event_beat", self.plan(GOOD).prompts[0])
+        self.assertEqual(self.ties(), {})
+
+    def test_it_is_not_pressed_for_or_looked_for_before_its_day(self):
+        self.plan(current=4)
+        self.told(20, self.TEXT)
+        self.assertEqual(self.push(), "wait")
+        text, now = self.layer()
+        self.assertIn("nobody knows of it", text)
+        self.assertEqual(now, "")
+        m = Planner(verdict())
+        self.assertIsNone(self.work(m))
+        self.assertEqual(m.prompts, [])
+
+    def test_on_its_day_it_is_brought_on_soon(self):
+        self.plan(current=4)
+        self.told(3, self.TEXT)
+        self.go("1994-10-08")
+        self.assertEqual(self.push(), "press")                         # before the job has seen the day
+        self.told(1, self.TEXT)
+        self.assertEqual(self.work(Planner(verdict("not_yet"))).type, "story_beat")
+        self.assertGreater(self.c().came_seq, 0)
+        self.assertEqual(self.push(), "press")
+        self.told(2, self.TEXT)
+        self.assertEqual(self.push(), "turn")
+        self.assertIn(STORM, self.layer()[1])
+
+    def test_the_date_wins_over_a_beat_that_is_not_ready(self):
+        self.plan(current=2)
+        self.go("1994-10-10")
+        self.told(1, self.TEXT)
+        new = ["The wrecks wash up below the lighthouse."] * 6
+        m = Planner({"beats": new})
+        self.assertEqual(self.work(m).payload["answer"], "replanned")
+        self.assertIn("The Great Gale has already happened", m.prompts[0])
+        self.assertEqual([b.intent for b in self.c().beats], WITH_STORM[:2] + new)      # the present beat stays
+        self.assertEqual((self.c().current, self.ties()), (2, {}))
+        self.assertEqual(self.state().timeline["gale"].status, "happened")
+        self.assertEqual(self.work(Planner(verdict("not_yet"))).payload["answer"], "not_yet")    # once
+
+    def test_a_day_gone_by_unseen_is_looked_for_once_and_then_planned_again(self):
+        self.plan(current=4)
+        self.go("1994-10-10")
+        self.told(1, self.TEXT)
+        m = Planner(verdict("not_yet"), {"beats": ["The wrecks wash up below the lighthouse."] * 5})
+        self.assertEqual(self.work(m).payload["answer"], "replanned")
+        self.assertIn("has already happened", m.prompts[1])
+        self.assertEqual((self.c().current, self.ties(), self.c().came_seq), (4, {}, 0))
+
+    def test_a_day_that_was_played_lands_its_beat(self):
+        self.plan(WITH_STORM[:4] + ["The Great Gale has left the pier bare."] + WITH_STORM[5:], current=4)
+        self.assertEqual(self.ties(), {4: "gale", 5: "gale"})
+        self.go("1994-10-08")
+        self.told(1, "The gale takes the ferry and half the pier with it.")
+        self.go("1994-10-09")
+        m = Planner(verdict(quote="The gale takes the ferry and half the pier with it."), verdict("not_yet"))
+        self.assertEqual(self.work(m).payload["answer"], "landed")
+        self.assertEqual(self.c().current, 5)
+        self.assertIsNone(story.overtaken(self.c(), service.load(self.t, self.cid), []))     # what came of it stands
+
+    def test_a_changed_or_prevented_event_is_untied_and_planned_again(self):
+        for status, words in (("prevented", "won't happen: The ferry is hauled out."), ("changed", "goes differently now: The ferry is hauled out.")):
+            with self.subTest(status):
+                self.setUp()
+                self.plan(current=2)
+                service.mark_event(self.t, self.cid, "gale", EventMarkRequest(status=status, note="The ferry is hauled out."), secrets=True)
+                m = Planner({"event": 1, "event_beat": 5, "beats": GOOD[2:4] + ["The council sells the harbour."] + GOOD[5:]})
+                self.assertEqual(self.work(m).payload["answer"], "replanned")
+                self.assertIn(words, m.prompts[0])
+                self.assertNotIn("1994, in 4 days", m.prompts[0])      # it isn't offered again
+                self.assertEqual(self.ties(), {5: "vote"})
+
+    def test_the_story_does_not_wait_for_ever(self):
+        self.plan(current=4)
+        self.told(story.PATIENCE["main"][1], self.TEXT)
+        m = Planner({"beats": GOOD[3:]})
+        self.assertEqual(self.work(m).payload["answer"], "replanned")
+        self.assertIn("still 4 days off", m.prompts[0])
+        self.assertEqual(self.ties(), {})
+
+    def test_an_event_that_left_the_world_is_let_go(self):
+        self.plan(current=2)
+        w = self.t.catalog.worlds.get(self.world.id)
+        self.t.catalog.worlds.save(w.model_copy(update={"timeline": []}))
+        self.assertEqual(self.work(Planner({"beats": GOOD[2:]})).payload["answer"], "replanned")
+        self.assertEqual(self.ties(), {})
+
+    def test_the_event_reaches_no_character_and_no_player(self):
+        self.plan(event=1, event_beat=4, current=4)
+        p = service.load(self.t, self.cid)
+        core = narrator.compile_core(service.scene_for(p, self.t, "Hello."), p.state.cast[self.mara.id], 8192)
+        views = [core.messages, service.preview(self.t, self.cid, "Hello."), service.view(self.t, self.cid), service.debug(self.t, self.cid, 8192), service.export(self.t, self.cid),
+                 story.revealed(self.state(), self.t.campaigns.read_timeline(self.cid))]
+        for out in views:
+            for secret in ("WINDSECRET", STORM, "Great Gale"):
+                self.assertNotIn(secret, json.dumps(out, default=str))
+
 
 
 if __name__ == "__main__":

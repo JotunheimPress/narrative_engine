@@ -134,7 +134,7 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
 - Ticket: #50
 - Done 2026-12-28: tests in `campaign/tests/test_story.py`; 60 live turns → one episode complete (turns 7 to 39), a second opened at turn 46, none on top of another.
 
-### [ ] S-6: era events become beats
+### [x] S-6: era events become beats
 - Files: `campaign/story.py`, `campaign/timeline.py`, `campaign/tests/test_story.py`.
 - Values: planning sees up to 5 coming events and may tie one to a beat ahead (`event_id`), writing what it means for
   this circle's owner. That beat isn't pressed for before the event's day. The date wins: an event that comes before
@@ -143,6 +143,7 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
 - Check: tests for each of those; an event's text never reaches a character who may not know it.
 - Needs: S-5, `WORLD_ERAS_PLAN.md` S-6
 - Ticket: #51
+- Done 2026-12-28: campaign/tests/test_story.py → 72 passed (17 for era events), whole suite → 1539 passed, 66 skipped. Live, 4 plans with three events ahead: 3 built a beat on one, none out of order or on another day; planned again after a cancellation: 2 of 2 let it go (a third had no answer: the text engine was down).
 
 ### [x] S-7: the story reveals its circle, and nothing else does
 - Files: `campaign/story.py`, `campaign/service.py`, `campaign/player_view.py`, `campaign/export.py`,
@@ -243,3 +244,16 @@ are built on what the proof of concept taught.
   2026-12-28: S-5's check gets 60 turns, not 40, since a faster pace leaves the player less room. (S-5)
 - **D-26: S-8's two plays each have their own moves.** The owner's, 2026-12-28: moves written for one story name people
   and things the other never had. It is judged on how each reads, not turn by turn. (S-8)
+- **D-27: A new playthrough starts with the storyteller on, and it can be switched off or on at any time.** The owner's,
+  2026-12-28: after reading both plays they couldn't choose, and asked for one style with a switch to the other. This
+  replaces "the owner prefers `hidden`" in S-8's check. On by default is Claude's pick; existing playthroughs stay
+  `off`. Over the same 40 turns the first word came after 8.9 s (median) with it and 8.0 s without, and the player's
+  character was written for, and tidied, once against never. (S-8)
+- **D-28: Code keeps a plan to the calendar.** A line that moves an event's day, puts events out of the order of their
+  days, or has a prevented one happen goes back to the model. A beat that gives a coming event away is tied to it even
+  when the plan doesn't say so. A name the story already uses isn't enough: the line must share two words of what
+  happens too. Cost if wrong: a retry, or a beat that mentions a known event ("the inspection passes") and may be
+  pressed for before its day. (S-6)
+- **D-29: The story doesn't wait for a day for ever.** After the turns in which a beat would have been brought on (30),
+  one whose event is still ahead is planned again as something that comes before it. On the day, a beat is pressed for at
+  once and brought on after 2 turns. (S-6)

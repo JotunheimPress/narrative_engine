@@ -93,6 +93,29 @@ def whole(events: List[TimelineEvent], state: WorldState) -> List[dict]:
              "passed": passed(e, state)} for e in ordered(events)]
 
 
+COMING_PLANNED = 5
+
+
+def to_plan_with(events: List[TimelineEvent], state: WorldState) -> List[TimelineEvent]:
+    """The next events the storyteller may build on. One the story has already changed or prevented is settled."""
+    return [e for e in ordered(events) if state.on and e.on > state.on and e.id not in state.timeline][:COMING_PLANNED]
+
+
+def named(e: TimelineEvent, line: str) -> bool:
+    """Whether a line speaks of the event: every telling word of its name is in it, in some form ("inspectors")."""
+    name = _stems(e.name)
+    return bool(name) and name <= _stems(line)
+
+
+def shared(e: TimelineEvent, line: str) -> set:
+    """The telling words of what happens, beyond its name, that a line has too."""
+    return (_stems(e.what) - _stems(e.name)) & _stems(line)
+
+
+def _stems(s: str) -> set:
+    return {w[:6].rstrip("s") for w in _words(s)}
+
+
 def days_until(e: TimelineEvent, state: WorldState) -> int:
     return (date.fromisoformat(e.on) - date.fromisoformat(state.on)).days
 

@@ -11,6 +11,7 @@ sees only what a player does), or with `--moves file.json` the moves of an earli
 pressure it was under, what landed, and the time to its first word.
 `judge`: the cases of story_cases.json, each `--count` times: is a beat said to have landed only when it has?
 `blind`: after a play with each of `--story off` and `hidden`, their turns as two unnamed files, A and B, to be read.
+`dated`: main circles in a world with events ahead: is a beat built on one, and let go when it is prevented?
 `plan`: main circles for two campaigns, to be read by hand: does each want pull against its need?
 Results go to eval/campaign/results/story-<what>-<time>.md (git-ignored).
 """
@@ -30,10 +31,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from campaign import seedpack, service, story  # noqa: E402
+from campaign import seedpack, service, story, timeline  # noqa: E402
 from campaign.files import open_tenant  # noqa: E402
 from campaign.jobs import MemoryJobs  # noqa: E402
-from campaign.models import (CampaignOptionsRequest, Event, OpeningLine, PlayerCharacter, PlayerControl, Scenario, StoryBeat, StoryCircle, Template,  # noqa: E402
+from campaign.models import (CampaignOptionsRequest, Event, EventMark, OpeningLine, SceneChange, TimelineEvent, PlayerCharacter, PlayerControl, Scenario, StoryBeat, StoryCircle, Template,  # noqa: E402
                              World)  # noqa: E402
 from services.kobold import KoboldClient  # noqa: E402
 
@@ -90,6 +91,43 @@ async def plans(model, count: int) -> str:
                        f"**Need:** {c.need}\n\n" + "\n".join(f"{b.n}. {b.intent}" for b in c.beats))
             print(out[-1], flush=True)
     return "\n\n".join(out)
+
+
+DATED = [("The Winding Prize", "1908-09-19", "The prize is given in the great hall. The town's mayor opens the winning clock."),
+         ("The inspection", "1908-10-02", "Two inspectors come to close the school, and read every pupil's papers."),
+         ("The Long Hour", "1908-11-01", "Every clock in the town stops for an hour, as it did a century ago.")]
+
+
+async def dated(model, count: int) -> str:
+    """Plans for a world with three events ahead (S-6): which beats are built on one, and does another beat give one
+    away? Then the first one is prevented, and the rest is planned again."""
+    out, tied, again = ["# Circles in a world with dates\n"], 0, 0
+    for i in range(count):
+        with tempfile.TemporaryDirectory() as tmp:
+            tenant = open_tenant(tmp, "eval")
+            cid = academy(tenant)
+            w = next(w for w in tenant.catalog.worlds.list())
+            tenant.catalog.worlds.save(w.model_copy(update={"starts": "1908-09-05", "timeline": [
+                TimelineEvent(id=str(n), name=x, on=on, what=what) for n, (x, on, what) in enumerate(DATED)]}))
+            service.change_scene(tenant, cid, SceneChange(on="1908-09-05"))
+            p, evs = service.load(tenant, cid), tenant.campaigns.read_timeline(cid)
+            began = time.time()
+            c = await story.plan(p, model, evs)
+            ties = {b.n: DATED[int(b.event_id)][0] for b in c.beats if b.event_id}
+            tied += bool(ties)
+            out.append(f"\n## {i + 1}: {time.time() - began:.0f} s, tied {ties}\n\nwant: {c.want}\nneed: {c.need}\n")
+            out += [f"{b.n}. {story.beat(b.n).name}{' [' + ties[b.n] + ']' if b.n in ties else ''}: {b.intent}" for b in c.beats]
+            if ties:
+                held = next(b.event_id for b in c.beats if b.event_id)
+                p.state.timeline[held] = EventMark(status="prevented", note="It was called off for good.", by="story")
+                new = await story.replan(p, model, evs, c, *story.overtaken(c, p, evs))
+                e = p.world.timeline[int(held)]        # a line may say it was called off
+                left = [b.n for b in new.beats if b.event_id == held or timeline.named(e, b.intent) and not story._OFF.search(b.intent)]
+                again += not left
+                out.append(f"\nPlanned again without it (still about it: {left or 'none'}):\n")
+                out += [f"{b.n}. {b.intent}" for b in new.beats]
+    out.append(f"\n## Totals\n\n{tied} of {count} built a beat on an event; {again} of {tied} let it go once it was prevented\n")
+    return "\n".join(out)
 
 
 async def judged(model, count: int) -> str:
@@ -189,7 +227,7 @@ def blind(which: str, count: int) -> str:
 
 async def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["plan", "judge", "play", "blind"])
+    ap.add_argument("what", choices=["plan", "dated", "judge", "play", "blind"])
     ap.add_argument("--count", type=int, default=5)
     ap.add_argument("--world", choices=list(WORLDS), default="academy")
     ap.add_argument("--turns", type=int, default=40)
@@ -204,7 +242,7 @@ async def main() -> None:
         moves = json.loads(a.moves.read_text()) if a.moves else []
         text = await play(model, a.world, a.turns, a.story, moves)
     else:
-        text = await {"plan": plans, "judge": judged}[a.what](model, a.count)
+        text = await {"plan": plans, "judge": judged, "dated": dated}[a.what](model, a.count)
     path = ROOT / "eval/campaign/results" / f"story-{a.what}{'-' + a.story if a.what == 'play' else ''}-{datetime.now():%Y%m%d-%H%M%S}.md"
     path.parent.mkdir(exist_ok=True)
     path.write_text(text + "\n", encoding="utf-8")

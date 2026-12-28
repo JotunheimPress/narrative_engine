@@ -13,8 +13,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Tuple
 
-from campaign import calendar
-from campaign.models import Event, StoryBeat, StoryCircle, WorldState
+from campaign import calendar, timeline as era
+from campaign.models import Event, StoryBeat, StoryCircle, TimelineEvent, WorldState
 from campaign.ports import RevisionClash, Tenant
 
 log = logging.getLogger("campaign.story")
@@ -108,6 +108,75 @@ AGAIN = """This story's plan no longer fits, because the player took it elsewher
 What has been told so far:
 {told}
 Why the old plan no longer fits: {why}"""
+
+
+# Era events (S-6). The calendar keeps its days; a beat is what one of them means in this story (D-4).
+CALENDAR = """What is coming, whatever anyone does. Nobody in the story knows of it yet:
+{events}
+If one of these can be a turning point of this story, build one beat on it: that beat says what it brings to {pc}. The beats before it lead there and don't mention it. It comes on its own day, never early and never late. Give its number in "event" and the number of its beat in "event_beat". If none fits, both are 0."""
+GONE = "What won't happen in this story after all, so no beat may have it happen: {names}."
+_MOVED = re.compile(r"\b(?:early|earlier|ahead of (?:time|schedule)|brought forward|postponed|delayed|too soon)\b", re.I)
+_OFF = re.compile(r"\b(?:called off|cancel\w*|abandon\w*|scrapped|won['\u2019]t|not|never|no|without|instead of|lost)\b", re.I)
+
+
+@dataclass
+class Dates:
+    """The era events a plan is made beside: those it may build on, and those the story has prevented."""
+    coming: List[TimelineEvent]
+    gone: List[TimelineEvent]
+    known: str                           # what the planner read besides, plain: a name in it gives nothing away
+    text: str = ""
+
+    def about(self, e: TimelineEvent, line: str) -> bool:
+        """Whether a line has the event in it. A name the story already uses (a fair everyone waits for, a disaster of
+        the same name long ago) isn't enough: the line must share something of what happens too."""
+        if not era.named(e, line):
+            return False
+        return f" {_plain(e.name).removeprefix('the ')} " not in f" {self.known} " or len(era.shared(e, line)) >= 2
+
+    def ties(self, lines: List[str], first: int, raw: dict) -> List[Optional[TimelineEvent]]:
+        """The event each line is built on: the one the plan names, if its line is about it at all, and any other that
+        gives a coming event away, which would else be pressed for before its day."""
+        n, i, out = raw.get("event_beat"), raw.get("event"), []
+        for at, line in enumerate(lines, first):
+            e = next((e for e in self.coming if self.about(e, line)), None)
+            if e is None and at == n and isinstance(i, int) and 1 <= i <= len(self.coming):
+                x = self.coming[i - 1]
+                e = x if era.named(x, line) or era.shared(x, line) else None
+            out.append(e)
+        return out
+
+    def check(self, lines: List[str], first: int, raw: dict) -> dict:
+        """Why lines can't stand beside the calendar, by index."""
+        bad, last = {}, None
+        for i, (line, e) in enumerate(zip(lines, self.ties(lines, first, raw))):
+            off = next((x for x in self.gone if self.about(x, line)), None)
+            moved = next((x for x in self.coming if era.named(x, line)), None) if _MOVED.search(line) else None
+            if off is not None and not _OFF.search(line):
+                bad[i] = f"is about {off.name}, which won't happen in this story; make it something else"
+            elif moved is not None:
+                bad[i] = f"moves {moved.name}, whose day is fixed; it comes neither early nor late"
+            elif e is not None and last is not None and e.on < last.on:
+                bad[i] = f"is about {e.name}, which comes before {last.name}, and that is in an earlier beat; keep the order of their days"
+            elif e is not None:
+                last = e
+        return bad
+
+
+def _calendar(p, name: str, known: str) -> Dates:
+    coming = era.to_plan_with(p.world.timeline, p.state)
+    gone = [e for e in era.ordered(p.world.timeline) if e.id in p.state.timeline and p.state.timeline[e.id].status == "prevented"]
+    lines = "\n".join(f"{i}. {calendar.day_name(e.on)}, in {era.days_until(e, p.state)} days: {e.name}: {_clip(e.what, 220)}"
+                      for i, e in enumerate(coming, 1))
+    text = "\n\n" + CALENDAR.format(events=lines, pc=name) if coming else ""
+    if gone:
+        text += "\n\n" + GONE.format(names=", ".join(e.name for e in gone[-era.COMING_PLANNED:]))
+    return Dates(coming, gone, _plain(known), text)
+
+
+def _tie(beats: List[StoryBeat], first: int, dates: Dates, raw: dict) -> None:
+    for b, e in zip(beats[first - 1:], dates.ties([b.intent for b in beats[first - 1:]], first, raw)):
+        b.event_id = e.id if e is not None else ""
 
 
 @dataclass
@@ -219,7 +288,8 @@ def _words_of(text: str) -> frozenset:
 
 
 async def _ask(model, prompt: str, first: int, names: List[str], known: frozenset, name: str,
-               want: str = "", need: str = "", span: Tuple[int, int] = (1, 1), fixed: bool = False) -> Plan:
+               want: str = "", need: str = "", span: Tuple[int, int] = (1, 1), fixed: bool = False,
+               dates: Optional[Dates] = None) -> Plan:
     """Ask for beats `first`..8. Each problem goes back to the model, twice; a line that still can't be used is
     the table's own. `want` and `need` given are kept as they are."""
     from campaign.state import parse
@@ -232,9 +302,11 @@ async def _ask(model, prompt: str, first: int, names: List[str], known: frozense
         got = parse(text) or {}
         raw = got.get("beats") if isinstance(got.get("beats"), list) else []
         lines = [" ".join(str(x.get("intent", "") if isinstance(x, dict) else x).split()) for x in raw][:count]
-        lines = [re.sub(r"^(?:\d+[.):]\s*)?(?:" + "|".join(b.name for b in BEATS) + r")\s*[:\u2013\u2014-]\s*", "", x)
+        lines = [re.sub(r"^(?:\d+[.):]\s*)?(?:" + "|".join(b.name for b in BEATS) + r")\s*[:\u2013\u2014\u2026-]\s*", "", x)
                  for x in lines] + [""] * (count - len(lines))
         bad = {i: why for i, x in enumerate(lines) if (why := check_line(x, names, known))}
+        if dates is not None:
+            bad = {**dates.check(lines, first, got), **bad}
         usable.update({i: x for i, x in enumerate(lines) if i not in bad})
         problems = [f"beat {first + i} {why}" for i, why in bad.items()]
         w = want or _clip(str(got.get("want") or ""), 300)
@@ -274,16 +346,19 @@ async def plan(p, model, events: List[Event]) -> StoryCircle:
         f"The want is settled: {want}" if want else "", f"The need is settled: {need}" if need else "") if x))
     if under_way:
         frame += "\n" + GOING_ON.format(low=1, high=START_MAX)
+    dates = _calendar(p, name, text)
+    text += dates.text
     shape = ('{"want": "a few words", "need": "a few words", ' + ('"now": 1, ' if under_way else "")
-             + '"beats": ["You …", "Need …", "Go …", "Search …", "Find …", "Take …", "Return …", "Change …"]}')
+             + ('"event": 0, "event_beat": 0, ' if dates.coming else "") + '"beats": ["You …", "Need …", "Go …", "Search …", "Find …", "Take …", "Return …", "Change …"]}')
     prompt = PLAN_PROMPT.format(about=text, frame=frame, beats=_table(name), who=name, pc=name, shape=shape,
                                 span=SPAN["main"].format(pc=name))
     got = await _ask(model, prompt, 1, _players(p), _words_of(text + " " + want + " " + need), name, want, need,
-                     (1, START_MAX) if under_way else (1, 1))
+                     (1, START_MAX) if under_way else (1, 1), dates=dates)
     last = max((e.seq for e in events), default=0)
     # Beats the story had passed before there was a plan are the model's reading of it, not checked: never shown.
     beats = [StoryBeat(n=i, intent=x, status="landed" if i < got.now else "now" if i == got.now else "ahead",
                        told=x if i < got.now else "") for i, x in enumerate(got.beats, 1)]
+    _tie(beats, got.now, dates, got.raw)
     players = p.state.players()
     # The plan comes after the first turn, and its first beat is often the opening itself: that counts too.
     since = 0 if got.now == 1 and not under_way else last
@@ -291,22 +366,27 @@ async def plan(p, model, events: List[Event]) -> StoryCircle:
                        beats=beats, current=got.now, opened_seq=last, beat_seq=since, judged_seq=last)
 
 
-async def replan(p, model, events: List[Event], circle: StoryCircle, why: str = "") -> StoryCircle:
-    """The beats from the present one on, planned again from where the story is. What was told stays (D-7)."""
-    name, n = who(p, circle), circle.current
+async def replan(p, model, events: List[Event], circle: StoryCircle, why: str = "", first: int = 0) -> StoryCircle:
+    """The beats from the present one on, or from `first`, planned again from where the story is. What was told
+    stays (D-7)."""
+    name, n = who(p, circle), first or circle.current
     text = about(p, events)
+    dates = _calendar(p, who(p), text) if circle.kind == "main" else Dates([], [], "")
+    text += dates.text
     told = "\n".join(f"{b.n}. {beat(b.n).name}: {b.told or b.intent}" for b in circle.beats[:n - 1]) or "nothing yet"
     frame = AGAIN.format(n=n, who=name, want=circle.want, need=circle.need, told=told, why=why or "the story moved on")
-    shape = '{"beats": [' + ", ".join(f'"{b.name} …"' for b in BEATS[n - 1:]) + "]}"
+    shape = "{" + ('"event": 0, "event_beat": 0, ' if dates.coming else "") + '"beats": [' + ", ".join(f'"{b.name} …"' for b in BEATS[n - 1:]) + "]}"
     prompt = PLAN_PROMPT.format(about=text, frame=frame, beats=_table(name), who=name, pc=who(p), shape=shape,
                                 span=SPAN["main" if circle.kind == "main" else "episode"].format(pc=who(p)))
     got = await _ask(model, prompt, n, _players(p), _words_of(text + " " + frame), name, circle.want, circle.need,
-                     fixed=True)
+                     fixed=True, dates=dates)
     new = circle.model_copy(deep=True)
     for b, x in zip(new.beats[n - 1:], got.beats):
         b.intent = x
+    _tie(new.beats, n, dates, got.raw)
     new.diverged = 0
-    new.beat_seq = max((e.seq for e in events), default=circle.beat_seq)     # the new beat gets its own patience
+    if n == circle.current:                                # the new beat gets its own patience
+        new.beat_seq, new.came_seq = max((e.seq for e in events), default=circle.beat_seq), 0
     return new
 
 
@@ -324,7 +404,10 @@ def _players(p) -> List[str]:
 LAYER_CHARS = 700
 # Turns in a beat before it is pressed for, before it is brought on, and the ease after each push.
 PATIENCE = {"main": (15, 30, 5), "episode": (2, 4, 2), "quest": (2, 4, 2)}
+# A beat built on an era event, from the day it comes: the day won't wait for it.
+EVENT_PATIENCE = (0, 2, 3)
 PUSH = {
+    "wait": "Its day hasn't come, and nobody knows of it. A small sign at most, and never what it means.",
     "ease": "Let the scene breathe. A small sign of this at most, and only if it fits.",
     "press": "Bring this a step closer through the world and its people: a cost, an offer, an arrival, a deadline.",
     "turn": "It is time. Bring this on with one concrete thing that happens now.",
@@ -338,12 +421,34 @@ NOW = ("This turn opens with an event. In the first paragraph, as plain narratio
        "react to it, and to what {who} just did. What {who} does about it is the player's.")
 
 
-def _pushes(circle: StoryCircle, events: List[Event]) -> Tuple[int, Optional[int], bool]:
+def tied(circle: StoryCircle, p) -> Optional[TimelineEvent]:
+    """The era event the present beat is built on."""
+    held = circle.beats[circle.current - 1].event_id
+    return next((e for e in p.world.timeline if e.id == held and e.enabled), None) if held and p.state.on else None
+
+
+def waits(circle: StoryCircle, p) -> bool:
+    """The present beat is an event whose day hasn't come: it isn't pressed for, or looked for."""
+    e = tied(circle, p)
+    return e is not None and p.state.on < e.on
+
+
+def _patience(circle: StoryCircle, p) -> Tuple[int, int, int]:
+    return EVENT_PATIENCE if p is not None and tied(circle, p) is not None else PATIENCE[circle.kind]
+
+
+def _pushes(circle: StoryCircle, events: List[Event], p=None) -> Tuple[int, Optional[int], bool]:
     """(turns the present beat has had, which of them was the last push, whether one is owed now). Only the
     narrator can carry a push: a turn a character answered for themself never saw it, so it is owed still."""
-    _, due_at, rest = PATIENCE[circle.kind]
-    # The first beat may look for itself before the plan, but its wait starts there.
-    had = turns(events, max(circle.beat_seq, circle.opened_seq))
+    _, due_at, rest = _patience(circle, p)
+    # The first beat may look for itself before the plan, but its wait starts there. One built on an event has its
+    # turns from the day that came; until the job has seen that, none.
+    since = max(circle.beat_seq, circle.opened_seq)
+    if p is not None and tied(circle, p) is not None:
+        if waits(circle, p) or not circle.came_seq:
+            return 0, None, False
+        since = max(since, circle.came_seq)
+    had = turns(events, since)
     last = None
     for i, e in enumerate(had[due_at:], due_at):
         if (last is None or i - last > rest) and not e.provenance.get("voice"):
@@ -351,10 +456,12 @@ def _pushes(circle: StoryCircle, events: List[Event]) -> Tuple[int, Optional[int
     return len(had), last, len(had) >= due_at and (last is None or len(had) - last > rest)
 
 
-def pressure(circle: StoryCircle, events: List[Event]) -> str:
-    """How hard the present beat pushes, from the turns told since it began."""
-    press, turn, _ = PATIENCE[circle.kind]
-    n, _, owed = _pushes(circle, events)
+def pressure(circle: StoryCircle, events: List[Event], p=None) -> str:
+    """How hard the present beat pushes, from the turns told since it began, and with `p` by its event's day."""
+    if p is not None and waits(circle, p):
+        return "wait"
+    press, turn, _ = _patience(circle, p)
+    n, _, owed = _pushes(circle, events, p)
     if n >= turn:                                          # a push, a rest, a push
         return "turn" if owed else "ease"
     return "press" if n >= press else "ease"
@@ -371,7 +478,7 @@ def for_turn(p, events: List[Event]) -> Tuple[str, str]:
     missed = next((c for c in p.state.circles if c.status == "faded" and len(turns(events, c.closed_seq)) < AFTERMATH), None)
     if big is None and small is None:
         return "", ""
-    name, push = who(p), {c.id: pressure(c, events) for c in (big, small) if c is not None}
+    name, push = who(p), {c.id: pressure(c, events, p) for c in (big, small) if c is not None}
     if big and small and push[small.id] == "turn" == push[big.id]:
         push[big.id] = "ease"                              # one thing happens at a time
     out = [HEAD.format(who=name)]
@@ -461,15 +568,24 @@ def _told(told: str, quote: str, intent: str, evs: List[Event], known: str) -> s
     return _clip(quote.strip().strip("\"\u201c\u201d"), 240)
 
 
-def pushed(circle: StoryCircle, events: List[Event]) -> bool:
+def pushed(circle: StoryCircle, events: List[Event], p=None) -> bool:
     """The present beat has had its push: a turn was told to bring it on."""
-    return _pushes(circle, events)[1] is not None
+    return _pushes(circle, events, p)[1] is not None
 
 
-def due(circle: StoryCircle, events: List[Event]) -> bool:
-    """A check is due: enough turns since the last, a scene that ended, or a push to look for the effect of."""
+def _gone_by(circle: StoryCircle, p) -> bool:
+    """The day of the present beat's event is over."""
+    e = tied(circle, p)
+    return e is not None and era.passed(e, p.state)
+
+
+def due(circle: StoryCircle, events: List[Event], p=None) -> bool:
+    """A check is due: enough turns since the last, a scene that ended, a push to look for the effect of, or its
+    event's day gone by."""
     n = len(turns(events, circle.judged_seq))
-    return n >= JUDGE_EVERY[circle.kind] or (n > 0 and (pushed(circle, events) or any(
+    if p is not None and waits(circle, p):
+        return False
+    return n >= JUDGE_EVERY[circle.kind] or (n > 0 and (pushed(circle, events, p) or (p is not None and _gone_by(circle, p)) or any(
         e.type == "scene_changed" and e.seq > circle.judged_seq for e in events)))
 
 
@@ -501,7 +617,7 @@ def land(circle: StoryCircle, seq: int, told: str, on: str = "", reveal: bool = 
     """The present beat has happened: the next one begins, or the circle closes. One at a time, in order (D-5)."""
     b = circle.beats[circle.current - 1]
     b.status, b.told, b.evidence_seq, b.on, b.revealed = "landed", told, seq, on, reveal
-    circle.diverged = 0
+    circle.diverged = circle.came_seq = 0
     if circle.current == len(circle.beats):
         circle.status = "complete"
         return
@@ -516,7 +632,9 @@ async def check(tenant: Tenant, campaign_id: str, p, model, circle: StoryCircle,
     new = None
     if v.answer == "diverged" and circle.diverged + 1 >= DIVERGED_TWICE:
         new = await replan(p, model, events, circle, v.why)
-    elif v.answer != "landed" and pushed(circle, events):  # the story has left this beat behind: don't wait for it
+    elif v.answer != "landed" and _gone_by(circle, p):
+        new = await replan(p, model, events, circle, _happened(tied(circle, p), p))
+    elif v.answer != "landed" and pushed(circle, events, p):   # the story has left this beat behind: don't wait for it
         new = await replan(p, model, events, circle, OUTGROWN.format(n=circle.current))
     n = circle.current
 
@@ -537,14 +655,75 @@ async def check(tenant: Tenant, campaign_id: str, p, model, circle: StoryCircle,
                     other.judged_seq = min(other.judged_seq, other.beat_seq)
         elif new is not None:
             for b, x in zip(c.beats[n - 1:], new.beats[n - 1:]):
-                b.intent = x.intent
-            c.diverged, c.beat_seq = 0, last
+                b.intent, b.event_id = x.intent, x.event_id
+            c.diverged, c.beat_seq, c.came_seq = 0, last, 0
         else:
             c.diverged = c.diverged + 1 if v.answer == "diverged" else 0
         return True
 
     return await store(tenant, campaign_id, Event(type="story_beat", source="model", payload={
         "circle": circle.id, "beat": n, "answer": "replanned" if new is not None else v.answer}), change)
+
+
+# --------------------------------------------------------------------------
+# Era events (S-6): the date wins, so a plan built on an event bends to what became of it
+# --------------------------------------------------------------------------
+def _happened(e: TimelineEvent, p) -> str:
+    return f"{e.name} has already happened, before this story made anything of it: {era.text(e, p.state)}"
+
+
+def overtaken(circle: StoryCircle, p, events: List[Event]) -> Optional[Tuple[str, int]]:
+    """(why, the first beat to plan again) when an event the plan is built on went otherwise, came before its beat,
+    or is too far off to wait for. The present beat's own event, once its day is over, is `check`'s to look for."""
+    by_id = {e.id: e for e in p.world.timeline if e.enabled}
+    told = {b.event_id for b in circle.beats if b.status == "landed"}
+    for b in circle.beats[circle.current - 1:]:
+        if not b.event_id or b.event_id in told:           # told: the later beats are what came of it
+            continue
+        e, now = by_id.get(b.event_id), b.n == circle.current
+        mark = p.state.timeline.get(b.event_id)
+        first = circle.current if now else circle.current + 1
+        if e is None or not p.state.on:
+            return "what it was built on isn't part of this world any more", first
+        if mark is not None and mark.status != "happened":
+            return f"{e.name}, which it was built on, " + ("won't happen: " if mark.status == "prevented" else
+                                                           "goes differently now: ") + mark.note, first
+        if era.passed(e, p.state) and not now:
+            return _happened(e, p), first
+        if now and waits(circle, p) and len(turns(events, max(circle.beat_seq, circle.opened_seq))) >= PATIENCE[circle.kind][1]:
+            return (f"{e.name} is still {era.days_until(e, p.state)} days off, and the story can't wait for it. Make beat "
+                    f"{b.n} something that comes before it"), first
+        told.add(b.event_id)                               # only its first beat decides
+    return None
+
+
+async def bend(tenant: Tenant, campaign_id: str, p, model, circle: StoryCircle, events: List[Event], why: str,
+               first: int) -> Optional[Event]:
+    """Plan again from beat `first`, after what became of an event."""
+    new = await replan(p, model, events, circle, why, first)
+    n, held = circle.current, [b.event_id for b in circle.beats]
+
+    def change(st: WorldState, timeline: List[Event]) -> bool:
+        c = next((x for x in active(st) if x.id == circle.id), None)
+        if c is None or c.current != n or [b.event_id for b in c.beats] != held or events[-1].id not in {e.id for e in timeline}:
+            return False
+        c.beats[first - 1:] = [b.model_copy() for b in new.beats[first - 1:]]
+        c.beat_seq, c.came_seq, c.diverged = new.beat_seq, new.came_seq, 0
+        return True
+    return await store(tenant, campaign_id, Event(type="story_beat", source="model", payload={
+        "circle": circle.id, "beat": n, "answer": "replanned"}), change)
+
+
+async def day_came(tenant: Tenant, campaign_id: str, circle: StoryCircle, events: List[Event]) -> Optional[Event]:
+    """Its event's day is here: the present beat's turns count from now."""
+    def change(st: WorldState, _: List[Event]) -> bool:
+        c = next((x for x in active(st) if x.id == circle.id), None)
+        if c is None or c.current != circle.current or c.came_seq:
+            return False
+        c.came_seq = max(e.seq for e in events)
+        return True
+    return await store(tenant, campaign_id, Event(type="story_beat", source="system", payload={
+        "circle": circle.id, "beat": circle.current, "answer": "day_came"}), change)
 
 
 # --------------------------------------------------------------------------
@@ -711,7 +890,14 @@ async def work(tenant: Tenant, model, campaign_id: str) -> Optional[Event]:
             if c.kind == "episode" and left_alone(c, p.state, events):
                 done = await fade(tenant, campaign_id, c, events) or done
                 continue
-            if not due(c, events):
+            if bent := overtaken(c, p, events):
+                done = await bend(tenant, campaign_id, p, model, c, events, *bent) or done
+                continue
+            if tied(c, p) is not None and not waits(c, p) and not c.came_seq:
+                done = await day_came(tenant, campaign_id, c, events) or done
+                p = await asyncio.to_thread(service.load, tenant, campaign_id)
+                c = next((x for x in active(p.state) if x.id == c.id), c)
+            if not due(c, events, p):
                 continue
             for _ in range(LAND_MOST[c.kind]):
                 ev = await check(tenant, campaign_id, p, model, c, events)
