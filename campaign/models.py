@@ -4,7 +4,7 @@
   Whimsy kept in a card's `extensions.whimsy` are plain fields here. Cards convert at import.
 - **PlayerCharacter**: who the human plays (Whimsy's persona).
 - **World**: rules, narrator guidance and lore shared by campaigns. Canon: a campaign reads it
-  and never writes it.
+  and never writes it. One may be a setting, which other worlds, its eras, build on (campaign/layers.py).
 - **Scenario**: where a campaign in a world starts.
 - **Campaign**: one playthrough of a world (jp-parent #12's session).
 - **CastMember**: someone in a campaign's cast (#12's instance). `template_id` is empty for an
@@ -305,14 +305,19 @@ class PlayerCharacter(BaseModel):
 # Worlds and scenarios
 # ---------------------------------------------------------------------------
 RELATIONSHIP_MODES = ("qualitative", "numeric")
+WORLD_KINDS = ("world", "setting")
+LEAVES_OUT_MAX = 200
 
 
 class World(BaseModel):
-    """A setting shared by campaigns: rules, narrator guidance, lore and a cast."""
+    """Where campaigns are played: rules, narrator guidance, lore and a cast. `kind: "setting"` is one that holds
+    in every era and isn't played in; a world that `builds_on` it is one of its eras (WORLD_ERAS_PLAN.md D-4)."""
     schema_version: int = 1
     id: str = Field(default_factory=_uid)
     project_id: str = DEFAULT_PROJECT
     seed_id: str = ""
+    kind: str = "world"
+    builds_on: str = ""                  # the setting this world is an era of (a world id), or ""
     name: str = "New world"
     description: str = ""
     rules: str = ""                      # how the world works (magic, limits, tone)
@@ -329,6 +334,12 @@ class World(BaseModel):
     def _known_mode(cls, v: Any) -> str:
         v = str(v or "qualitative").strip().lower()
         return v if v in RELATIONSHIP_MODES else "qualitative"
+
+    @field_validator("kind", mode="before")
+    @classmethod
+    def _known_kind(cls, v: Any) -> str:
+        v = str(v or "world").strip().lower()
+        return v if v in WORLD_KINDS else "world"
 
 
 OPENING_KINDS = ("narrator", "char", "note_user", "note_ai")
@@ -407,6 +418,9 @@ class Scenario(BaseModel):
     members: List[str] = []
     people: List[Person] = []            # people in this story without a template
     lore: List[LoreEntry] = []           # lore of this story only, beside the world's
+    rules: str = ""                      # this story's own, after the world's
+    narrator_guidance: str = ""
+    leaves_out: List[str] = []           # what of its world this story does without: ids of cast and lore (D-7)
     opening: List[OpeningLine] = []
     initial_state: Dict[str, Any] = {}   # WorldState fields to start from (checked at campaign start)
     scene_beats: List[Dict[str, Any]] = []   # its own scene buttons (scene_limits.clean_beats; Whimsy #58)
@@ -417,6 +431,12 @@ class Scenario(BaseModel):
     updated_at: str = Field(default_factory=_now)
 
     _people = field_validator("people", mode="before")(classmethod(lambda cls, v: _people(v)))
+
+    @field_validator("leaves_out", mode="before")
+    @classmethod
+    def _left_out(cls, v: Any) -> List[str]:
+        ids = [str(x).strip()[:80] for x in (v if isinstance(v, list) else [])]
+        return list(dict.fromkeys(x for x in ids if x))[:LEAVES_OUT_MAX]
 
     @field_validator("scene_beats", mode="before")
     @classmethod

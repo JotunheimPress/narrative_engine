@@ -69,7 +69,7 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
 
 ## Steps
 
-### [ ] S-1: a world can build on a setting
+### [x] S-1: a world can build on a setting
 - Files: `campaign/layers.py` (new), `campaign/models.py`, `campaign/service.py`, `campaign/api.py`,
   `openapi/v1.json`, `campaign/tests/test_layers.py` (new).
 - Interfaces: `World.kind: "world" | "setting"` (unknown reads as `world`), `World.builds_on: str` (a world id);
@@ -82,8 +82,9 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
   and the campaign still loads; a world without the new fields compiles to the same prompt as `master`.
 - Needs: nothing.
 - Ticket: #36
+- Done 2026-12-28: `campaign/tests/test_layers.py` → 15 passed, and the whole suite 1472, with the saved one-player prompts unchanged.
 
-### [ ] S-2: a story has its own rules, and leaves out what it replaces
+### [x] S-2: a story has its own rules, and leaves out what it replaces
 - Files: `campaign/models.py`, `campaign/layers.py`, `campaign/cast.py`, `campaign/service.py`, `openapi/v1.json`,
   `campaign/tests/test_layers.py`.
 - Interfaces: `Scenario.rules: str`, `Scenario.narrator_guidance: str`, `Scenario.leaves_out: List[str]`.
@@ -92,6 +93,7 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
   own lore isn't in the prompt; the world itself is unchanged for another scenario.
 - Needs: S-1
 - Ticket: #37
+- Done 2026-12-28: `campaign/tests/test_layers.py` → 15 passed, and the whole suite 1472, with the saved one-player prompts unchanged.
 
 ### [ ] S-3: a playthrough knows what day it is
 - Files: `campaign/calendar.py` (new), `campaign/models.py`, `campaign/state.py`, `campaign/start.py`,
@@ -205,3 +207,9 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
 - Deciding what an event means to a story: that is `STORY_CIRCLE_PLAN.md`.
 
 ## Decided while building
+
+- **D-12: A story's lore entry replaces its world's of the same name only when that world builds on a setting.**
+  Otherwise both are kept, as always, since D-6 applied to every world would change running campaigns. `leaves_out`
+  works in any world. Cost if wrong: an author switches one entry off. (S-1)
+- **D-13: A `PUT` that leaves out a field from this plan keeps what is stored,** and so does a scenario's `story`: a
+  client from before them can't know it would drop them. To clear one, send it empty. (S-1, S-2)

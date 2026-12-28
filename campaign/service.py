@@ -20,7 +20,7 @@ from pydantic import ValidationError
 
 from campaign import assist as assist_mod
 from campaign import cast as cast_mod
-from campaign import guard, knowledge, narrator
+from campaign import guard, knowledge, layers, narrator
 from campaign import memory as memory_mod
 from campaign import recall as recall_mod
 from campaign import scene_habits, scene_limits
@@ -107,6 +107,7 @@ def load(tenant: Tenant, campaign_id: str) -> Parts:
         m.display_name = other.name or m.display_name
         players[pid], members[pid] = other, m.id
     scenario = cat.scenarios.get(camp.scenario_id) if camp.scenario_id else None
+    world = layers.composed(tenant, world, scenario)
     templates = {}
     for tid in dict.fromkeys(world.cast + [m.template_id for m in state.cast.values() if m.template_id]):
         t = cat.templates.get(tid)
@@ -199,6 +200,8 @@ def start(tenant: Tenant, world_id: str, player_id: str, scenario_id: str = "", 
     world = cat.worlds.get(world_id)
     if world is None:
         raise NotFound("world not found")
+    if world.kind == "setting":
+        raise Refused("a setting isn't played in: pick one of its worlds")
     ids = list(dict.fromkeys(x for x in [player_id, *(player_ids or [])] if x))
     if not ids:
         raise Refused("say which player character plays")
@@ -215,6 +218,7 @@ def start(tenant: Tenant, world_id: str, player_id: str, scenario_id: str = "", 
             raise NotFound("scenario not found")
         if scenario.world_id != world.id:
             raise Refused("that scenario belongs to another world")
+    world = layers.composed(tenant, world, scenario)
     try:
         state, begin = initial_state(scenario)
     except ValidationError as exc:
@@ -2068,4 +2072,6 @@ def delete_world(tenant: Tenant, world_id: str) -> bool:
     left = [s.name for s in cat.scenarios.list() if s.world_id == world_id]
     if left:
         raise Refused(f"this world still has {len(left)} scenario(s): delete them first ({', '.join(left[:5])})")
+    if left := layers.eras(tenant, world_id):
+        raise Refused(f"{len(left)} world(s) build on this setting: delete them first ({', '.join(left[:5])})")
     return cat.worlds.delete(world_id)

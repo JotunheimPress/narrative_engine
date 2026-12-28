@@ -1578,6 +1578,14 @@
             "title": "Initial State",
             "type": "object"
           },
+          "leaves_out": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Leaves Out",
+            "type": "array"
+          },
           "lore": {
             "default": [],
             "items": {
@@ -1597,6 +1605,11 @@
           "name": {
             "default": "New scenario",
             "title": "Name",
+            "type": "string"
+          },
+          "narrator_guidance": {
+            "default": "",
+            "title": "Narrator Guidance",
             "type": "string"
           },
           "opening": {
@@ -1638,6 +1651,11 @@
           "project_id": {
             "default": "local",
             "title": "Project Id",
+            "type": "string"
+          },
+          "rules": {
+            "default": "",
+            "title": "Rules",
             "type": "string"
           },
           "scene_beats": {
@@ -2193,8 +2211,13 @@
         "type": "object"
       },
       "World": {
-        "description": "A setting shared by campaigns: rules, narrator guidance, lore and a cast.",
+        "description": "Where campaigns are played: rules, narrator guidance, lore and a cast. `kind: \"setting\"` is one that holds\nin every era and isn't played in; a world that `builds_on` it is one of its eras (WORLD_ERAS_PLAN.md D-4).",
         "properties": {
+          "builds_on": {
+            "default": "",
+            "title": "Builds On",
+            "type": "string"
+          },
           "cast": {
             "default": [],
             "items": {
@@ -2220,6 +2243,11 @@
           },
           "id": {
             "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "default": "world",
+            "title": "Kind",
             "type": "string"
           },
           "lore": {

@@ -742,6 +742,18 @@ modes and touches neither.
   runs the fold in the background; a turn makes it step aside (KoboldCPP does one
   generation at a time). A turn whose commit clashes only with the job's own events (`memory.MEMORY_EVENTS`) is
   composed again on top of them; a rollback stops a running fold, and a fold whose turns were undone is dropped.
+- **Setting, world, story, playthrough** ([`WORLD_ERAS_PLAN.md`](WORLD_ERAS_PLAN.md)). The screens call a `Scenario` a
+  *campaign* and a `Campaign` a *playthrough*; stored names and routes keep the old words (D-3):
+
+  | On screen | Stored as | Holds |
+  |---|---|---|
+  | Setting | `World`, `kind: "setting"` | what is true in every era; not played in |
+  | World (era) | `World`, `builds_on` a setting | a period: its state, people and timeline |
+  | Campaign | `Scenario` | the premise, its own people, lore and rules, what it leaves out of the era |
+  | Playthrough | `Campaign` | one run |
+
+  `campaign/layers.py` puts them together when a campaign is loaded (`service.load`, `start`) and stores nothing, so
+  `p.world` is the composed copy: never save it. The nearer layer wins, by lore id or name.
 - **The scenario a campaign started from** ([`CAMPAIGN_SCENARIO_PLAN.md`](CAMPAIGN_SCENARIO_PLAN.md)):
   `service.start` keeps a copy in `campaign_created`'s payload (`scenario: {copy, names}`), so branches and
   rollbacks keep it. It is a reference only: turns still read the live scenario. `GET …/campaigns/{id}/scenario`

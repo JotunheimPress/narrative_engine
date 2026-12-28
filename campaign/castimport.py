@@ -24,6 +24,7 @@ from typing import Any, Dict, List
 
 from pydantic import ValidationError
 
+from campaign import layers
 from campaign.models import (Campaign, CastMember, CharacterKnowledge, Event, LoreEntry, MemberNote,
                              PlayerCharacter, PromotionSuggestion, RelationshipEdge, Template, World, WorldState)
 from campaign.ports import NotFound, Refused, Tenant
@@ -73,6 +74,8 @@ def import_cast(tenant: Tenant, data: Any, *, player_id: str = "", world_id: str
         world = cat.worlds.get(world_id)
         if world is None:
             raise NotFound("world not found")
+        if world.kind == "setting":
+            raise Refused("a setting isn't played in: pick one of its worlds")
         report["used"].append(f"world {world.name}")
 
     # --- members and their templates -------------------------------------------------
@@ -182,7 +185,7 @@ def import_cast(tenant: Tenant, data: Any, *, player_id: str = "", world_id: str
                       extra={"imported_from": {"spec": SPEC, "world": wsrc}})
         report["created"].append(f"world {world.name}")
     else:
-        held = {e.id for e in world.lore}
+        held = {e.id for e in layers.composed(tenant, world).lore}
         for e in lore:
             if e.id not in held:
                 report["warnings"].append(f"fact {e.name or e.id} isn't in {world.name}'s lore: who knows it is "

@@ -43,7 +43,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
 
-from campaign import narrator, service
+from campaign import layers, narrator, service
 from campaign.jobs import MemoryJobs
 from campaign.adventure import KEY as PACK_TAG
 from campaign.models import (AssistRequest, WriteRequest, BranchRequest, CampaignCreate, CampaignPlayerAdd, MemberPut, CastChange, CheckpointRequest, DraftApproval, DriftRequest, GmNarration, PlayerCharacter,
@@ -290,10 +290,12 @@ def build_router(deps: CampaignDeps) -> APIRouter:
 
     # --- the catalog: templates, players, worlds, scenarios ------------------------
     def catalog_routes(path: str, kind: str, cls: Type[BaseModel], collection: str, delete=None,
-                       keep: tuple = ()) -> None:
+                       keep: tuple = (), newer: tuple = (), check=None) -> None:
         """`keep`: fields only their own routes change (a scenario's `pack`, through …/pack): a POST can't set
         them and a PUT leaves them as they are. A PUT also keeps an item's import tag (`extra["adventure_pack"]`),
-        so an editor that doesn't send `extra` back can't take an item out of its adventure pack."""
+        so an editor that doesn't send `extra` back can't take an item out of its adventure pack. `newer`: fields
+        a PUT keeps when it doesn't send them, since a client from before they existed can't know it drops them.
+        `check(tenant, item)` refuses an item that can't be saved as it is."""
         coll = lambda project_id: getattr(deps.tenant(project_id).catalog, collection)   # noqa: E731
 
         def get_or_404(project_id: str, item_id: str):
@@ -309,6 +311,8 @@ def build_router(deps: CampaignDeps) -> APIRouter:
         async def create_item(project_id: str, body: cls):        # type: ignore[valid-type]
             item = cls.model_validate({**body.model_dump(exclude={"id", "created_at", "updated_at", *keep}),
                                        "project_id": project_id})
+            if check:
+                check(deps.tenant(project_id), item)
             return coll(project_id).save(item).model_dump()
 
         async def get_item(project_id: str, item_id: str):
@@ -316,12 +320,14 @@ def build_router(deps: CampaignDeps) -> APIRouter:
 
         async def replace_item(project_id: str, item_id: str, body: cls):   # type: ignore[valid-type]
             old = get_or_404(project_id, item_id)
-            kept = {k: getattr(old, k) for k in keep}
+            kept = {k: getattr(old, k) for k in (*keep, *(n for n in newer if n not in body.model_fields_set))}
             if PACK_TAG in (old.extra or {}):
                 kept["extra"] = {**(body.extra or {}), PACK_TAG: old.extra[PACK_TAG]}
             item = cls.model_validate({**body.model_dump(exclude={"created_at"}), **kept, "id": item_id,
                                        "project_id": project_id, "created_at": old.created_at,
                                        "updated_at": service.now()})
+            if check:
+                check(deps.tenant(project_id), item)
             return coll(project_id).save(item).model_dump()
 
         async def delete_item(project_id: str, item_id: str):
@@ -366,8 +372,10 @@ def build_router(deps: CampaignDeps) -> APIRouter:
 
     catalog_routes("/templates", "template", Template, "templates", service.delete_template)
     catalog_routes("/players", "player", PlayerCharacter, "players", service.delete_player)
-    catalog_routes("/worlds", "world", World, "worlds", service.delete_world)
-    catalog_routes("/scenarios", "scenario", Scenario, "scenarios", keep=("pack",))
+    catalog_routes("/worlds", "world", World, "worlds", service.delete_world,
+                   newer=("kind", "builds_on"), check=layers.check)
+    catalog_routes("/scenarios", "scenario", Scenario, "scenarios", keep=("pack",),
+                   newer=("rules", "narrator_guidance", "leaves_out", "story"))
 
     # --- campaigns ----------------------------------------------------------------
     @r.get("/campaigns", response_model=Page, operation_id="list_campaigns")
