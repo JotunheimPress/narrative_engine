@@ -141,7 +141,7 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
 - Ticket: #40
 - Done 2026-12-28: `campaign/tests/test_timeline.py` → 19 passed; 20 live turns aboard a famous ship two days and one day before she sinks, ten of them the narrator's own, with moves that fish for it → nobody knew.
 
-### [ ] S-6: the story can change what is coming
+### [x] S-6: the story can change what is coming
 - Files: `campaign/timeline.py`, `campaign/jobs.py`, `campaign/tests/test_timeline.py`.
 - Interfaces: `timeline.judge(model, event, records) -> (status, note)`, called after `record_scenes`.
 - Values: at most 3 events per ended scene: those due in the next 90 days whose name, people or `depends_on` the
@@ -152,6 +152,7 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
   `still` case judged `prevented`.
 - Needs: S-5
 - Ticket: #41
+- Done 2026-12-28: `campaign/tests/test_timeline.py` → 25 passed; whole suite → 1506 passed, 66 skipped; 12 live cases twice → 10 and 10 right, no `still` case judged prevented. The misses: an event brought forward was left as it was (both runs), one moved to another place (once), and a contestant's setback was read as a change to the contest (once).
 
 ### [ ] S-7: files carry the new fields
 - Files: `campaign/adventure.py`, `campaign/seedpack.py`, `campaign/projectfile.py`, `campaign/export.py`,
@@ -231,3 +232,6 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
   30 days still comes up when a turn is about it. A prevented one is no fact, and only the narrator hears of it. (S-5)
 - **D-20: Debug and preview hide what is coming,** as they hide the storyteller's plan, since Whimsy's player opens
   them. (S-5)
+- **D-21: The judge must copy the sentence of the scene that shows the change,** and code checks it is there. Without one
+  the event stands. Cost if wrong: a real change is missed, and the player marks it by hand. (S-6)
+- **D-22: A playthrough given its first date later starts looking from there:** the scenes before it are not judged. (S-6)

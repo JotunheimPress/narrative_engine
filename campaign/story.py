@@ -435,6 +435,12 @@ _HEARSAY = re.compile(r"\b(?:(?:they|folk|people|some|everyone)\s+(?:say|says|re
                       r"(?:i|i've|i\u2019ve)\s+heard|word is)\b", re.I)
 
 
+def quoted(quote: str, text: str) -> bool:
+    """Whether a sentence is in the text, its words in a row, and shows something rather than reports a rumour."""
+    q = _plain(quote)
+    return len(q.split()) >= QUOTE_WORDS and f" {q} " in f" {_plain(text)} " and not _HEARSAY.search(quote)
+
+
 def _found(quote: str, evs: List[Event]) -> Optional[Event]:
     """The turn that has the quote, its words in a row; None for a short or made-up one."""
     q = _plain(quote)
@@ -537,7 +543,7 @@ async def check(tenant: Tenant, campaign_id: str, p, model, circle: StoryCircle,
             c.diverged = c.diverged + 1 if v.answer == "diverged" else 0
         return True
 
-    return await _store(tenant, campaign_id, Event(type="story_beat", source="model", payload={
+    return await store(tenant, campaign_id, Event(type="story_beat", source="model", payload={
         "circle": circle.id, "beat": n, "answer": "replanned" if new is not None else v.answer}), change)
 
 
@@ -618,7 +624,7 @@ async def open_episode(tenant: Tenant, campaign_id: str, p, model, events: List[
                     beats=[StoryBeat(n=i, intent=x.replace("someone in this story", owner), status="now" if i == 1 else "ahead")
                            for i, x in enumerate(got.beats, 1)],
                     opened_seq=last, beat_seq=since, judged_seq=since)
-    return await _store(tenant, campaign_id, Event(type="story_planned", source="model", payload={"circle": c.id}),
+    return await store(tenant, campaign_id, Event(type="story_planned", source="model", payload={"circle": c.id}),
                         lambda st, _: (main(st) is not None and seed.owner in st.cast and not active(st, "episode")
                                        and (st.circles.append(c) or True)))
 
@@ -639,7 +645,7 @@ async def fade(tenant: Tenant, campaign_id: str, circle: StoryCircle, events: Li
             return False
         c.status, c.closed_seq = "faded", last
         return True
-    return await _store(tenant, campaign_id, Event(type="story_beat", source="model", payload={
+    return await store(tenant, campaign_id, Event(type="story_beat", source="model", payload={
         "circle": circle.id, "beat": circle.current, "answer": "faded"}), change)
 
 
@@ -669,16 +675,16 @@ def revealed(state: WorldState, events: List[Event], viewer: Optional[str] = Non
 # --------------------------------------------------------------------------
 # The background job
 # --------------------------------------------------------------------------
-async def _store(tenant: Tenant, campaign_id: str, ev: Event, change: Callable[[WorldState, List[Event]], bool]):
+async def store(tenant: Tenant, campaign_id: str, ev: Event, change: Callable[[WorldState, List[Event]], bool]):
     """`change` onto a fresh read, as its own revision; False from it stores nothing. A turn may land between."""
-    store = tenant.campaigns
+    held = tenant.campaigns
     for _ in range(3):
-        fresh = await asyncio.to_thread(store.load_state, campaign_id)
-        timeline = await asyncio.to_thread(store.read_timeline, campaign_id)
+        fresh = await asyncio.to_thread(held.load_state, campaign_id)
+        timeline = await asyncio.to_thread(held.read_timeline, campaign_id)
         if fresh is None or not change(fresh, timeline):
             return None
         try:
-            await asyncio.to_thread(store.commit, campaign_id, [ev], fresh, fresh.state_revision)
+            await asyncio.to_thread(held.commit, campaign_id, [ev], fresh, fresh.state_revision)
             return ev
         except RevisionClash:
             continue
@@ -697,7 +703,7 @@ async def work(tenant: Tenant, model, campaign_id: str) -> Optional[Event]:
             return None
         if main(p.state) is None:
             c = await plan(p, model, events)
-            return await _store(tenant, campaign_id, Event(type="story_planned", source="model",
+            return await store(tenant, campaign_id, Event(type="story_planned", source="model",
                                                            payload={"circle": c.id}),
                                 lambda st, _: main(st) is None and (st.circles.append(c) or True))
         done = None

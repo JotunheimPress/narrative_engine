@@ -19,7 +19,7 @@ import uuid
 from typing import Any, Awaitable, Callable, Dict, Optional, Set
 
 from campaign import cast as cast_mod
-from campaign import memory, recall, story
+from campaign import memory, recall, story, timeline
 from campaign.auth_context import detached
 from campaign.models import Event
 from campaign.ports import Model, RevisionClash, Tenant
@@ -260,6 +260,7 @@ class MemoryJobs:
                                             store.read_timeline(campaign_id), player.name or "the player")
                 await self.catch_up_core(store, campaign_id, k, events, player, context_tokens)
                 await self.fill_relations(store, campaign_id, k, player)
+                await timeline.work(tenant, k, campaign_id)
                 await story.work(tenant, k, campaign_id)     # before the fold, which can take a minute
                 state = store.load_state(campaign_id) or state
                 if not memory.needs_fold(state, events):

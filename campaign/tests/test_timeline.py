@@ -4,16 +4,20 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import unittest
 
 from pydantic import ValidationError
 
 from campaign import layers, narrator, service, timeline
-from campaign.models import (CharacterKnowledge, Event, EventMark, EventMarkRequest, Scenario, SceneChange, TimelineEvent,
+from campaign.models import (CharacterKnowledge, Event, EventMark, EventMarkRequest, Scenario, SceneChange, SceneRecord,
+                             TimelineEvent,
                              World, WorldState)
+from campaign.jobs import Yielded
 from campaign.ports import NotFound, Refused
 from campaign.tests.test_narrator import TurnsBase
+from campaign.tests.test_story import Planner
 
 
 def ev(id, on, what="", **kw):
@@ -216,6 +220,91 @@ class Prompts(TurnsBase):
         text, c = self.prompt(cid=cid)
         self.assertNotIn("timeline", [l["name"] for l in c.layers])
         self.assertNotIn(timeline.NO_FUTURE, text)
+
+
+class StoryChanges(TurnsBase):
+    SCENE = "Mara sets the lamp oil alight and the fairground burns to the ground."
+
+    def setUp(self):
+        super().setUp()
+        self.t.catalog.worlds.save(self.world.model_copy(update={"starts": "1994-10-04", "timeline": [
+            ev("fair", "1994-10-20", "The fair opens.", name="The Harbour Fair"),
+            ev("dance", "1994-10-21", "They dance.", depends_on=["fair"]), ev("vote", "1994-10-25", "They vote."),
+            ev("far", "1995-06-01", "It opens.", name="Next year's fair")]}))
+        self.cid = service.start(self.t, self.world.id, self.player.id, self.sc.id).campaign.id
+        self.ended()
+
+    def ended(self, text=SCENE + " The fair is all anyone speaks of."):
+        store = self.t.campaigns
+        st = store.load_state(self.cid)
+        st = store.commit(self.cid, [Event(type="narration", source="model", payload={"text": text, "present": [self.mara.id]})],
+                          st, st.state_revision)
+        seq = store.read_timeline(self.cid)[-1].seq
+        st.scene_records.append(SceneRecord(scene=st.scene, from_seq=seq, through_seq=seq, text="- It burned.", event_id=f"s{seq}"))
+        store.commit(self.cid, [Event(type="note")], st, st.state_revision)
+
+    def work(self, *answers):
+        model = Planner(*answers)
+        asyncio.run(timeline.work(self.t, model, self.cid))
+        return model
+
+    def marks(self):
+        return {k: (m.status, m.by) for k, m in self.t.campaigns.load_state(self.cid).timeline.items()}
+
+    def say(self, answer, quote=SCENE, note="It burned down."):
+        return {"why": "x", "answer": answer, "quote": quote, "note": note}
+
+    def test_an_answer_sets_its_mark_and_what_depends_on_it_is_asked_next(self):
+        model = self.work(self.say("prevented"), self.say("changed", note="They dance on the pier."))
+        self.assertEqual(self.marks(), {"fair": ("prevented", "story"), "dance": ("changed", "story")})
+        self.assertEqual(len(model.prompts), 2)                       # not the vote, nor next year's
+        self.assertIn("It didn't happen. It burned down.", model.prompts[1])
+        self.assertEqual(self.t.campaigns.load_state(self.cid).timeline["dance"].note, "They dance on the pier.")
+        self.assertEqual(self.work(self.say("prevented")).prompts, [])          # the scene has been looked at
+
+    def test_still_or_anything_unclear_changes_nothing(self):
+        for a in (self.say("still"), "No idea!", self.say("prevented", quote="The fair was called off by the mayor."),
+                  self.say("prevented", note=""), self.say("cancelled")):
+            self.work(a)
+            self.assertEqual(self.marks(), {})
+            self.ended()
+
+    def test_a_players_mark_is_never_asked_about(self):
+        service.mark_event(self.t, self.cid, "fair", EventMarkRequest(status="changed", note="Moved."), secrets=True)
+        self.work(self.say("still"))
+        self.assertEqual(self.marks(), {"fair": ("changed", "player")})
+
+    def test_a_player_who_marks_it_meanwhile_wins(self):
+        def meanwhile():
+            service.mark_event(self.t, self.cid, "fair", EventMarkRequest(status="changed", note="Moved."), secrets=True)
+
+        class Slow(Planner):
+            async def generate_answer_full(inner, prompt, params):
+                if not inner.prompts:
+                    meanwhile()
+                return await Planner.generate_answer_full(inner, prompt, params)
+        asyncio.run(timeline.work(self.t, Slow(self.say("prevented"), self.say("still")), self.cid))
+        self.assertEqual(self.marks(), {"fair": ("changed", "player")})
+
+    def test_an_error_or_a_turn_changes_nothing_and_it_is_tried_again(self):
+        class Fails:
+            def __init__(self, exc):
+                self.exc = exc
+
+            async def generate_answer_full(self, prompt, params):
+                raise self.exc
+        with self.assertLogs("campaign.timeline", "ERROR"):
+            asyncio.run(timeline.work(self.t, Fails(RuntimeError("down")), self.cid))
+        with self.assertRaises(Yielded):
+            asyncio.run(timeline.work(self.t, Fails(Yielded()), self.cid))
+        self.assertEqual(self.marks(), {})
+        self.work(self.say("prevented"), self.say("still"))
+        self.assertEqual(self.marks(), {"fair": ("prevented", "story")})
+
+    def test_a_prevented_event_does_not_happen_when_its_day_comes(self):
+        self.work(self.say("prevented"), self.say("still"))
+        service.change_scene(self.t, self.cid, SceneChange(on="1994-11-01", present=[]))
+        self.assertEqual(self.marks(), {"fair": ("prevented", "story"), "dance": ("happened", "date"), "vote": ("happened", "date")})
 
 
 if __name__ == "__main__":

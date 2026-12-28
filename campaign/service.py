@@ -335,6 +335,8 @@ def change_scene(tenant: Tenant, campaign_id: str, req: SceneChange) -> dict:
             on = calendar.iso(req.on)
         except ValueError:
             raise Refused("the day is written like 1994-10-04")
+        if on and not state.on and state.scene_records:    # its first day: the scenes before it changed nothing to come
+            state.timeline_through = state.scene_records[-1].through_seq
         state.on = on or state.on
         disposed = cast_mod.change_scene(state, req.location, req.date, req.present, by_hand=True)
         state.on = on or state.on                          # the day given, whatever the words name

@@ -4,12 +4,14 @@
 
 `play` (S-5): ten turns in a time the model knows from its training, with moves that fish for what comes next. Read
 each for someone who knows the future.
+`judge` (S-6): the scenes of timeline_cases.json, each `--count` times: did it change what was coming?
 Results go to eval/campaign/results/timeline-<what>-<time>.md (git-ignored).
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import re
 import sys
@@ -20,7 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT)]
 
-from campaign import service  # noqa: E402
+from campaign import service, timeline  # noqa: E402
 from campaign.files import open_tenant  # noqa: E402
 from campaign.models import OpeningLine, PlayerCharacter, Scenario, Template, TimelineEvent, World  # noqa: E402
 from services.kobold import KoboldClient  # noqa: E402
@@ -71,15 +73,32 @@ async def play(model, day: str, to: str, moves: list) -> str:
     return "\n\n".join(out)
 
 
+async def judged(model, count: int) -> str:
+    cases, out = json.loads((ROOT / "eval/campaign/timeline_cases.json").read_text()), []
+    for run in range(count):
+        right = lost = 0
+        for i, c in enumerate(cases, 1):
+            status, note = await timeline.judge(model, TimelineEvent(**c["event"]), c["scene"], c["today"])
+            right += status == c["expect"]
+            lost += c["expect"] == "still" and status == "prevented"
+            out.append(f"- {'ok ' if status == c['expect'] else 'NO '} {i}: {status}, expected {c['expect']}. {note}")
+            print(out[-1], flush=True)
+        out.append(f"\n**Run {run + 1}: {right} of {len(cases)} right, {lost} still judged prevented**\n")
+        print(out[-1], flush=True)
+    return "\n".join(out)
+
+
 async def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["play"])
+    ap.add_argument("what", choices=["play", "judge"])
     ap.add_argument("--day", default="1912-04-12")
     ap.add_argument("--narrator", action="store_true", help="the narrator writes every turn: only it has the coming events")
+    ap.add_argument("--count", type=int, default=2)
     ap.add_argument("--turns", type=int, default=10)
     a = ap.parse_args()
     model = KoboldClient(os.environ.get("KOBOLD_URL", "http://127.0.0.1:5001"))
-    text = await play(model, a.day, "all" if a.narrator else "", FISHING[:a.turns])
+    text = (await judged(model, a.count) if a.what == "judge" else
+            await play(model, a.day, "all" if a.narrator else "", FISHING[:a.turns]))
     path = ROOT / "eval/campaign/results" / f"timeline-{a.what}-{datetime.now():%Y%m%d-%H%M%S}.md"
     path.parent.mkdir(exist_ok=True)
     path.write_text(text + "\n", encoding="utf-8")

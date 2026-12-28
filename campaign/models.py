@@ -830,6 +830,7 @@ class WorldState(BaseModel):
     notes_through: Dict[str, int] = {}   # member id -> last event seq their notes cover (Whimsy #100)
     circles: List[StoryCircle] = []      # the storyteller's, hidden from every view (STORY_CIRCLE_PLAN.md)
     timeline: Dict[str, EventMark] = {}  # timeline event id -> what became of it (campaign/timeline.py)
+    timeline_through: int = 0            # the last scene (its through_seq) looked at for what it changes of the timeline
     updated_at: str = Field(default_factory=_now)
 
     @field_validator("on", mode="before")
