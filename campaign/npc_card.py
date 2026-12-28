@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
+from bifrost.hub.item import ID as HUB_ID
+
 from campaign import adventure, convert
 from campaign.hub_out import KEY as HUB
 from campaign.models import Template
@@ -97,4 +99,13 @@ def _from_hub(t: Template, card: Dict[str, Any], base_card: Optional[Dict[str, A
     if not now or (isinstance(have, dict) and have.get("id") and now == _hub_in(base_card)):
         return t
     kept = {k: v for k, v in have.items() if k != "content"} if isinstance(have, dict) else {}
-    return t.model_copy(update={"extra": {**(t.extra or {}), HUB: {**kept, **now}}, "seed_id": t.seed_id or now["id"]})
+    # Their own lore names who knows it by hub id, which npc_maker leaves as it is: those wait too (D-10).
+    lore, waits = [e.model_copy(deep=True) for e in t.lore], {}
+    for e in lore:
+        if left := [a for a in dict.fromkeys(e.access) if HUB_ID.fullmatch(a)]:
+            waits[e.id] = left
+            e.access = [a for a in e.access if a not in left]
+    kept.pop("waiting", None)
+    return t.model_copy(update={"extra": {**(t.extra or {}), HUB: {**kept, **now, **({"waiting": {"lore": waits}} if waits
+                                                                                      else {})}},
+                                "lore": lore, "seed_id": t.seed_id or now["id"]})

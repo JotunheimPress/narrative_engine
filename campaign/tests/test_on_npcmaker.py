@@ -264,6 +264,20 @@ class ArrivesFromNpcMaker(NpcBase):
         self.assertIn("SECRET-5c2", json.dumps(narrator.compile_core(scene, member, 16384).messages))
         self.assertEqual(self.c.get(url, headers=self.h()).json(), view)
 
+    def test_their_own_lore_waits_for_who_it_names(self):
+        wren = "wren-00000002"
+        self.stub.add({"name": "Tam", "extensions": {"hub": self.HUB}, "character_book": {"entries": [
+            {"id": "own1", "content": "SECRET-a1", "visibility": "restricted", "access": [wren, "someone-here"]}]}})
+        tam = self.read_later()[0]
+        self.assertEqual((tam["lore"][0]["access"], tam["extra"]["hub"]["waiting"]),
+                         (["someone-here"], {"lore": {"own1": [wren]}}))
+        self.assertEqual(self.read_later()[0], tam)
+        self.stub.add({"name": "Wren", "extensions": {"hub": {"id": wren, "version": 1, "source": "Halo"}}})
+        now = {t["name"]: t for t in self.read_later()}
+        now = {t["name"]: t for t in self.read_later()}
+        self.assertEqual(now["Tam"]["lore"][0]["access"], ["someone-here", now["Wren"]["id"]])
+        self.assertNotIn("waiting", now["Tam"]["extra"]["hub"])
+
     def test_connecting_that_fails_is_tried_again_and_stops_no_read(self):
         with auth_context.as_caller(OWNER):
             hub_in.add(self.tenant, self.hub, HubAddRequest(era={"id": "harbour-00000001"}))
@@ -275,6 +289,10 @@ class ArrivesFromNpcMaker(NpcBase):
         self.assertEqual(len(self.worlds()[0].lore[0].access), 1)
 
     def test_an_update_of_one_npc_maker_added(self):
+        # As npc_maker stores a card: every field it has, with its own dates.
+        self.stub.keep = lambda card: {"appearance": "", "power_dynamic": 0.0, "social_acceptance": 50.0, "scenario": "",
+                                       "tags": [], "alternate_greetings": [], "character_book": None,
+                                       "created_at": "2026-12-28T00:00:00", "updated_at": "2026-12-28T00:00:01", **card}
         npc = self.stub.add({"name": "Tam", "description": "A deckhand.", "extensions": {"hub": self.HUB}})
         tam = self.read_later()[0]
         self.folder.add(self.tam(2, "Older now."))
@@ -290,9 +308,10 @@ class ArrivesFromNpcMaker(NpcBase):
     def test_one_edited_in_npc_maker_is_not_updated(self):
         npc = self.stub.add({"name": "Tam", "description": "A deckhand.", "extensions": {"hub": self.HUB}})
         self.read_later()
-        self.stub.edit(npc["id"], description="Mine.")
-        self.read_later()
         self.folder.add(self.tam(2, "Older now."))
-        with auth_context.as_caller(OWNER):
-            self.assertTrue(hub_in.updates(self.tenant, self.hub)[0]["edited"])
+        for change in ({"description": "Mine."}, {"description": "A deckhand.", "appearance": "tall"}):
+            self.stub.edit(npc["id"], **change)
+            self.read_later()
+            with auth_context.as_caller(OWNER):
+                self.assertTrue(hub_in.updates(self.tenant, self.hub)[0]["edited"], change)
 
