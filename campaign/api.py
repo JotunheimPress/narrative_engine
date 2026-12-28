@@ -452,8 +452,9 @@ def build_router(deps: CampaignDeps) -> APIRouter:
     @r.get("/campaigns/{campaign_id}/timeline", operation_id="campaign_timeline")
     async def campaign_timeline(project_id: str, campaign_id: str, secrets: bool = False, player_id: str = ""):
         """What has happened in the campaign's era: `on` (its day), and the `events` whose day has passed and that the
-        player's character may know, oldest first, each with its `status` and how it went. Nothing says that more
-        are coming, unless `secrets` (the GM's and the author's), which gives every one."""
+        player's character may know, oldest first, each with its `status` and how it went. `coming` has only those
+        the character was told of beforehand (in its `access`); nothing says that there are more, unless `secrets`
+        (the GM's and the author's), which gives every one in `events`."""
         return service.timeline(deps.tenant(project_id), campaign_id, secrets, auth.own_player(player_id))
 
     @r.put("/campaigns/{campaign_id}/timeline/{event_id}", operation_id="mark_event")

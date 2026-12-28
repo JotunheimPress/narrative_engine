@@ -1816,15 +1816,17 @@ def story_told(tenant: Tenant, campaign_id: str, secrets: bool = False, player_i
 
 
 def timeline(tenant: Tenant, campaign_id: str, secrets: bool = False, player_id: str = "") -> dict:
-    """The era's events: those that have passed and the player's character may know, or with `secrets` every one."""
+    """The era's events: those that have passed and the player's character may know, and in `coming` those they were
+    told of beforehand; or with `secrets` every one."""
     p = load(tenant, campaign_id)
     out = {"on": p.state.on, "starts": p.world.starts, "ends": p.world.ends}
     if secrets:
         return {**out, "events": timeline_mod.whole(p.world.timeline, p.state)}
     pc, mid = viewer(p, player_id)
     first = p.state.player()
-    return {**out, "events": timeline_mod.told(p.world.timeline, p.state, mid or (first.id if first else ""),
-                                               p.templates, pc)}
+    who = (p.state, mid or (first.id if first else ""), p.templates, pc)
+    return {**out, "events": timeline_mod.told(p.world.timeline, *who),
+            "coming": timeline_mod.ahead(p.world.timeline, *who)}
 
 
 def mark_event(tenant: Tenant, campaign_id: str, event_id: str, req: EventMarkRequest, secrets: bool = False) -> dict:

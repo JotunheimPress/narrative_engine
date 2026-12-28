@@ -77,6 +77,16 @@ def told(events: List[TimelineEvent], state: WorldState, viewer: str, templates:
             if passed(e, state) and knowledge.knows(as_lore(e, state), state, viewer, mine, pc)]
 
 
+def ahead(events: List[TimelineEvent], state: WorldState, viewer: str, templates: Dict[str, Template],
+          pc: Optional[PlayerCharacter]) -> List[dict]:
+    """What isn't over yet and the player's character was told of beforehand, as it was to go: a mark on it is the
+    storyteller's to keep. `templates` by template id."""
+    mine = {mid: templates[m.template_id] for mid, m in state.cast.items() if m.template_id in templates}
+    return [{"id": e.id, "name": e.name, "on": e.on, "until": e.until, "text": e.what} for e in ordered(events)
+            if state.on and not passed(e, state)
+            and knowledge.knows(as_lore(e, state).model_copy(update={"visibility": "restricted"}), state, viewer, mine, pc)]
+
+
 def whole(events: List[TimelineEvent], state: WorldState) -> List[dict]:
     """Every event, the author's and the GM's: with what is to come."""
     return [{**row(e, state), "what": e.what, "access": e.access, "after": e.after, "depends_on": e.depends_on,

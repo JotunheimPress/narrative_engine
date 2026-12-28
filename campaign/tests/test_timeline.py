@@ -111,6 +111,19 @@ class Played(TurnsBase):
         self.assertEqual([(e["id"], e["passed"]) for e in every][-1], ("fair", False))
         self.assertEqual(len(every), 5)
 
+    def test_what_they_were_told_of_beforehand_is_coming_and_nothing_else(self):
+        coming = lambda: service.timeline(self.t, self.cid)["coming"]                 # noqa: E731
+        self.assertEqual(coming(), [])                                 # the storm, the vote and the fair aren't hinted at
+        w = self.t.catalog.worlds.get(self.world.id)
+        w.timeline = [e.model_copy(update={"access": [self.player.id]}) if e.id == "storm" else e for e in w.timeline]
+        self.t.catalog.worlds.save(w)
+        service.mark_event(self.t, self.cid, "storm", EventMarkRequest(status="prevented", note="Hush."), secrets=True)
+        self.assertEqual([(e["id"], sorted(e)) for e in coming()], [("storm", ["id", "name", "on", "text", "until"])])
+        self.assertNotIn("Hush.", str(coming()))
+        self.go("1994-10-13")
+        self.assertEqual(coming(), [])
+        self.assertNotIn("coming", service.timeline(self.t, self.cid, secrets=True))
+
     def test_a_mark_is_corrected_once_the_day_has_passed(self):
         with self.assertRaises(NotFound):
             service.mark_event(self.t, self.cid, "storm", EventMarkRequest(status="prevented"))

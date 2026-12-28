@@ -4581,7 +4581,7 @@
     },
     "/api/v1/projects/{project_id}/campaigns/{campaign_id}/timeline": {
       "get": {
-        "description": "What has happened in the campaign's era: `on` (its day), and the `events` whose day has passed and that the\nplayer's character may know, oldest first, each with its `status` and how it went. Nothing says that more\nare coming, unless `secrets` (the GM's and the author's), which gives every one.",
+        "description": "What has happened in the campaign's era: `on` (its day), and the `events` whose day has passed and that the\nplayer's character may know, oldest first, each with its `status` and how it went. `coming` has only those\nthe character was told of beforehand (in its `access`); nothing says that there are more, unless `secrets`\n(the GM's and the author's), which gives every one in `events`.",
         "operationId": "campaign_timeline",
         "parameters": [
           {

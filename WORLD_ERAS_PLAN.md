@@ -249,3 +249,5 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
   story starts. `dry_run` says which. (S-8)
 - **D-28: `lore_missing` counts what anyone in the playthrough knows, public lore included,** but not what only the
   narrator has. Cost if wrong: a move that means to leave lore behind needs `force`. (S-8)
+- **D-29: A player's timeline has `coming`: events their character was told of beforehand,** without any mark on them, so
+  Whimsy's Timeline tab can show them. What they don't know of is still nowhere in it. (For Whimsy's S-4)
