@@ -121,7 +121,7 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
 - Ticket: #49
 - Done 2026-12-27: stub tests in `campaign/tests/test_story.py`; the 16 cases on the live model twice → 15 and 15 right, 0 false landed.
 
-### [ ] S-5: episodes grow out of play
+### [x] S-5: episodes grow out of play
 - Files: `campaign/story.py`, `campaign/jobs.py`, `campaign/tests/test_story.py`.
 - Interfaces: `story.seeds(scene) -> [{kind: "goal"|"thread"|"event", owner, text}]`; `story.open_episode`.
 - Values: when none is active and 6 turns have passed since the last, one may open, from a side character's goal, a
@@ -132,6 +132,7 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
   episode completes, and none opens on top of another.
 - Needs: S-4
 - Ticket: #50
+- Done 2026-12-28: tests in `campaign/tests/test_story.py`; 60 live turns → one episode complete (turns 7 to 39), a second opened at turn 46, none on top of another.
 
 ### [ ] S-6: era events become beats
 - Files: `campaign/story.py`, `campaign/timeline.py`, `campaign/tests/test_story.py`.
