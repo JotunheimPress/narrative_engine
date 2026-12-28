@@ -47,12 +47,16 @@ None.
 - Ticket: #59
 - Done 2026-12-28: `unittest` → campaign 1,554 run, OK, 20 of them new (14 skipped), the Postgres ones again on a scratch Postgres 271 OK, chat 392 OK (19 skipped), rhapsode 199 OK
 
-### [ ] S-2: Live
+### [x] S-2: Live
 - Rebuild and restart narrative_engine. **This changes a running service: ask first.** Undo: tag the image before as
   `narrative_engine:pre-play-as-cast`, and run that one.
 - Check: healthy, existing campaigns open, and a test player made from a template appears once.
 - Needs: S-1
 - Ticket: #60
+- Done 2026-12-28: healthy, same settings and mounts; all 8 campaigns of 7 projects open (read only); in a scratch project, since
+  deleted, a player made from Corwin's template is the one Corwin in the cast. What runs is the image from before (b45c879) with only
+  this plan's files on top, as `narrative_engine:play-as-cast`: the content hub, on `master` since, waits for its own go-live
+  (jp-parent `docs/spec-content-hub.md` S-10). A rebuild from `master` has both. No turn with the real model yet.
 
 ## Likely failures
 
