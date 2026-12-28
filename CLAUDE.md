@@ -755,7 +755,10 @@ modes and touches neither.
   `campaign/layers.py` puts them together when a campaign is loaded (`service.load`, `start`) and stores nothing, so
   `p.world` is the composed copy: never save it. The nearer layer wins, by lore id or name.
   In a world with dates (`World.starts`), `WorldState.on` is the day and `date` only the time of it; read them with
-  `calendar.when(state)` and change them with `calendar.tell` (`campaign/calendar.py`), never by assigning `date`.
+  `calendar.when(state)` and change them with `calendar.tell` (`campaign/calendar.py`), never by assigning `date`. An era's events
+  (`campaign/timeline.py`) happen when their day passes, unless the story or a person marked them otherwise; nothing a
+  player can reach may show one that is still to come. `service.move` puts a playthrough in another world or story, and a
+  rollback can't go past that.
 - **The scenario a campaign started from** ([`CAMPAIGN_SCENARIO_PLAN.md`](CAMPAIGN_SCENARIO_PLAN.md)):
   `service.start` keeps a copy in `campaign_created`'s payload (`scenario: {copy, names}`), so branches and
   rollbacks keep it. It is a reference only: turns still read the live scenario. `GET …/campaigns/{id}/scenario`

@@ -166,7 +166,7 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
 - Ticket: #42
 - Done 2026-12-28: `campaign/tests/test_eras_files.py` → 9 passed, with a pack of an era giving the same narrator and character prompts in an empty project; whole suite → 1515 passed, 66 skipped.
 
-### [ ] S-8: a playthrough can move to another world
+### [x] S-8: a playthrough can move to another world
 - Files: `campaign/service.py`, `campaign/api.py`, `openapi/v1.json`, `campaign/tests/test_move.py` (new).
 - Interfaces: `POST …/campaigns/{id}/move {world_id, scenario_id, on, dry_run}` ->
   `{moved, lore_missing: [names], cast_missing: [names]}`; one new event, `campaign_moved`.
@@ -176,6 +176,7 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
   nothing; a rollback to before the move is refused with the reason.
 - Needs: S-4
 - Ticket: #43
+- Done 2026-12-28: `campaign/tests/test_move.py` → 7 passed; whole suite → 1522 passed, 66 skipped; those run on a scratch Postgres (`NE_PG_LIVE=1`) → 273 passed.
 
 ### [ ] S-9: live on the workstation
 - **Changes a running service: ask first.** Whimsy's S-1 to S-5 go live with it.
@@ -242,3 +243,9 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
   under by hand. Its events take their id from their name, so a playthrough's marks still find them. (S-7)
 - **D-25: The player's export counts every event it leaves out,** coming or not theirs to know, in one number, so it
   doesn't say which. The timeline page still gives no number. (S-7)
+- **D-26: A branch made from before a move plays in the old world and story,** which the move's event keeps. That is the
+  way back, since a rollback past a move is refused. (S-8)
+- **D-27: A move without a day keeps the playthrough's own when the new world has it,** and otherwise takes the day that
+  story starts. `dry_run` says which. (S-8)
+- **D-28: `lore_missing` counts what anyone in the playthrough knows, public lore included,** but not what only the
+  narrator has. Cost if wrong: a move that means to leave lore behind needs `force`. (S-8)

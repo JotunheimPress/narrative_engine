@@ -27,7 +27,7 @@ from campaign import scene_habits, scene_limits
 from campaign import state as state_mod
 from campaign import story as story_mod
 from campaign import timeline as timeline_mod
-from campaign.models import (Campaign, CampaignOptions, CharacterKnowledge, CampaignOptionsRequest, CastChange, CastMember, Draft, DraftChange, DriftRequest, Event, EventMark, EventMarkRequest, PlayerCharacter, Scenario, SceneChange,
+from campaign.models import (Campaign, CampaignOptions, CharacterKnowledge, CampaignOptionsRequest, CastChange, CastMember, Draft, DraftChange, DriftRequest, Event, EventMark, EventMarkRequest, MoveRequest, PlayerCharacter, Scenario, SceneChange,
                              Template, World, WorldState)
 from campaign.ports import DRAFT_OPEN, Model, NotFound, Refused, RevisionClash, StoreUnavailable, Tenant
 from campaign.start import initial_state
@@ -176,7 +176,9 @@ def scenario_view(tenant: Tenant, campaign_id: str, secrets: bool = False) -> di
     camp = tenant.campaigns.load_campaign(campaign_id)
     if camp is None:
         raise NotFound("campaign not found")
-    created = next((e for e in tenant.campaigns.read_timeline(campaign_id) if e.type == "campaign_created"), None)
+    # The one it moved to since, if it did (WORLD_ERAS_PLAN.md S-8).
+    created = next((e for e in reversed(tenant.campaigns.read_timeline(campaign_id))
+                    if e.type in ("campaign_created", "campaign_moved")), None)
     from campaign.export import kept_scenario, scenario_player_view
     kept = kept_scenario(created.payload.get("scenario")) if created is not None else None
     live = tenant.catalog.scenarios.get(camp.scenario_id) if camp.scenario_id else None
@@ -1883,12 +1885,88 @@ def rollback(tenant: Tenant, campaign_id: str, revision: int, expected_revision:
     from campaign.ports import CampaignError
     p = load(tenant, campaign_id)
     expected = p.state.state_revision if expected_revision is None else expected_revision
+    if any(e.revision > revision for e in _moves(tenant, campaign_id)):
+        raise Refused("this campaign has moved to another world or story since then, so it can't go back to before "
+                      "that. A branch from that point plays on in the old one")
     try:
         return tenant.campaigns.rollback(campaign_id, revision, expected).state_revision
     except RevisionClash:
         raise
     except CampaignError as exc:
         raise Refused(str(exc))
+
+
+MOVE_BUSY = "a turn is being written for this campaign: move it when it's done"
+
+
+def _moves(tenant: Tenant, campaign_id: str) -> List[Event]:
+    """The campaign's moves to another world or story, oldest first."""
+    return [e for e in tenant.campaigns.read_timeline(campaign_id) if e.type == "campaign_moved"]
+
+
+def _day_there(state: WorldState, world: World, scenario: Optional[Scenario], given: str) -> str:
+    """The day a campaign moves to: the one given, else its own when the world has it, else where that story starts."""
+    try:
+        on = calendar.iso(given)
+    except ValueError:
+        raise Refused("the day is written like 1994-10-04")
+    fits = state.on and (not world.starts or state.on >= world.starts) and (not world.ends or state.on <= world.ends)
+    return on or (state.on if fits else "") or (scenario.starts_on if scenario else "") or world.starts or state.on
+
+
+def move(tenant: Tenant, campaign_id: str, req: MoveRequest) -> dict:
+    """The campaign plays on in another world or story (WORLD_ERAS_PLAN.md S-8). Its cast, relationships, memories
+    and story aren't touched; what its members know is matched by lore id."""
+    p, cat = load(tenant, campaign_id), tenant.catalog
+    if writing(tenant, campaign_id):
+        raise Refused(MOVE_BUSY)
+    world = cat.worlds.get(req.world_id)
+    if world is None:
+        raise NotFound("world not found")
+    if world.kind == "setting":
+        raise Refused("a setting isn't played in: pick one of its worlds")
+    scenario = cat.scenarios.get(req.scenario_id) if req.scenario_id else None
+    if req.scenario_id and scenario is None:
+        raise NotFound("scenario not found")
+    if scenario is not None and scenario.world_id != world.id:
+        raise Refused("that scenario belongs to another world")
+    if (world.id, req.scenario_id) == (p.campaign.world_id, p.campaign.scenario_id):
+        raise Refused("the campaign is already there")
+    world = layers.composed(tenant, world, scenario)
+    state = p.state.model_copy(deep=True)
+    if on := _day_there(state, world, scenario, req.on):
+        if not state.on:                                   # its first day: as in change_scene, and in start
+            state.date = calendar.time_of(state.date, on)
+            if state.scene_records:
+                state.timeline_through = state.scene_records[-1].through_seq
+        state.on = on
+        timeline_mod.settle(state, world.timeline)
+    theirs = list(dict.fromkeys(world.cast + (scenario.members if scenario else [])))
+    templates = {**p.templates, **{t: x for t in theirs if (x := cat.templates.get(t)) is not None}}
+    here = narrator.CampaignScene(world=p.world, player=p.player, state=p.state, templates=p.templates,
+                                  events=[], player_input="", scenario=p.scenario)
+    there = narrator.CampaignScene(world=world, player=p.player, state=state, templates=templates,
+                                   events=[], player_input="", scenario=scenario)
+    held = {e.id for e in narrator.all_lore(there, whole_cast=True)}
+    by_member = narrator.member_templates(here)
+    people = {knowledge.EVERYONE, *p.state.cast}
+    lore = list(dict.fromkeys(e.name or e.id for e in narrator.all_lore(here, whole_cast=True)
+                              if e.id not in held and people & knowledge.knowers(e, p.state, by_member, p.player)))
+    cast = [m.display_name for m in state.cast.values()
+            if m.template_id and m.status == "active" and m.template_id not in theirs]
+    out = {"moved": False, "on": state.on, "revision": p.state.state_revision, "lore_missing": lore, "cast_missing": cast}
+    if req.dry_run:
+        return out
+    if lore and not req.force:
+        raise Refused(f"{len(lore)} thing(s) known in this campaign aren't there: {', '.join(lore[:5])}"
+                      f"{', …' if len(lore) > 5 else ''}. Send force to move it anyway")
+    place = {"world_id": req.world_id, "scenario_id": req.scenario_id}
+    ev = Event(type="campaign_moved", source="player", payload={
+        "from": {"world_id": p.campaign.world_id, "scenario_id": p.campaign.scenario_id}, "to": place, "on": state.on,
+        "lore_missing": lore, **({"scenario": scenario_copy(scenario, templates)} if scenario else {})})
+    revision = p.state.state_revision if req.revision is None else req.revision
+    state = tenant.campaigns.commit(campaign_id, [ev], state, revision, place=place)
+    return {**out, "moved": True, "revision": state.state_revision}
 
 
 def set_options(tenant: Tenant, campaign_id: str, req: CampaignOptionsRequest) -> dict:
@@ -2035,11 +2113,16 @@ def branch(tenant: Tenant, campaign_id: str, revision: int, name: str = "", scen
     original's member (`Campaign.played_by`)."""
     from campaign.ports import CampaignError
     p = load(tenant, campaign_id)
+    # From before a move, it plays where the campaign was then (WORLD_ERAS_PLAN.md S-8).
+    moved = next((e.payload["from"] for e in _moves(tenant, campaign_id) if e.revision > revision), None)
+    place = moved or {"world_id": p.campaign.world_id, "scenario_id": p.campaign.scenario_id}
+    if moved and tenant.catalog.worlds.get(place["world_id"]) is None:
+        raise Refused("the world this campaign was in then was deleted")
     if scenario_id:
         sc = tenant.catalog.scenarios.get(scenario_id)
         if sc is None:
             raise NotFound("scenario not found")
-        if sc.world_id and sc.world_id != p.campaign.world_id:
+        if sc.world_id and sc.world_id != place["world_id"]:
             raise Refused("that scenario is for another world")
     camp = p.campaign
     swap = dict(players or {})
@@ -2060,7 +2143,7 @@ def branch(tenant: Tenant, campaign_id: str, revision: int, name: str = "", scen
         if old != camp.player_id:                        # the first plays the first player member anyway
             played[member_of(camp, p.state, old)] = now
     new = Campaign(name=(name or "").strip()[:120] or f"{camp.name} (branch)", project_id=tenant.project_id,
-                   world_id=camp.world_id, scenario_id=scenario_id or camp.scenario_id,
+                   world_id=place["world_id"], scenario_id=scenario_id or place["scenario_id"],
                    player_id=ids[0], player_ids=ids, played_by=played,
                    options=CampaignOptions(story=camp.options.story, story_want=camp.options.story_want))
     try:

@@ -323,7 +323,7 @@ class FileCampaignStore:
             return self.commit(campaign.id, first, state, expected_revision=0)
 
     def commit(self, campaign_id: str, events: List[Event], state: WorldState,
-               expected_revision: int) -> WorldState:
+               expected_revision: int, place: Optional[Dict[str, str]] = None) -> WorldState:
         """Store a turn: its events and the state after it, as one new revision."""
         folder = self._folder(campaign_id)
         with _lock(folder):
@@ -348,7 +348,8 @@ class FileCampaignStore:
             self._auto_checkpoint(folder, new_state)
             camp = self.load_campaign(campaign_id)
             if camp is not None:
-                camp = camp.model_copy(update={"state_revision": revision, "updated_at": new_state.updated_at})
+                camp = camp.model_copy(update={**(place or {}), "state_revision": revision,
+                                               "updated_at": new_state.updated_at})
                 write_text(folder / "campaign.json", camp.model_dump_json(indent=2))
             return new_state
 

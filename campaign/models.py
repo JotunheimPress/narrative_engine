@@ -1056,6 +1056,16 @@ class RollbackRequest(BaseModel):
     expected_revision: Optional[int] = None
 
 
+class MoveRequest(BaseModel):
+    """POST …/campaigns/{id}/move (WORLD_ERAS_PLAN.md S-8): play on in another world, or another story of this one."""
+    world_id: str
+    scenario_id: str = ""                # a story of that world; "" plays in it without one
+    on: str = ""                         # the day it is there; "" keeps the campaign's, if that world has it
+    dry_run: bool = False
+    force: bool = False                  # move even if something they know isn't there
+    revision: Optional[int] = None
+
+
 class CampaignPlayerAdd(BaseModel):
     """POST …/campaigns/{id}/players: a player character joins the campaign, present in the scene."""
     player_id: str

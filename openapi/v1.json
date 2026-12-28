@@ -978,6 +978,51 @@
         "title": "MessageEdit",
         "type": "object"
       },
+      "MoveRequest": {
+        "description": "POST \u2026/campaigns/{id}/move (WORLD_ERAS_PLAN.md S-8): play on in another world, or another story of this one.",
+        "properties": {
+          "dry_run": {
+            "default": false,
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "force": {
+            "default": false,
+            "title": "Force",
+            "type": "boolean"
+          },
+          "on": {
+            "default": "",
+            "title": "On",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "scenario_id": {
+            "default": "",
+            "title": "Scenario Id",
+            "type": "string"
+          },
+          "world_id": {
+            "title": "World Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "world_id"
+        ],
+        "title": "MoveRequest",
+        "type": "object"
+      },
       "MovedTemplate": {
         "properties": {
           "name": {
@@ -3648,6 +3693,66 @@
           }
         },
         "summary": "Rebuild Memory",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/campaigns/{campaign_id}/move": {
+      "post": {
+        "description": "Play on in another world, or another story of this one: `{moved, on, revision, lore_missing,\ncast_missing}`. The cast, relationships, memories and story stay as they are. `lore_missing` names what\nsomeone here knows and that place doesn't have: 400 unless `force`. `cast_missing` names who isn't one of\nits characters; they stay. With `dry_run`, only report. It can't be rolled back, but a branch from before\nit plays in the old place.",
+        "operationId": "move_campaign",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MoveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Move Campaign",
         "tags": [
           "campaigns"
         ]

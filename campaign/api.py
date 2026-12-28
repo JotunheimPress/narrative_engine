@@ -46,7 +46,7 @@ from starlette.background import BackgroundTask
 from campaign import layers, narrator, service
 from campaign.jobs import MemoryJobs
 from campaign.adventure import KEY as PACK_TAG
-from campaign.models import (AssistRequest, WriteRequest, BranchRequest, CampaignCreate, CampaignPlayerAdd, MemberPut, CastChange, CheckpointRequest, DraftApproval, DriftRequest, EventMarkRequest, GmNarration, PlayerCharacter,
+from campaign.models import (AssistRequest, WriteRequest, BranchRequest, CampaignCreate, CampaignPlayerAdd, MemberPut, CastChange, CheckpointRequest, DraftApproval, DriftRequest, EventMarkRequest, GmNarration, MoveRequest, PlayerCharacter,
                              PackRequest, RebuildRequest, RollbackRequest, CampaignOptionsRequest, Scenario, SummaryRestoreRequest, SceneChange, Template, TurnAction, TurnRequest, World)
 from campaign.ports import (DRAFT_OPEN, CampaignError, Model, NoPlayer, NotFound, Refused, RevisionClash, StoreUnavailable,
                             SummaryMoved, Tenant)
@@ -704,6 +704,21 @@ def build_router(deps: CampaignDeps) -> APIRouter:
         rev = service.rollback(t, campaign_id, body.revision, body.expected_revision)
         await deps.jobs.stop(t, campaign_id)               # it may be folding undone turns (Whimsy #86)
         return {"revision": rev, **service.view(t, campaign_id)}
+
+    @r.post("/campaigns/{campaign_id}/move", operation_id="move_campaign")
+    async def move_campaign(project_id: str, campaign_id: str, body: MoveRequest):
+        """Play on in another world, or another story of this one: `{moved, on, revision, lore_missing,
+        cast_missing}`. The cast, relationships, memories and story stay as they are. `lore_missing` names what
+        someone here knows and that place doesn't have: 400 unless `force`. `cast_missing` names who isn't one of
+        its characters; they stay. With `dry_run`, only report. It can't be rolled back, but a branch from before
+        it plays in the old place."""
+        t = deps.tenant(project_id)
+        await service.settle(t, campaign_id)               # the last turn's late changes
+        if body.dry_run:
+            return service.move(t, campaign_id, body)
+        await deps.jobs.stop(t, campaign_id)
+        async with deps.jobs.lock(t, campaign_id):
+            return service.move(t, campaign_id, body)
 
     @r.post("/campaigns/{campaign_id}/branch", status_code=201, operation_id="branch_campaign")
     async def branch_campaign(project_id: str, campaign_id: str, body: BranchRequest):
