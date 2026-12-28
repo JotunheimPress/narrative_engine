@@ -100,6 +100,8 @@ class PgCatalog:
                                           key=f"pg:{project_id}")
         self.players: PgCollection[PlayerCharacter] = PgCollection(db, project_id, "player", PlayerCharacter)
         self.worlds: PgCollection[World] = PgCollection(db, project_id, "world", World)
+        from campaign import hub_in
+        self.templates.arrived = lambda templates: hub_in.arrived(self, templates)
         self.scenarios: PgCollection[Scenario] = PgCollection(db, project_id, "scenario", Scenario)
         from chat.models import ChatSettings
         self.chat_settings: PgCollection[ChatSettings] = PgCollection(db, project_id, "chat_settings", ChatSettings)

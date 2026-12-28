@@ -824,7 +824,10 @@ modes and touches neither.
   every text that would go out). Card fields and settings are an allowlist, and a new `World`,
   `Template`, `LoreEntry` or `TimelineEvent` field fails `test_hub_out` until someone says whether it may go out.
   `campaign/hub_in.py` adds what was picked from the hubs in `HUB_SOURCES` (`GET …/hub/items`, `POST …/hub/add`, `dry_run`
-  first). A secret of a character who wasn't picked waits in the world's `extra.hub.waiting`, with the narrator only. `extra.hub` is kept by a PUT, like the adventure pack tag.
+  first). A secret of a character who wasn't picked waits in the world's `extra.hub.waiting`, with the narrator only.
+  They are connected when the character is added, or when a refresh brings one in from npc_maker whose card has
+  `extensions.hub` `{id, version, source}` (`SourcedTemplates.arrived`). `GET …/hub/updates` and `POST …/hub/update`: a newer
+  version replaces a copy only if nobody edited it (`hub_in.fingerprint`). `extra.hub` is kept by a PUT, like the adventure pack tag.
 - **Imports** (phase 5b): `campaign/convert.py` (cards, NPC seeds, persona files),
   `campaign/worldinfo.py` (SillyTavern World Info both ways), `campaign/seedpack.py` (seed
   packs: `python -m campaign.seedpack PACK` (into `DATABASE_URL`), or a zip to

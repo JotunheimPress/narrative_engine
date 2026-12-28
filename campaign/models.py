@@ -436,7 +436,14 @@ class HubMark(BaseModel):
     """Whose items these are, for an app that keeps several people's in one project (content hub D-18): stamped on
     what is added as `extra[key]`, and only items with it count as already there."""
     key: Literal["mythwarden"]
-    value: Dict[str, str] = Field(min_length=1, max_length=5)
+    value: Dict[str, str] = Field(max_length=5)      # its "owner" is who; the rest goes along
+
+    @field_validator("value")
+    @classmethod
+    def _whose(cls, v: Dict[str, str]) -> Dict[str, str]:
+        if not v.get("owner"):
+            raise ValueError("a mark needs its owner")
+        return v
 
 
 class HubPick(BaseModel):
@@ -460,6 +467,13 @@ class HubCharacterPick(HubPick):
     project whose cast they join, or "era" for the one being added."""
     name_taken: Literal["keep", "beside", "replace"] = "keep"
     into: List[str] = Field(default=[], max_length=50)
+
+
+class HubUpdateRequest(BaseModel):
+    """Which copy to bring up to its hub's newest version: `id` is the project's own."""
+    kind: Literal["setting", "era", "character"]
+    id: str
+    mark: Optional[HubMark] = None
 
 
 class HubAddRequest(BaseModel):

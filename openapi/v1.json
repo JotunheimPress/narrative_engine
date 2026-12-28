@@ -1009,7 +1009,6 @@
               "type": "string"
             },
             "maxProperties": 5,
-            "minProperties": 1,
             "title": "Value",
             "type": "object"
           }
@@ -1140,6 +1139,40 @@
           "id"
         ],
         "title": "HubSuggestion",
+        "type": "object"
+      },
+      "HubUpdateRequest": {
+        "description": "Which copy to bring up to its hub's newest version: `id` is the project's own.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "setting",
+              "era",
+              "character"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "mark": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HubMark"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "HubUpdateRequest",
         "type": "object"
       },
       "LoreEntry": {
@@ -6488,6 +6521,108 @@
           }
         },
         "summary": "Get Hub Item",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/hub/update": {
+      "post": {
+        "description": "Bring an unedited copy up to its hub's newest version, in place: its id, its cast, its portrait and who\nknows what stay.",
+        "operationId": "hub_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HubUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Hub Update",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/hub/updates": {
+      "get": {
+        "description": "The project's copies whose hub has a newer version. `edited`: it was changed here, so it isn't updated in\nplace; the new version can be added beside it. `owner`: only Mythwarden's items of that GM.",
+        "operationId": "list_hub_updates",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "owner",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Owner",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Hub Updates",
         "tags": [
           "campaigns"
         ]

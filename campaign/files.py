@@ -156,6 +156,8 @@ class FileCatalog:
                                           key=f"files:{folder.resolve()}")
         self.players: FileCollection[PlayerCharacter] = FileCollection(folder / "players", PlayerCharacter)
         self.worlds: FileCollection[World] = FileCollection(folder / "worlds", World)
+        from campaign import hub_in
+        self.templates.arrived = lambda templates: hub_in.arrived(self, templates)
         self.scenarios: FileCollection[Scenario] = FileCollection(folder / "scenarios", Scenario)
         from chat.models import ChatSettings
         self.chat_settings: FileCollection[ChatSettings] = FileCollection(folder / "chat_settings", ChatSettings)

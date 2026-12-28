@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import Any, Dict, Optional
 
 from campaign import adventure, convert
+from campaign.hub_out import KEY as HUB
 from campaign.models import Template
 
 KEY = "narrative_engine"
@@ -79,4 +80,21 @@ def template_from_npc(card: Dict[str, Any], template_id: str, image: Optional[st
             if extra["card"] is None:
                 extra.pop("card")
         out = base.model_copy(update={**fields, "extra": extra})
-    return out.model_copy(update={"id": template_id, "image": image})
+    return _from_hub(out, card, base_card).model_copy(update={"id": template_id, "image": image})
+
+
+def _hub_in(card: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    ext = (card or {}).get("extensions")
+    h = ext.get(HUB) if isinstance(ext, dict) else None
+    ok = isinstance(h, dict) and isinstance(h.get("id"), str) and type(h.get("version")) is int
+    return {"id": h["id"], "version": h["version"], "source": str(h.get("source") or "")} if ok else {}
+
+
+def _from_hub(t: Template, card: Dict[str, Any], base_card: Optional[Dict[str, Any]]) -> Template:
+    """A character npc_maker added from a content hub says so in the card's `extensions.hub`: `extra.hub` here
+    (campaign/hub_in.py), so the secrets that wait for them find them. Ours stays unless the card's changed."""
+    now, have = _hub_in(card), (t.extra or {}).get(HUB)
+    if not now or (isinstance(have, dict) and have.get("id") and now == _hub_in(base_card)):
+        return t
+    kept = {k: v for k, v in have.items() if k != "content"} if isinstance(have, dict) else {}
+    return t.model_copy(update={"extra": {**(t.extra or {}), HUB: {**kept, **now}}, "seed_id": t.seed_id or now["id"]})
