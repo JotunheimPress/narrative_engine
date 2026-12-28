@@ -7,13 +7,16 @@ rhapsode's (`rhapsode/beats.py`, held to them by a test); its quests, verbs and 
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import List, Optional
+import asyncio
+import logging
+import re
+from dataclasses import dataclass, field
+from typing import Callable, List, Optional, Tuple
 
-from campaign.models import StoryCircle, WorldState
+from campaign.models import Event, StoryBeat, StoryCircle, WorldState
+from campaign.ports import RevisionClash, Tenant
 
-EPISODES_MAX = 2                         # active at once
-QUESTS_MAX = 8
+log = logging.getLogger("campaign.story")
 
 
 @dataclass(frozen=True)
@@ -45,3 +48,608 @@ def main(state: WorldState) -> Optional[StoryCircle]:
 
 def active(state: WorldState, kind: str = "") -> List[StoryCircle]:
     return [c for c in state.circles if c.status == "active" and (not kind or c.kind == kind)]
+
+
+# --------------------------------------------------------------------------
+# Planning (S-2): one call, checked by code, repaired twice, with the table's own words as the last resort
+# --------------------------------------------------------------------------
+PARTY = "party"
+REPAIRS = 2
+INTENT_WORDS = 40
+PLAN_MAX_TOKENS = 900
+UNDER_WAY = 12                           # turns after which a new plan starts from where the story is
+START_MAX = 4                            # and no further on than Search, so there is a story still to tell
+
+PLAN_PROMPT = """You plan the shape of a role-playing story with Dan Harmon's story circle. The narrator will use your plan, and the player never sees it.
+
+{about}
+
+{frame}
+
+The eight beats:
+{beats}
+
+Rules:
+- One sentence for each beat, at most 30 words, about this story's own people, places and troubles.
+- A beat says what the world brings to {pc}: an offer, a loss, a visitor, a deadline, a cost. It never says what {pc} does, decides, says, learns or feels: the player decides that. So the one who acts in each sentence is someone or something else. Not "{pc} finds the letter", but "A letter turns up in {pc}'s room".
+- Every beat follows from the one before. "Find" gives {who} what they want. "Take" makes them pay for it. "Change" shows whether the need was met.
+- Use only names that appear above. Invent no new people or places by name.
+
+Answer with JSON only:
+{shape}"""
+
+NEW = """{who} wants something, and needs something else. The want is what they chase; the need is what would really change things for them, and they don't see it yet. The two pull against each other: the way they chase the want is what keeps them from the need.
+The need is about {who} as a person, not about the mystery: something to let in, let go of or stop doing. "To let someone help", "to stop leaving first", "to be known by their own name". Never "to understand the secret" or "to find out what happened".
+{given}"""
+
+EPISODE = """Plan a small story inside the bigger one, to be told in a few scenes. It grows from one of these; choose the one that fits best now:
+{seeds}
+
+The trouble belongs to the person named there. They want something, and need something else that they don't see: something to let in, let go of or stop doing, never "to understand" or "to find out". {pc} is the one who gets drawn in, and who goes where they can't or won't.
+The bigger story is now at this point, and the small one may push it on: {main}"""
+
+GOING_ON = """The story is already under way. Say in "now" which beat it is in ({low} to {high}). For the beats before that one, write what has already happened; from that one on, plan."""
+
+AGAIN = """This story's plan no longer fits, because the player took it elsewhere. Plan it again from beat {n}, from where the story is now.
+{who} wants: {want}
+{who} needs, and doesn't see it: {need}
+What has been told so far:
+{told}
+Why the old plan no longer fits: {why}"""
+
+
+@dataclass
+class Plan:
+    want: str
+    need: str
+    beats: List[str]                     # the beats asked for, in order
+    now: int = 1
+    plain: int = 0                       # how many are the table's own words
+    raw: dict = field(default_factory=dict)   # the answer as read, for what else was asked
+    tries: int = 1
+
+
+def who(p, circle: Optional[StoryCircle] = None) -> str:
+    """Whose circle it is, by name: the player character, the players together, or a cast member."""
+    if circle is not None and circle.owner in p.state.cast and p.state.cast[circle.owner].role != "player":
+        return p.state.cast[circle.owner].display_name
+    names = [m.display_name for m in p.state.players()] or [p.player.name or "the player"]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _clip(text: str, chars: int) -> str:
+    text = " ".join((text or "").split())
+    return text if len(text) <= chars else text[:chars].rsplit(" ", 1)[0] + " …"
+
+
+def turns(events: List[Event], since: int = 0) -> List[Event]:
+    """The turns told after event `since`: one for each narration of the model's or the GM's."""
+    return [e for e in events if e.type == "narration" and e.source in ("model", "gm") and e.seq > since]
+
+
+def about(p, events: List[Event]) -> str:
+    """What the planner reads: the world, the premise, the player's character, the people and the story so far."""
+    from campaign import memory, narrator
+    parts = [f"The world: {p.world.name}. {_clip(p.world.description, 900)}"]
+    if p.scenario is not None:
+        parts.append("The story: " + _clip(" ".join(x for x in (p.scenario.name + ".", p.scenario.description,
+                                                                p.scenario.premise) if x), 1200))
+        if p.scenario.story.question:
+            parts.append(f"The question it asks: {p.scenario.story.question}")
+    for pc in p.pcs():
+        parts.append(f"The player's character, {pc.name}: " + _clip(" ".join(x for x in (
+            pc.description, pc.background, pc.personality, pc.family) if x), 1200))
+    people = []
+    for m in p.state.cast.values():
+        if m.role == "player" or m.status != "active" or m.tier not in ("core", "side"):
+            continue
+        t = p.templates.get(m.template_id)
+        line = narrator._first_sentence(t.description if t else m.profile)
+        people.append(f"- {m.display_name}: {line}" + (f" Wants: {'; '.join(t.goals[:3])}" if t and t.goals else ""))
+    if people:
+        parts.append("People:\n" + "\n".join(people[:14]))
+    lore = sorted((e for e in [*p.world.lore, *(p.scenario.lore if p.scenario else [])] if e.enabled and e.content),
+                  key=lambda e: -e.priority)[:10]
+    if lore:
+        parts.append("Worth knowing:\n" + "\n".join(f"- {e.name}: {_clip(e.content, 200)}" for e in lore))
+    if p.state.session_summary:
+        parts.append("The story so far:\n" + p.state.session_summary[-2500:])
+    told = [e for e in events if e.type in ("player_action", "narration") and e.payload.get("text")]
+    if told:
+        parts.append("The latest of it:\n" + memory.render(told, p.state, who(p))[-3500:])
+    return "\n\n".join(parts)
+
+
+# A clause with the player's character as the one who acts: "Wren finds the map", "and Wren quietly leaves".
+# Things may happen to them ("Wren is offered a bed"), and they may be anyone's object ("Mara offers Wren a bed").
+_CLAUSE = r"(?:^|[.!?;:,\u2014\u2013-]\s*|\b(?:and|as|while|when|where|but|until|after|before|if|because|that|so)\s+)"
+_HAPPENS = r"(?!(?:is|was|has|gets|lacks|receives|loses|remains|hears|sees)\b)"
+_CHOICE = (r"(?:decides?|chooses?|feels?|reali[sz]es?|admits?|agrees?|vows?|understands?|"
+           r"(?:must|will|can|should)\s+(?:decide|choose))\b")
+# A need that only names the plot ("to understand the lantern debt") pulls against nothing.
+_PLOT = re.compile(r"(?:to\s+)?(?:\w+ly\s+)?(?:understand|learn|discover|find|uncover|solve|know|complete|map|win|get|prove)\b", re.I)
+_NAME = re.compile(r"\b[A-Z][\w'\u2019-]*[a-z]\b")
+
+
+def check_line(line: str, player_names: List[str], known: str) -> str:
+    """Why a beat's line can't be used, or "". `known`: every word the planner was shown, lowercase."""
+    if not line:
+        return "is empty"
+    if len(line.split()) > INTENT_WORDS:
+        return f"is {len(line.split())} words long; write at most 30"
+    for name in player_names:
+        n = re.escape(name)
+        m = (re.search(rf"{_CLAUSE}({n}\s+(?:\w+ly\s+)?{_HAPPENS}[a-z]+s)\b(?!\s*['\u2019])", line)
+             or re.search(rf"\b({n}\s+(?:\w+ly\s+)?{_CHOICE})", line))
+        if m:
+            return (f'acts for the player ("{m.group(1)}"); make someone or something else the one who acts, '
+                    f"and leave what {name} does open")
+    body = re.sub(r"(^|[.!?:;]\s+|[\"\u201c])[A-Z]", lambda m: m.group(0).lower(), line)    # a sentence's first word
+    new = [w for w in _NAME.findall(body) if re.sub(r"['\u2019]s$", "", w).lower() not in known]
+    if new:
+        return f"uses a name the story doesn't have: {', '.join(dict.fromkeys(new))}"
+    return ""
+
+
+def _words_of(text: str) -> frozenset:
+    return frozenset(re.sub(r"['\u2019]s$", "", w).lower() for w in re.findall(r"[\w'\u2019-]+", text))
+
+
+async def _ask(model, prompt: str, first: int, names: List[str], known: frozenset, name: str,
+               want: str = "", need: str = "", span: Tuple[int, int] = (1, 1), fixed: bool = False) -> Plan:
+    """Ask for beats `first`..8. Each problem goes back to the model, twice; a line that still can't be used is
+    the table's own. `want` and `need` given are kept as they are."""
+    from campaign.state import parse
+    count, best, problems, usable = 9 - first, None, [], {}
+    for attempt in range(1 + REPAIRS):
+        ask = prompt if not problems else (prompt + "\n\nYour last answer had these problems. Answer again, whole, "
+                                           "with them put right:\n" + "\n".join(f"- {x}" for x in problems))
+        text, _ = await model.generate_answer_full(ask, {"max_length": PLAN_MAX_TOKENS, "temperature": 0.8,
+                                                         "top_p": 0.95, "rep_pen": 1.05})
+        got = parse(text) or {}
+        raw = got.get("beats") if isinstance(got.get("beats"), list) else []
+        lines = [" ".join(str(x.get("intent", "") if isinstance(x, dict) else x).split()) for x in raw][:count]
+        lines = [re.sub(r"^(?:\d+[.):]\s*)?(?:" + "|".join(b.name for b in BEATS) + r")\s*[:\u2013\u2014-]\s*", "", x)
+                 for x in lines] + [""] * (count - len(lines))
+        bad = {i: why for i, x in enumerate(lines) if (why := check_line(x, names, known))}
+        usable.update({i: x for i, x in enumerate(lines) if i not in bad})
+        problems = [f"beat {first + i} {why}" for i, why in bad.items()]
+        w = want or _clip(str(got.get("want") or ""), 300)
+        n = need or _clip(str(got.get("need") or ""), 300)
+        if not fixed and (not w or not n or w.lower() == n.lower()):
+            problems.append("the want and the need must both be there, and differ")
+        elif not fixed and not need and _PLOT.match(n):
+            problems.append(f'the need "{n}" is about the mystery; say what they must let in, let go of or stop doing')
+        now = got.get("now") if isinstance(got.get("now"), int) else span[0]
+        # A line from an earlier answer to the same question fits better than the table's words.
+        plan = Plan(w, n, [x if i not in bad else usable.get(i) or beat(first + i).job.format(who=name)
+                           for i, x in enumerate(lines)],
+                    min(max(now, span[0]), span[1]), len(bad.keys() - usable.keys()), got, attempt + 1)
+        if best is None or plan.plain <= best.plain:       # a later answer is the better one, all else equal
+            best = plan
+        if not problems:
+            break
+    best.tries = attempt + 1
+    return best
+
+
+def _table(name: str) -> str:
+    return "\n".join(f"{b.n}. {b.name}: {b.job.format(who=name)}" for b in BEATS)
+
+
+async def plan(p, model, events: List[Event]) -> StoryCircle:
+    """The main circle of a playthrough: the player character's (D-2), or the players' together."""
+    name, told = who(p), turns(events)
+    opts, sc = p.campaign.options, p.scenario.story if p.scenario is not None else None
+    want = opts.story_want or (sc.want if sc else "")
+    need = sc.need if sc else ""
+    under_way = len(told) >= UNDER_WAY
+    text = about(p, events)
+    frame = NEW.format(who=name, given="\n".join(x for x in (
+        f"The want is settled: {want}" if want else "", f"The need is settled: {need}" if need else "") if x))
+    if under_way:
+        frame += "\n" + GOING_ON.format(low=1, high=START_MAX)
+    shape = ('{"want": "a few words", "need": "a few words", ' + ('"now": 1, ' if under_way else "")
+             + '"beats": ["You …", "Need …", "Go …", "Search …", "Find …", "Take …", "Return …", "Change …"]}')
+    prompt = PLAN_PROMPT.format(about=text, frame=frame, beats=_table(name), who=name, pc=name, shape=shape)
+    got = await _ask(model, prompt, 1, _players(p), _words_of(text + " " + want + " " + need), name, want, need,
+                     (1, START_MAX) if under_way else (1, 1))
+    last = max((e.seq for e in events), default=0)
+    # Beats the story had passed before there was a plan are the model's reading of it, not checked: never shown.
+    beats = [StoryBeat(n=i, intent=x, status="landed" if i < got.now else "now" if i == got.now else "ahead",
+                       told=x if i < got.now else "") for i, x in enumerate(got.beats, 1)]
+    players = p.state.players()
+    return StoryCircle(kind="main", owner=players[0].id if len(players) == 1 else PARTY, want=got.want, need=got.need,
+                       beats=beats, current=got.now, opened_seq=last, beat_seq=last, judged_seq=last)
+
+
+async def replan(p, model, events: List[Event], circle: StoryCircle, why: str = "") -> StoryCircle:
+    """The beats from the present one on, planned again from where the story is. What was told stays (D-7)."""
+    name, n = who(p, circle), circle.current
+    text = about(p, events)
+    told = "\n".join(f"{b.n}. {beat(b.n).name}: {b.told or b.intent}" for b in circle.beats[:n - 1]) or "nothing yet"
+    frame = AGAIN.format(n=n, who=name, want=circle.want, need=circle.need, told=told, why=why or "the story moved on")
+    shape = '{"beats": [' + ", ".join(f'"{b.name} …"' for b in BEATS[n - 1:]) + "]}"
+    prompt = PLAN_PROMPT.format(about=text, frame=frame, beats=_table(name), who=name, pc=who(p), shape=shape)
+    got = await _ask(model, prompt, n, _players(p), _words_of(text + " " + frame), name, circle.want, circle.need,
+                     fixed=True)
+    new = circle.model_copy(deep=True)
+    for b, x in zip(new.beats[n - 1:], got.beats):
+        b.intent = x
+    new.diverged = 0
+    new.beat_seq = max((e.seq for e in events), default=circle.beat_seq)     # the new beat gets its own patience
+    return new
+
+
+def _players(p) -> List[str]:
+    """What the player characters are called in a line: whole and first names."""
+    out = []
+    for m in p.state.players():
+        out += [m.display_name, m.display_name.split()[0]] if m.display_name.split() else []
+    return list(dict.fromkeys(out))
+
+
+# --------------------------------------------------------------------------
+# Pressure (S-3): what a turn's prompt gets of the present beat, and how hard it pushes
+# --------------------------------------------------------------------------
+LAYER_CHARS = 700
+# Turns in a beat before it is pressed for, before it is brought on, and the ease after each push.
+PATIENCE = {"main": (15, 30, 5), "episode": (3, 6, 2), "quest": (3, 6, 2)}
+PUSH = {
+    "ease": "Let the scene breathe. A small sign of this at most, and only if it fits.",
+    "press": "Bring this a step closer through the world and its people: a cost, an offer, an arrival, a deadline.",
+    "turn": "It is time. Bring this on with one concrete thing that happens now.",
+}
+HEAD = ("Where the story is heading. Never state or explain it, and never write {who}'s part in it: what {who} "
+        "does about it is the player's.")
+NOW = ("Something happens in this turn that moves the story underneath: one concrete event, from the world or the "
+       "people in it, that can't be waved away. Show it; don't explain it.")
+
+
+def pressure(circle: StoryCircle, events: List[Event]) -> str:
+    """How hard the present beat pushes, from the turns told since it began."""
+    press, turn, rest = PATIENCE[circle.kind]
+    n = len(turns(events, circle.beat_seq))
+    if n >= turn:                                          # a push, a rest, a push
+        return "turn" if (n - turn) % (rest + 1) == 0 else "ease"
+    return "press" if n >= press else "ease"
+
+
+def for_turn(p, events: List[Event]) -> Tuple[str, str]:
+    """(the layer, its closing line) for a turn: the main beat, and the smaller circle whose owner is in the
+    scene. The present beats only: a narrator who has read the ending writes toward it."""
+    if p.campaign.options.story == "off":
+        return "", ""
+    here = set(p.state.present())
+    big = next(iter(active(p.state, "main")), None)
+    small = next((c for c in active(p.state) if c.kind != "main" and (c.owner in here or c.owner == PARTY)), None)
+    missed = next((c for c in p.state.circles if c.status == "faded" and len(turns(events, c.closed_seq)) < AFTERMATH), None)
+    if big is None and small is None:
+        return "", ""
+    name, push = who(p), {c.id: pressure(c, events) for c in (big, small) if c is not None}
+    if big and small and push[small.id] == "turn" == push[big.id]:
+        push[big.id] = "ease"                              # one thing happens at a time
+    out = [HEAD.format(who=name)]
+    room = LAYER_CHARS - len(out[0]) - sum(len(PUSH[x]) + 30 for x in push.values())
+    for c, lead in ((big, "The main story"), (small, "Beside it" if big else "The story")):
+        if c is not None:
+            text = _clip(c.beats[c.current - 1].intent, room // len(push))
+            out.append(f"{lead}: {text} {PUSH[push[c.id]]}")
+    if missed is not None and small is None:
+        out.append(f"While {name} was elsewhere, this went on without them, and may show: "
+                   + _clip(missed.beats[missed.current - 1].intent, max(room // len(push), 80)))
+    return "\n".join(out), NOW if "turn" in push.values() else ""
+
+
+# --------------------------------------------------------------------------
+# Landing (S-4): the model says whether the present beat has happened, and must quote the story; code checks
+# --------------------------------------------------------------------------
+# Turns between checks (the end of a scene brings one too), and the beats that may land in one: an episode is
+# told in a few scenes, and has eight of them.
+JUDGE_EVERY = {"main": 6, "episode": 3, "quest": 3}
+LAND_MOST = {"main": 1, "episode": 2, "quest": 2}
+JUDGE_CHARS = 7000
+JUDGE_MAX_TOKENS = 220
+QUOTE_WORDS = 5
+DIVERGED_TWICE = 2
+
+JUDGE_PROMPT = """You keep track of where a role-playing story is. Read the turns, then answer one question about them.
+
+The turns:
+{turns}
+
+The question: has this happened in the turns above?
+"{intent}"
+What it is for: {job}
+
+Answer "landed" if something in the turns did this, even in another way or with other people. Someone fearing, planning or mentioning it is not enough: it has to have happened.
+Answer "diverged" if the story has gone somewhere that makes it impossible or pointless now.
+Answer "not_yet" otherwise, and when you are not sure.
+
+Answer with JSON only:
+{{"why": "a few words", "answer": "landed, diverged or not_yet", "quote": "if landed: one sentence copied exactly from the turns that shows it", "told": "if landed: what happened, in one past-tense sentence of at most 25 words, using only what the turns say"}}"""
+
+
+@dataclass
+class Verdict:
+    answer: str                          # not_yet | landed | diverged
+    seq: int = 0                         # the turn that shows it
+    told: str = ""
+    why: str = ""
+
+
+def _plain(text: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", re.sub(r"['\u2019]", "", (text or "").lower())))
+
+
+def _found(quote: str, evs: List[Event]) -> Optional[Event]:
+    """The turn that has the quote, its words in a row; None for a short or made-up one."""
+    q = _plain(quote)
+    if len(q.split()) < QUOTE_WORDS:
+        return None
+    return next((e for e in reversed(evs) if f" {q} " in f" {_plain(e.payload.get('text', ''))} "), None)
+
+
+def _told(told: str, quote: str, intent: str, evs: List[Event], known: str) -> str:
+    """The line a player may read: only what the turns say. One that carries something of the plan the story
+    hasn't told, or a name it doesn't have, gives way to the story's own sentence."""
+    told = " ".join((told or "").split())
+    seen = _words_of(" ".join(e.payload.get("text", "") for e in evs) + " " + known)
+    unsaid = {w for w in _words_of(intent) if len(w) > 4 and w not in seen}
+    new = [w for w in _NAME.findall(told[1:]) if re.sub(r"['\u2019]s$", "", w).lower() not in seen]
+    if told and len(told.split()) <= INTENT_WORDS and not new and not unsaid & _words_of(told):
+        return told
+    return _clip(quote.strip().strip("\"\u201c\u201d"), 240)
+
+
+def due(circle: StoryCircle, events: List[Event]) -> bool:
+    """A check is due: enough turns since the last, or a scene that ended."""
+    n = len(turns(events, circle.judged_seq))
+    return n >= JUDGE_EVERY[circle.kind] or (n > 0 and any(e.type == "scene_changed" and e.seq > circle.judged_seq for e in events))
+
+
+async def judge(p, model, circle: StoryCircle, events: List[Event]) -> Verdict:
+    from campaign import memory
+    from campaign.state import parse
+    evs = [e for e in events if e.seq > circle.beat_seq and e.type in ("player_action", "narration")
+           and e.payload.get("text")]
+    text = memory.render(evs, p.state, who(p))
+    if len(text) > JUDGE_CHARS:
+        text = "[…] " + text[-JUDGE_CHARS:]
+    b = circle.beats[circle.current - 1]
+    answer, _ = await model.generate_answer_full(
+        JUDGE_PROMPT.format(turns=text, intent=b.intent, job=beat(b.n).job.format(who=who(p, circle))),
+        {"max_length": JUDGE_MAX_TOKENS, "temperature": 0.2, "top_p": 0.9, "rep_pen": 1.0})
+    got = parse(answer) or {}
+    said, why = str(got.get("answer") or "").strip().lower(), _clip(str(got.get("why") or ""), 200)
+    if said == "diverged":
+        return Verdict("diverged", why=why)
+    quote = str(got.get("quote") or "")
+    shown = _found(quote, evs) if said == "landed" else None
+    if shown is None:
+        return Verdict("not_yet", why=why)
+    names = " ".join(m.display_name for m in p.state.cast.values())
+    return Verdict("landed", shown.seq, _told(str(got.get("told") or ""), quote, b.intent, evs, names), why)
+
+
+def land(circle: StoryCircle, seq: int, told: str, on: str = "", reveal: bool = True) -> None:
+    """The present beat has happened: the next one begins, or the circle closes. One at a time, in order (D-5)."""
+    b = circle.beats[circle.current - 1]
+    b.status, b.told, b.evidence_seq, b.on, b.revealed = "landed", told, seq, on, reveal
+    circle.diverged = 0
+    if circle.current == len(circle.beats):
+        circle.status = "complete"
+        return
+    circle.current += 1
+    circle.beats[circle.current - 1].status = "now"
+
+
+async def check(tenant: Tenant, campaign_id: str, p, model, circle: StoryCircle, events: List[Event]) -> Optional[Event]:
+    """One check of a circle, and what follows from it: a beat lands, or the rest is planned again."""
+    last = max((e.seq for e in events), default=0)
+    v = await judge(p, model, circle, events)
+    new = None
+    if v.answer == "diverged" and circle.diverged + 1 >= DIVERGED_TWICE:
+        new = await replan(p, model, events, circle, v.why)
+    n = circle.current
+
+    def change(st: WorldState, timeline: List[Event]) -> bool:
+        c = next((x for x in st.circles if x.id == circle.id), None)
+        if c is None or c.status != "active" or c.current != n or c.beat_seq != circle.beat_seq:
+            return False
+        ids = {e.id for e in timeline}
+        if any(e.id not in ids for e in events[-1:]):      # the turns it read were undone meanwhile
+            return False
+        c.judged_seq = last
+        if v.answer == "landed":
+            land(c, v.seq, v.told, st.date)
+            c.beat_seq = v.seq if c.kind != "main" else last     # the next may already have begun
+            if c.status == "complete":
+                c.closed_seq = last
+                for other in active(st, "main"):                 # a finished episode may have moved the main story
+                    other.judged_seq = min(other.judged_seq, other.beat_seq)
+        elif new is not None:
+            for b, x in zip(c.beats[n - 1:], new.beats[n - 1:]):
+                b.intent = x.intent
+            c.diverged, c.beat_seq = 0, last
+        else:
+            c.diverged = c.diverged + 1 if v.answer == "diverged" else 0
+        return True
+
+    return await _store(tenant, campaign_id, Event(type="story_beat", source="model", payload={
+        "circle": circle.id, "beat": n, "answer": "replanned" if new is not None else v.answer}), change)
+
+
+# --------------------------------------------------------------------------
+# Episodes (S-5): small circles that grow from what is there
+# --------------------------------------------------------------------------
+EPISODE_GAP = 6                          # turns after the main circle began, or the last episode ended
+FADE_AFTER = 12                          # turns without its owner before an episode goes on without the player
+AFTERMATH = 6                            # turns the narrator is told of one that did
+SEEDS_MAX = 8
+
+
+@dataclass(frozen=True)
+class Seed:
+    kind: str                            # goal | thread
+    owner: str                           # a cast member's id
+    text: str
+
+
+def _in_turn(e: Event, member_id: str) -> bool:
+    return member_id in e.participants or member_id in (e.payload.get("present") or [])
+
+
+def seeds(p, events: List[Event]) -> List[Seed]:
+    """What an episode could grow from: the goals of people in the story and the loose threads of its last scenes.
+    Those seen lately come first; the last episode's owner has had their turn."""
+    from campaign import cast
+    st = p.state
+    last = next((c.owner for c in reversed(st.circles) if c.kind == "episode"), "")
+    lately = turns(events)[-20:]
+    people = [m for m in st.cast.values() if m.role != "player" and m.status == "active" and not m.held
+              and m.tier in ("core", "side") and m.id != last]
+    people.sort(key=lambda m: -sum(_in_turn(e, m.id) for e in lately))
+    out = []
+    for r in reversed(st.scene_records[-3:]):
+        for line in r.text.splitlines():
+            owner = next((m.id for m in people if cast.named_in(st, m.id, line)), "")
+            if owner:
+                out.append(Seed("thread", owner, line.lstrip("- ").strip()))
+    goals = [Seed("goal", m.id, g) for m in people if m.template_id in p.templates
+             for g in p.templates[m.template_id].goals[:2]]
+    return (goals[:SEEDS_MAX - min(len(out), 3)] + out[:3])[:SEEDS_MAX]
+
+
+def may_open(state: WorldState, events: List[Event]) -> bool:
+    big = main(state)
+    if big is None or big.status != "active" or active(state, "episode"):
+        return False
+    since = max([c.closed_seq for c in state.circles if c.kind == "episode"] + [big.opened_seq])
+    return len(turns(events, since)) >= EPISODE_GAP
+
+
+async def open_episode(tenant: Tenant, campaign_id: str, p, model, events: List[Event]) -> Optional[Event]:
+    if not may_open(p.state, events) or not (found := seeds(p, events)):
+        return None
+    name, big = who(p), main(p.state)
+    text = about(p, events)
+    lines = "\n".join(f"{i}. {p.state.cast[s.owner].display_name}" + (f" wants: {s.text}" if s.kind == "goal" else
+                      f", from what happened: {s.text}") for i, s in enumerate(found, 1))
+    frame = EPISODE.format(seeds=lines, pc=name, main=big.beats[big.current - 1].intent)
+    shape = ('{"choice": 1, "title": "two to five words", "want": "a few words", "need": "a few words", "beats": ["'
+             + '", "'.join(f"{b.name} …" for b in BEATS) + '"]}')
+    prompt = PLAN_PROMPT.format(about=text, frame=frame, beats=_table("the person whose trouble it is"),
+                                who="the person whose trouble it is", pc=name, shape=shape)
+    got = await _ask(model, prompt, 1, _players(p), _words_of(text + " " + frame), "someone in this story")
+    n = got.raw.get("choice")
+    seed = found[n - 1] if isinstance(n, int) and 1 <= n <= len(found) else found[0]
+    owner = p.state.cast[seed.owner].display_name
+    title = " ".join(str(got.raw.get("title") or "").split()).strip("\"' .")
+    if not title or len(title.split()) > 8 or check_line(title, _players(p), _words_of(text + " " + frame + " " + title.lower())):
+        title = f"{owner}'s trouble"
+    last = max(e.seq for e in events)
+    c = StoryCircle(kind="episode", title=title, owner=seed.owner, want=got.want or seed.text, need=got.need, parent=big.id,
+                    beats=[StoryBeat(n=i, intent=x.replace("someone in this story", owner), status="now" if i == 1 else "ahead")
+                           for i, x in enumerate(got.beats, 1)],
+                    opened_seq=last, beat_seq=last, judged_seq=last)
+    return await _store(tenant, campaign_id, Event(type="story_planned", source="model", payload={"circle": c.id}),
+                        lambda st, _: (main(st) is not None and seed.owner in st.cast and not active(st, "episode")
+                                       and (st.circles.append(c) or True)))
+
+
+def left_alone(circle: StoryCircle, state: WorldState, events: List[Event]) -> bool:
+    """The story has gone on for a good while without the one whose trouble it is."""
+    since = turns(events, circle.opened_seq)[-FADE_AFTER:]
+    return len(since) >= FADE_AFTER and circle.owner not in state.present() and not any(
+        _in_turn(e, circle.owner) for e in since)
+
+
+async def fade(tenant: Tenant, campaign_id: str, circle: StoryCircle, events: List[Event]) -> Optional[Event]:
+    last = max(e.seq for e in events)
+
+    def change(st: WorldState, _: List[Event]) -> bool:
+        c = next((x for x in active(st, "episode") if x.id == circle.id), None)
+        if c is None or c.owner in st.present():
+            return False
+        c.status, c.closed_seq = "faded", last
+        return True
+    return await _store(tenant, campaign_id, Event(type="story_beat", source="model", payload={
+        "circle": circle.id, "beat": circle.current, "answer": "faded"}), change)
+
+
+# --------------------------------------------------------------------------
+# What a player may see (S-7): what the story has told, and a circle only once it is closed
+# --------------------------------------------------------------------------
+def revealed(state: WorldState, events: List[Event], viewer: Optional[str] = None) -> dict:
+    """`{told, complete}` for a player, or for one of several (`viewer`, a member id): only what happened in turns
+    they were in. A told line has no beat name or number, which would say what comes next (D-10)."""
+    from campaign.player_view import seen_events
+    seen = {e.seq: e.id for e in seen_events(events, state, viewer)}
+    told, complete = [], []
+    for c in state.circles:
+        if c.status == "proposed" or (viewer and c.players and viewer not in c.players):
+            continue
+        shown = [b for b in c.beats if b.revealed and b.told and b.evidence_seq in seen]
+        title = c.title if c.kind != "main" and len(shown) > 1 else ""
+        told += [{"circle": c.id, "kind": c.kind, "title": title, "text": b.told, "on": b.on, "seq": b.evidence_seq,
+                  "event_id": seen[b.evidence_seq]} for b in shown]
+        by_hand = c.by == "gm" and any(not b.revealed for b in c.beats)      # the GM hasn't shown all of it
+        if c.status == "complete" and shown and not by_hand:
+            complete.append({"circle": c.id, "kind": c.kind, "title": c.title, "want": c.want, "need": c.need,
+                             "beats": [{"name": beat(b.n).name, "text": b.told if b in shown else ""} for b in c.beats]})
+    return {"told": sorted(told, key=lambda x: x["seq"]), "complete": complete}
+
+
+# --------------------------------------------------------------------------
+# The background job
+# --------------------------------------------------------------------------
+async def _store(tenant: Tenant, campaign_id: str, ev: Event, change: Callable[[WorldState, List[Event]], bool]):
+    """`change` onto a fresh read, as its own revision; False from it stores nothing. A turn may land between."""
+    store = tenant.campaigns
+    for _ in range(3):
+        fresh = await asyncio.to_thread(store.load_state, campaign_id)
+        timeline = await asyncio.to_thread(store.read_timeline, campaign_id)
+        if fresh is None or not change(fresh, timeline):
+            return None
+        try:
+            await asyncio.to_thread(store.commit, campaign_id, [ev], fresh, fresh.state_revision)
+            return ev
+        except RevisionClash:
+            continue
+    return None
+
+
+async def work(tenant: Tenant, model, campaign_id: str) -> Optional[Event]:
+    """The storyteller's part of a campaign's memory job. Any failure is its own: the memory work goes on."""
+    from campaign import service                           # it imports the narrator, which reads this module
+    try:
+        p = await asyncio.to_thread(service.load, tenant, campaign_id)
+        if p.campaign.options.story != "hidden":          # a GM's circles are the GM's to move (D-9)
+            return None
+        events = await asyncio.to_thread(tenant.campaigns.read_timeline, campaign_id)
+        if not turns(events):
+            return None
+        if main(p.state) is None:
+            c = await plan(p, model, events)
+            return await _store(tenant, campaign_id, Event(type="story_planned", source="model",
+                                                           payload={"circle": c.id}),
+                                lambda st, _: main(st) is None and (st.circles.append(c) or True))
+        done = None
+        for c in sorted(active(p.state), key=lambda c: c.kind == "main"):     # an episode's end counts for the main one
+            if c.kind == "episode" and left_alone(c, p.state, events):
+                done = await fade(tenant, campaign_id, c, events) or done
+                continue
+            if not due(c, events):
+                continue
+            for _ in range(LAND_MOST[c.kind]):
+                ev = await check(tenant, campaign_id, p, model, c, events)
+                done = ev or done
+                p = await asyncio.to_thread(service.load, tenant, campaign_id)
+                c = next((x for x in active(p.state) if ev is not None and x.id == c.id), None)
+                if c is None or ev.payload["answer"] != "landed" or not turns(events, c.beat_seq):
+                    break
+        return done or await open_episode(tenant, campaign_id, p, model, events)
+    except Exception:                                     # noqa: BLE001 - best-effort, tried again after a later turn
+        log.exception("campaign %s: the storyteller's job failed", campaign_id)
+        return None

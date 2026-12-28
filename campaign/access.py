@@ -28,6 +28,8 @@ PLAYER = {
     "recap_campaign": {"gets": "a recap made only from the player's events", "args": {"player_id": VIEWER}},
     "campaign_scenario": {"gets": "the kept scenario as its player may see it (export._PLAYER_FIELDS)",
                           "args": {"secrets": False}},
+    "campaign_story": {"gets": "what the storyteller has revealed (story.revealed)",
+                       "args": {"secrets": False, "player_id": VIEWER}},
 }
 PUBLIC = frozenset({"health"})
 NOT_PLAYER = frozenset({

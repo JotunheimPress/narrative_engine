@@ -36,6 +36,7 @@ from campaign.models import (CastMember, Event, LoreEntry, PlayerCharacter, Scen
 from campaign.player import about_user, control_note, secrets_note, substitute_macros
 
 # Share of the prompt budget per layer (the turns get the rest).
+STORY_SHARE = 0.05         # the storyteller's layer: left out whole when it would need more (a small window)
 SHARES = {"world": 0.15, "player": 0.10, "scene": 0.25, "lore": 0.15, "memory": 0.10}
 TURNS_SCANNED = 3          # recent turns whose words trigger lore
 LORE_MAX = 12              # entries per turn, before the budget
@@ -280,6 +281,8 @@ class CampaignScene:
     retake: str = ""                      # Another take's quote of the turn it replaces (retake_note)
     players: List[PlayerCharacter] = field(default_factory=list)   # every player character (#6); [] = [player]
     actors: List[str] = field(default_factory=list)                # who acted this turn, by member id (#6)
+    story: str = ""                       # the storyteller's pressure for this turn (campaign/story.py); narrator only
+    story_now: str = ""                   # and its closing line, when something should happen this turn
 
 
 def pcs(scene: CampaignScene) -> List[PlayerCharacter]:
@@ -909,6 +912,11 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
 
     fixed = [world_l, *player_ls, scene_l, lore_l, memory_l]
     _fit_all(fixed, budget, SHARES)
+    story_l = Layer("story", "THE STORY UNDERNEATH (for you alone)", head=_data(scene.story),
+                    cap=int(budget * STORY_SHARE))
+    pressing = bool(scene.story) and story_l.tokens() <= story_l.cap
+    if pressing:
+        fixed.append(story_l)
     # Both are stored in the order they are dropped; the prompt reads them the other way round:
     # lore highest-priority first, the roster under its heading (#131).
     lore_l.items.reverse()
@@ -918,7 +926,8 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
         # The story so far changes only at a fold; the scene, lore and recalled moments every turn.
         story = Layer("memory", memory_l.title, head=memory_l.head).text()
         system = "\n\n".join(t for t in [rules.text(), world_l.text(), *[l.text() for l in player_ls], story] if t)
-        now = "\n\n".join(t for t in [scene_l.text(), lore_l.text(), _now_recalled(memory_l)] if t)
+        now = "\n\n".join(t for t in [scene_l.text(), lore_l.text(), _now_recalled(memory_l),
+                                      story_l.text() if pressing else ""] if t)
         ahead = [{"role": "system", "content": now}] if now else []
     else:
         system = "\n\n".join(t for t in [rules.text()] + [l.text() for l in fixed] if t)
@@ -974,6 +983,8 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
     limit = scene_limits.prompt_line(scene.limits, state, user)
     if limit:
         focus = f"[{limit}]\n" + focus
+    if pressing and scene.story_now:
+        focus = f"[{_data(scene.story_now)}]\n" + focus
     if scene.retake:                         # its own line: joined to the note, it buried the note (D-27)
         focus = f"[{_data(scene.retake)}]\n" + focus
     if note and scene.player_input.strip():

@@ -434,6 +434,13 @@ def build_router(deps: CampaignDeps) -> APIRouter:
         `GET …/campaigns/{id}` is the author's and the GM's view."""
         return service.player_view(deps.tenant(project_id), campaign_id, auth.own_player(player_id))
 
+    @r.get("/campaigns/{campaign_id}/story", operation_id="campaign_story")
+    async def campaign_story(project_id: str, campaign_id: str, secrets: bool = False, player_id: str = ""):
+        """What the storyteller has revealed: `told`, a line for each beat the story has told, oldest first, and
+        `complete`, the circles that have closed, whole. Never what is planned, unless `secrets` (the GM's and
+        the author's), which adds every circle."""
+        return service.story_told(deps.tenant(project_id), campaign_id, secrets, auth.own_player(player_id))
+
     @r.delete("/campaigns/{campaign_id}", operation_id="delete_campaign")
     async def delete_campaign(project_id: str, campaign_id: str):
         t = deps.tenant(project_id)

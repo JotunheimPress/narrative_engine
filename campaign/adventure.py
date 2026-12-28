@@ -187,6 +187,14 @@ def scenario_in(d: dict) -> Scenario:
                                     "extra": {"preset": preset} if preset else {}})
 
 
+def _story_out(sc: Scenario) -> dict:
+    """What the story is about, when it says. Never what the character needs: its next author may be its player."""
+    s = sc.story
+    if not (s.want or s.need or s.question):
+        return {}                                 # a pack without it is as it always was
+    return {"story": {"want": s.want, "question": s.question, **({"need_left_out": True} if s.need else {})}}
+
+
 def scenario_out(sc: Scenario, cast: List[str], members: List[str], player_id: str, left_out: str) -> dict:
     """`left_out`: the player character's name when they stay behind, so People don't bring them back as an NPC."""
     preset = sc.extra.get("preset") if isinstance(sc.extra.get("preset"), dict) else {}
@@ -200,7 +208,7 @@ def scenario_out(sc: Scenario, cast: List[str], members: List[str], player_id: s
             "opening": [o.model_dump() for o in sc.opening], "lore": _lore_out(sc.lore),
             "scene_beats": list(sc.scene_beats), "people": people, "world_id": sc.world_id,
             "start_date": sc.start_date, "start_location": sc.start_location, "cast": cast, "members": members,
-            "initial_state": state, "seed_id": ""}
+            "initial_state": state, "seed_id": "", **_story_out(sc)}
 
 
 def template_in(d: dict) -> Template:

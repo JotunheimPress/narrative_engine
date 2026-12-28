@@ -14,13 +14,13 @@ import re
 from campaign import access, api
 from campaign.files import open_tenant
 from campaign.models import (CatchUp, CharacterKnowledge, Event, MemberNote, PromotionSuggestion, RelationshipEdge,
-                             SceneRecord, SummaryVersion)
+                             SceneRecord, StoryBeat, StoryCircle, SummaryVersion)
 from campaign.tests.test_api import ApiBase
 
 MARK = re.compile(r"SECRET-[a-z]+-7f3a")
 PLACES = ("tplsecret", "tpllore", "narrator", "undiscovered", "notes", "profile", "memory", "person", "absent",
           "setup", "edge", "knowledge", "summary", "history", "scene", "catchup", "flag", "suggestion", "proposal",
-          "direction", "button", "draft", "mine")
+          "direction", "button", "draft", "mine", "circle", "beat", "need")
 SAFE = "The fog thickens over the harbour.\n\n[Mara Vell] \"Lantern's out again.\""
 
 
@@ -53,6 +53,7 @@ class Fixture(ApiBase):
             "members": [mara["id"], tom["id"]],
             "people": [{"name": "Ada Pike", "relation": "the ferryman's wife", "about": m("person")}],
             "opening": [{"kind": "narrator", "text": "The ferry docks."}, {"kind": "note_ai", "text": m("setup")}],
+            "story": {"want": "a bed", "need": m("need")},
             "scene_beats": [{"label": "The wreck", "direction": m("button")}]}, 201).json()
         self.cid = self.post("/campaigns", {"world_id": world["id"], "player_id": player["id"],
                                             "scenario_id": sc["id"]}, 201).json()["campaign"]["id"]
@@ -82,6 +83,10 @@ class Fixture(ApiBase):
         st.catch_up = {self.mara: CatchUp(text=m("catchup"))}
         st.flags = {m("flag"): True}
         st.suggestions = [PromotionSuggestion(member_id=self.mara, to_tier="core", why=m("suggestion"))]
+        st.circles = [StoryCircle(title=m("circle"), want=m("circle"), need=m("circle"), current=2, beats=[
+            StoryBeat(n=n, intent=m("beat"), status="landed" if n == 1 else "now" if n == 2 else "ahead",
+                      told="The ferry docked." if n == 1 else "", evidence_seq=2 if n == 1 else 0, revealed=n == 1)
+            for n in range(1, 9)])]
         self.store().commit(self.cid, [Event(type="memory_folded", source="model")], st, st.state_revision)
 
     # --- reading ------------------------------------------------------------------
@@ -108,6 +113,7 @@ class Fixture(ApiBase):
         drafts = json.loads(self.get("/drafts"))["items"]
         return "\n".join([
             self.get(""), self.get("/debug"), self.get("/export", secrets="true"), self.get("/scenario", secrets="true"),
+            self.get("/story", secrets="true"),
             self.get("/drafts/" + drafts[0]["id"]) if drafts else "",
             self.c.get(f"{self.base}/templates").text, self.c.get(f"{self.base}/worlds").text,
             self.c.get(f"{self.base}/players").text,
@@ -120,6 +126,7 @@ class Fixture(ApiBase):
         out = {
             "campaign_player_view": self.call("campaign_player_view", "/player-view"),
             "campaign_scenario": self.call("campaign_scenario", "/scenario"),
+            "campaign_story": self.call("campaign_story", "/story"),
             "recap_campaign": self.call("recap_campaign", "/recap"),
             "assist_player": (self.call("assist_player", "/assist", {"kind": "suggest"})
                               + self.call("assist_player", "/assist", {"kind": "write"})),
@@ -153,6 +160,20 @@ class Secrecy(Fixture):
         self.assertIn(m("held"), gm)                                    # the raw text streams to the GM
         self.assertNotIn(m("held"), json.dumps([e.payload for e in self.store().read_timeline(self.cid)
                                                 if e.type == "narration"]))   # and is cut from the turn's text
+
+    def test_a_hidden_plan_is_in_nothing_but_the_story_with_secrets(self):
+        """Whimsy's player is the campaign's author, and calls the GM's routes (STORY_CIRCLE_PLAN.md D-10)."""
+        r = self.c.patch(f"{self.base}/campaigns/{self.cid}/options", json={"story": "hidden"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.send("/turn", {"input": "I look at the lantern."})
+        self.assertIn(m("beat"), json.dumps(self.model.prompts, default=str))       # the narrator did get it
+        for path, params in (("", {}), ("/debug", {}), ("/export", {"secrets": "true"}), ("/export", {}), ("/story", {}),
+                             ("/scenario", {"secrets": "true"}), ("/checkpoints", {}), ("/summaries", {})):
+            text = self.get(path, **params)
+            self.assertNotIn(m("beat"), text, path)
+            self.assertNotIn(m("circle"), text, path)
+        self.assertNotIn(m("beat"), self.send("/preview", {"input": "I look up."}))
+        self.assertIn("The ferry docked.", self.get("/story"))
 
     def test_no_player_route_returns_a_marker(self):
         reads = self.player_reads()

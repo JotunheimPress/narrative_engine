@@ -83,7 +83,8 @@ CORE_RENDER_CHARS = 2000
 TURN_TYPES = ("player_action", "narration")
 # The memory job's own events: a turn or an approval that clashes only with these is composed again.
 SUMMARY_HISTORY = 5           # earlier summaries kept (Whimsy #103)
-MEMORY_EVENTS = frozenset({"memory_folded", "scene_recorded", "caught_up", "relation_updated"})
+MEMORY_EVENTS = frozenset({"memory_folded", "scene_recorded", "caught_up", "relation_updated",
+                           "story_planned", "story_beat"})       # the storyteller's (campaign/story.py)
 SCENE_MAX_TOKENS = 300
 SCENES_PER_JOB = 2            # a long-lived campaign catches up a few scenes per memory job
 SCENE_PROMPT = (

@@ -25,6 +25,7 @@ from campaign import memory as memory_mod
 from campaign import recall as recall_mod
 from campaign import scene_habits, scene_limits
 from campaign import state as state_mod
+from campaign import story as story_mod
 from campaign.models import (Campaign, CampaignOptions, CharacterKnowledge, CampaignOptionsRequest, CastChange, CastMember, Draft, DraftChange, DriftRequest, Event, PlayerCharacter, Scenario, SceneChange,
                              Template, World, WorldState)
 from campaign.ports import DRAFT_OPEN, Model, NotFound, Refused, RevisionClash, StoreUnavailable, Tenant
@@ -602,7 +603,22 @@ def scene_for(p: Parts, tenant: Tenant, input_text: str, direction: str = "",
     core = cast_mod.core_ai(p.state)
     scene.limits.rested = set(scene_habits.to_rest(
         scene.events, p.state, f"{scene.player_input}\n{own}", core.id if core is not None else ""))
+    if not own:                                                      # the player's own direction leads its turn
+        scene.story, scene.story_now = story_mod.for_turn(p, events)
     return scene
+
+
+STORY_HIDDEN = "(the storyteller's, kept hidden)"
+
+
+def _without_story(c: narrator.Compiled, scene: narrator.CampaignScene, p: Parts) -> narrator.Compiled:
+    """A prompt as a debug view may show it: a hidden story's layer is only named (STORY_CIRCLE_PLAN.md D-10)."""
+    if p.campaign.options.story != "gm":
+        for text in (x for x in (scene.story, scene.story_now) if x):
+            text = narrator._data(text)
+            for m in c.messages:
+                m["content"] = m["content"].replace(text, STORY_HIDDEN)
+    return c
 
 
 @dataclass
@@ -714,7 +730,7 @@ def debug(tenant: Tenant, campaign_id: str, context_tokens: int = 8192) -> dict:
     voice = _replay_voice(again.base, again.voice)
     scene.recalled = recall_mod.search(tenant.campaigns, campaign_id, again.base, scene.events, voice,
                                        scene.player_input, scene.direction)
-    c = _compile(scene, voice, context_tokens)
+    c = _without_story(_compile(scene, voice, context_tokens), scene, p)
     out["prompt"] = {"messages": c.messages, "layers": c.layers, "lore": c.lore, "active": c.active,
                      "budget": c.budget, "voice": voice.id if voice is not None else ""}
     out["prompt_note"] = LAST_PROMPT_NOTE
@@ -742,7 +758,7 @@ def preview(tenant: Tenant, campaign_id: str, input_text: str, direction: str = 
     voice = _voice(p, scene, mode, to)
     scene.recalled = recall_mod.search(tenant.campaigns, campaign_id, p.state, scene.events, voice,
                                        scene.player_input, scene.direction)
-    c = _compile(scene, voice, context_tokens)
+    c = _without_story(_compile(scene, voice, context_tokens), scene, p)
     return {"messages": c.messages, "layers": c.layers, "lore": c.lore, "active": c.active,
             "budget": c.budget, "voice": voice.id if voice is not None else ""}
 
@@ -1762,6 +1778,15 @@ def player_view(tenant: Tenant, campaign_id: str, player_id: str = "") -> dict:
                                    events=[], player_input="", scenario=p.scenario)
     return pv.view(p.campaign, p.world, p.state, pc, p.templates,
                    tenant.campaigns.read_timeline(campaign_id), narrator.all_lore(scene, whole_cast=True), mid)
+
+
+def story_told(tenant: Tenant, campaign_id: str, secrets: bool = False, player_id: str = "") -> dict:
+    """What the storyteller has revealed (STORY_CIRCLE_PLAN.md S-7), or with `secrets` its circles whole."""
+    p = load(tenant, campaign_id)
+    _, mid = viewer(p, player_id) if player_id or not secrets else (None, None)
+    out = {"mode": p.campaign.options.story,
+           **story_mod.revealed(p.state, tenant.campaigns.read_timeline(campaign_id), mid)}
+    return {**out, "circles": [c.model_dump() for c in p.state.circles]} if secrets else out
 
 
 def _retake_id(events: List[Event]) -> str:

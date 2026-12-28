@@ -4120,6 +4120,76 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/campaigns/{campaign_id}/story": {
+      "get": {
+        "description": "What the storyteller has revealed: `told`, a line for each beat the story has told, oldest first, and\n`complete`, the circles that have closed, whole. Never what is planned, unless `secrets` (the GM's and\nthe author's), which adds every circle.",
+        "operationId": "campaign_story",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "secrets",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Secrets",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "player_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Player Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Campaign Story",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/campaigns/{campaign_id}/summaries": {
       "get": {
         "description": "The story summary now and the earlier ones kept (the last 5), oldest first.",

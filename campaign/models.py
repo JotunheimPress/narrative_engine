@@ -688,6 +688,7 @@ class StoryCircle(BaseModel):
     opened_seq: int = 0
     beat_seq: int = 0                    # the last event when the present beat began: its patience counts from here
     judged_seq: int = 0                  # the last event a check has read
+    closed_seq: int = 0                  # the last event when it was completed or faded
     diverged: int = 0                    # checks in a row that found the story elsewhere
     by: Literal["engine", "gm"] = "engine"
 
