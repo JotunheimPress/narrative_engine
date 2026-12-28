@@ -594,6 +594,14 @@ class Lines(unittest.TestCase):
                           ("A letter comes from Lord Ashgrove.", "Lord, Ashgrove")):
             self.assertIn(why, story.check_line(line, ["Wren"], self.known), line)
 
+    def test_a_pronoun_is_whoever_was_named_last(self):
+        for line in ("Mara bargains with the old harbour, and she asks Wren to choose.",
+                     "A bed is found for Wren, and they are thanked.", "The lantern is lit for Wren, but they can't see it."):
+            self.assertEqual(story.check_line(line, ["Wren"], self.known), "", line)
+        for line in ("The ferry brings someone to Wren, and they greet them.",
+                     "The lantern falls near Wren, and she quietly mends it.", "The ferry comes, but Wren doesn't leave."):
+            self.assertIn("acts for the player", story.check_line(line, ["Wren"], self.known), line)
+
 
 if __name__ == "__main__":
     unittest.main()

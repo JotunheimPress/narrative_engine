@@ -213,3 +213,14 @@ are built on what the proof of concept taught.
 - **D-12: What the player says their character wants is a campaign option, `story_want`,** beside `story`, since it
   belongs to one playthrough and not to the scenario. A branch keeps both. Cost if wrong: moving one field. (S-1)
 - **D-13: The plan is left out of views and debug from S-1,** not S-7, so no build in between can leak it. (S-1)
+- **D-14: The storyteller works before the memory fold** in the same background job, so a long fold can't starve it.
+  Cost if wrong: the fold waits for one more call. (S-2)
+- **D-15: Episodes are checked every 3 turns and may land two beats, each on its own quote;** their patience is 3 and 6
+  turns with 2 of ease, not 4 and 8, so a small story fits in a few scenes. (S-4, S-5)
+- **D-16: A check and an episode's opening never share a job,** which keeps a turn's job to one long call. (S-5)
+- **D-17: A campaign already 12 turns in starts at beat 4 at the latest,** and the beats before that are the model's own
+  reading, so they are never shown. (S-2, S-7)
+- **D-18: The story layer is dropped whole** when it is over 5% of the prompt's budget. (S-3)
+- **D-19: With several players, each reads only the lines from turns they were in.** (S-7)
+- **D-20: Code refuses more of what a plan may not say:** a need that only names the mystery or repeats the prompt's
+  example, and a line where the player's character acts, also as "they" after their name. Cost if wrong: a retry. (S-2)

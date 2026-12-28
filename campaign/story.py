@@ -72,14 +72,25 @@ The eight beats:
 Rules:
 - One sentence for each beat, at most 30 words, about this story's own people, places and troubles.
 - A beat says what the world brings to {pc}: an offer, a loss, a visitor, a deadline, a cost. It never says what {pc} does, decides, says, learns or feels: the player decides that. So the one who acts in each sentence is someone or something else. Not "{pc} finds the letter", but "A letter turns up in {pc}'s room".
+- {span}
 - Every beat follows from the one before. "Find" gives {who} what they want. "Take" makes them pay for it. "Change" shows whether the need was met.
 - Use only names that appear above. Invent no new people or places by name.
 
 Answer with JSON only:
 {shape}"""
 
+# How much of a story the eight beats cover: without it a plan retold the scene it was shown, moment by moment.
+SPAN = {
+    "main": "Together the beats are the whole story, over weeks and many scenes. Each is a turning point that changes "
+            "how things stand for {pc}, not a moment in the present scene.",
+    "episode": "Together the beats are one small story, over a few scenes. Each changes something; none only sets a mood.",
+}
+
+# From nobody's story here. An answer that hands one back hasn't thought about this character.
+EXAMPLES = ("to be trusted with something", "to stop running from the brother they robbed")
+
 NEW = """{who} wants something, and needs something else. The want is what they chase; the need is what would really change things for them, and they don't see it yet. The two pull against each other: the way they chase the want is what keeps them from the need.
-The need is about {who} as a person, not about the mystery: something to let in, let go of or stop doing. "To let someone help", "to stop leaving first", "to be known by their own name". Never "to understand the secret" or "to find out what happened".
+The need is about {who} as a person, not about the mystery: something to let in, let go of or stop doing. In other stories, a thief who wants one last haul needs {examples}; find what is true of {who}, in your own words. Never "to understand the secret" or "to find out what happened".
 {given}"""
 
 EPISODE = """Plan a small story inside the bigger one, to be told in a few scenes. It grows from one of these; choose the one that fits best now:
@@ -168,6 +179,9 @@ _CHOICE = (r"(?:decides?|chooses?|feels?|reali[sz]es?|admits?|agrees?|vows?|unde
            r"(?:must|will|can|should)\s+(?:decide|choose))\b")
 # A need that only names the plot ("to understand the lantern debt") pulls against nothing.
 _PLOT = re.compile(r"(?:to\s+)?(?:\w+ly\s+)?(?:understand|learn|discover|find|uncover|solve|know|complete|map|win|get|prove)\b", re.I)
+_PRONOUN = re.compile(rf"{_CLAUSE}((?:(?:she|he)\s+(?:\w+ly\s+)?{_HAPPENS}[a-z]+s|they\s+(?:\w+ly\s+)?"
+                      r"(?!(?:are|were|had|have|get|lack|receive|lose|remain|hear|see|can|could|must|may|might|will|would|once)\b)"
+                      r"[a-z]+))\b(?!['\u2019])")
 _NAME = re.compile(r"\b[A-Z][\w'\u2019-]*[a-z]\b")
 
 
@@ -180,10 +194,15 @@ def check_line(line: str, player_names: List[str], known: str) -> str:
     for name in player_names:
         n = re.escape(name)
         m = (re.search(rf"{_CLAUSE}({n}\s+(?:\w+ly\s+)?{_HAPPENS}[a-z]+s)\b(?!\s*['\u2019])", line)
-             or re.search(rf"\b({n}\s+(?:\w+ly\s+)?{_CHOICE})", line))
+             or re.search(rf"\b({n}\s+(?:\w+ly\s+)?(?:{_CHOICE}|(?:doesn|won)['\u2019]t\b))", line))
         if m:
             return (f'acts for the player ("{m.group(1)}"); make someone or something else the one who acts, '
                     f"and leave what {name} does open")
+    for m in _PRONOUN.finditer(line):                       # "…, and they greet them": who, by the name last said
+        names = [x for x in _NAME.findall(line[:m.start(1)]) if re.sub(r"['\u2019]s$", "", x).lower() in known]
+        if names and re.sub(r"['\u2019]s$", "", names[-1]) in {w for x in player_names for w in x.split()}:
+            return (f'acts for the player ("{m.group(1)}"); make someone or something else the one who acts, '
+                    f"and leave what {player_names[0]} does open")
     body = re.sub(r"(^|[.!?:;]\s+|[\"\u201c])[A-Z]", lambda m: m.group(0).lower(), line)    # a sentence's first word
     new = [w for w in _NAME.findall(body) if re.sub(r"['\u2019]s$", "", w).lower() not in known]
     if new:
@@ -220,6 +239,8 @@ async def _ask(model, prompt: str, first: int, names: List[str], known: frozense
             problems.append("the want and the need must both be there, and differ")
         elif not fixed and not need and _PLOT.match(n):
             problems.append(f'the need "{n}" is about the mystery; say what they must let in, let go of or stop doing')
+        elif not fixed and not need and _plain(n) in {_plain(x) for x in EXAMPLES}:
+            problems.append(f'the need "{n}" is the example\'s; say what is true of {name}')
         now = got.get("now") if isinstance(got.get("now"), int) else span[0]
         # A line from an earlier answer to the same question fits better than the table's words.
         plan = Plan(w, n, [x if i not in bad else usable.get(i) or beat(first + i).job.format(who=name)
@@ -245,13 +266,14 @@ async def plan(p, model, events: List[Event]) -> StoryCircle:
     need = sc.need if sc else ""
     under_way = len(told) >= UNDER_WAY
     text = about(p, events)
-    frame = NEW.format(who=name, given="\n".join(x for x in (
+    frame = NEW.format(who=name, examples='"' + '" or "'.join(EXAMPLES) + '"', given="\n".join(x for x in (
         f"The want is settled: {want}" if want else "", f"The need is settled: {need}" if need else "") if x))
     if under_way:
         frame += "\n" + GOING_ON.format(low=1, high=START_MAX)
     shape = ('{"want": "a few words", "need": "a few words", ' + ('"now": 1, ' if under_way else "")
              + '"beats": ["You …", "Need …", "Go …", "Search …", "Find …", "Take …", "Return …", "Change …"]}')
-    prompt = PLAN_PROMPT.format(about=text, frame=frame, beats=_table(name), who=name, pc=name, shape=shape)
+    prompt = PLAN_PROMPT.format(about=text, frame=frame, beats=_table(name), who=name, pc=name, shape=shape,
+                                span=SPAN["main"].format(pc=name))
     got = await _ask(model, prompt, 1, _players(p), _words_of(text + " " + want + " " + need), name, want, need,
                      (1, START_MAX) if under_way else (1, 1))
     last = max((e.seq for e in events), default=0)
@@ -270,7 +292,8 @@ async def replan(p, model, events: List[Event], circle: StoryCircle, why: str = 
     told = "\n".join(f"{b.n}. {beat(b.n).name}: {b.told or b.intent}" for b in circle.beats[:n - 1]) or "nothing yet"
     frame = AGAIN.format(n=n, who=name, want=circle.want, need=circle.need, told=told, why=why or "the story moved on")
     shape = '{"beats": [' + ", ".join(f'"{b.name} …"' for b in BEATS[n - 1:]) + "]}"
-    prompt = PLAN_PROMPT.format(about=text, frame=frame, beats=_table(name), who=name, pc=who(p), shape=shape)
+    prompt = PLAN_PROMPT.format(about=text, frame=frame, beats=_table(name), who=name, pc=who(p), shape=shape,
+                                span=SPAN["main" if circle.kind == "main" else "episode"].format(pc=who(p)))
     got = await _ask(model, prompt, n, _players(p), _words_of(text + " " + frame), name, circle.want, circle.need,
                      fixed=True)
     new = circle.model_copy(deep=True)
@@ -362,8 +385,8 @@ The question: has this happened in the turns above?
 "{intent}"
 What it is for: {job}
 
-Answer "landed" if something in the turns did this, even in another way or with other people. Someone fearing, planning or mentioning it is not enough: it has to have happened.
-Answer "diverged" if the story has gone somewhere that makes it impossible or pointless now.
+Answer "landed" if something in the turns did this, even in another way or with other people. Someone fearing, planning or mentioning it is not enough, nor is a rumour or something people say elsewhere: it has to have happened, where the story could see it.
+Answer "diverged" if the story has gone somewhere that makes it impossible or pointless now: its opposite has happened, or who or what it needs is gone for good.
 Answer "not_yet" otherwise, and when you are not sure.
 
 Answer with JSON only:
@@ -540,7 +563,7 @@ async def open_episode(tenant: Tenant, campaign_id: str, p, model, events: List[
     shape = ('{"choice": 1, "title": "two to five words", "want": "a few words", "need": "a few words", "beats": ["'
              + '", "'.join(f"{b.name} …" for b in BEATS) + '"]}')
     prompt = PLAN_PROMPT.format(about=text, frame=frame, beats=_table("the person whose trouble it is"),
-                                who="the person whose trouble it is", pc=name, shape=shape)
+                                who="the person whose trouble it is", pc=name, shape=shape, span=SPAN["episode"])
     got = await _ask(model, prompt, 1, _players(p), _words_of(text + " " + frame), "someone in this story")
     n = got.raw.get("choice")
     seed = found[n - 1] if isinstance(n, int) and 1 <= n <= len(found) else found[0]
