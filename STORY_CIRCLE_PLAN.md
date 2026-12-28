@@ -143,7 +143,7 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
 - Check: tests for each of those; an event's text never reaches a character who may not know it.
 - Needs: S-5, `WORLD_ERAS_PLAN.md` S-6
 - Ticket: #51
-- Done 2026-12-28: campaign/tests/test_story.py → 72 passed (17 for era events), whole suite → 1539 passed, 66 skipped. Live, 4 plans with three events ahead: 3 built a beat on one, none out of order or on another day; planned again after a cancellation: 2 of 2 let it go (a third had no answer: the text engine was down).
+- Done 2026-12-28: campaign/tests/test_story.py → 72 passed (16 for era events), whole suite → 1539 passed, 66 skipped. Live, 4 plans with three events ahead: 3 built a beat on one, none out of order or on another day; planned again after a cancellation: 2 of 2 let it go (a third had no answer: the text engine was down).
 
 ### [x] S-7: the story reveals its circle, and nothing else does
 - Files: `campaign/story.py`, `campaign/service.py`, `campaign/player_view.py`, `campaign/export.py`,
