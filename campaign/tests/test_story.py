@@ -599,8 +599,20 @@ class Lines(unittest.TestCase):
                      "A bed is found for Wren, and they are thanked.", "The lantern is lit for Wren, but they can't see it."):
             self.assertEqual(story.check_line(line, ["Wren"], self.known), "", line)
         for line in ("The ferry brings someone to Wren, and they greet them.",
-                     "The lantern falls near Wren, and she quietly mends it.", "The ferry comes, but Wren doesn't leave."):
+                     "The lantern falls near Wren, and she quietly mends it.", "The ferry comes, but Wren doesn't leave.",
+                     "When Wren returns to the harbour, Mara waits."):
             self.assertIn("acts for the player", story.check_line(line, ["Wren"], self.known), line)
+
+    def test_a_line_isnt_written_to_the_player(self):
+        for line in ("You arrive with maps.", "The storm breaks and you instinctively grab Mara."):
+            self.assertIn("speaks to the player", story.check_line(line, ["Wren"], self.known), line)
+        self.assertEqual(story.check_line("Mara asks, \"Will you stay?\"", ["Wren"], self.known), "")
+
+    def test_hearsay_is_known_from_its_words(self):
+        for quote in ("They say the big clock on the stair has stopped.", "I heard the harbour master closed the pier."):
+            self.assertTrue(story._HEARSAY.search(quote), quote)
+        for quote in ("We don't work with liars, he says, loud enough for the room.", "It was me, Mara says."):
+            self.assertFalse(story._HEARSAY.search(quote), quote)
 
 
 if __name__ == "__main__":

@@ -173,7 +173,7 @@ def about(p, events: List[Event]) -> str:
 
 # A clause with the player's character as the one who acts: "Wren finds the map", "and Wren quietly leaves".
 # Things may happen to them ("Wren is offered a bed"), and they may be anyone's object ("Mara offers Wren a bed").
-_CLAUSE = r"(?:^|[.!?;:,\u2014\u2013-]\s*|\b(?:and|as|while|when|where|but|until|after|before|if|because|that|so)\s+)"
+_CLAUSE = r"(?:^|[.!?;:,\u2014\u2013-]\s*|\b(?i:and|as|while|when|where|but|until|after|before|if|because|that|so|once)\s+)"
 _HAPPENS = r"(?!(?:is|was|has|gets|lacks|receives|loses|remains|hears|sees)\b)"
 _CHOICE = (r"(?:decides?|chooses?|feels?|reali[sz]es?|admits?|agrees?|vows?|understands?|"
            r"(?:must|will|can|should)\s+(?:decide|choose))\b")
@@ -198,6 +198,9 @@ def check_line(line: str, player_names: List[str], known: str) -> str:
         if m:
             return (f'acts for the player ("{m.group(1)}"); make someone or something else the one who acts, '
                     f"and leave what {name} does open")
+    if m := re.search(r"(?:^|[.!?;:\u2014]\s*)(You\s+\w+)|\b(you\s+(?:\w+ly\s+)?(?:grab|realize|realise|decide|choose|walk|go|"
+                      r"feel|find|take|understand|demand|learn))\b", line):
+        return f'speaks to the player ("{m.group(1) or m.group(2)}"); write about {(player_names or ["them"])[0]} by name, and never what they do'
     for m in _PRONOUN.finditer(line):                       # "…, and they greet them": who, by the name last said
         names = [x for x in _NAME.findall(line[:m.start(1)]) if re.sub(r"['\u2019]s$", "", x).lower() in known]
         if names and re.sub(r"['\u2019]s$", "", names[-1]) in {w for x in player_names for w in x.split()}:
@@ -385,8 +388,8 @@ The question: has this happened in the turns above?
 "{intent}"
 What it is for: {job}
 
-Answer "landed" if something in the turns did this, even in another way or with other people. Someone fearing, planning or mentioning it is not enough, nor is a rumour or something people say elsewhere: it has to have happened, where the story could see it.
-Answer "diverged" if the story has gone somewhere that makes it impossible or pointless now: its opposite has happened, or who or what it needs is gone for good.
+Answer "landed" if something in the turns did this, even in another way or with other people. Someone fearing, planning or mentioning it is not enough: it has to have happened.
+Answer "diverged" if the story has gone somewhere that makes it impossible or pointless now.
 Answer "not_yet" otherwise, and when you are not sure.
 
 Answer with JSON only:
@@ -403,6 +406,11 @@ class Verdict:
 
 def _plain(text: str) -> str:
     return " ".join(re.findall(r"[a-z0-9]+", re.sub(r"['\u2019]", "", (text or "").lower())))
+
+
+# What people only say has happened, elsewhere: told, not shown.
+_HEARSAY = re.compile(r"\b(?:(?:they|folk|people|some|everyone)\s+(?:say|says|reckon)|rumou?r(?:s|ed)?|supposedly|"
+                      r"(?:i|i've|i\u2019ve)\s+heard|word is)\b", re.I)
 
 
 def _found(quote: str, evs: List[Event]) -> Optional[Event]:
@@ -448,7 +456,7 @@ async def judge(p, model, circle: StoryCircle, events: List[Event]) -> Verdict:
     if said == "diverged":
         return Verdict("diverged", why=why)
     quote = str(got.get("quote") or "")
-    shown = _found(quote, evs) if said == "landed" else None
+    shown = _found(quote, evs) if said == "landed" and not _HEARSAY.search(quote) else None
     if shown is None:
         return Verdict("not_yet", why=why)
     names = " ".join(m.display_name for m in p.state.cast.values())

@@ -79,7 +79,7 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
 - Ticket: #46
 - Done 2026-12-27: campaign/tests/test_story.py → 6 passed; whole suite → 1406 passed, 66 skipped (live Postgres tests off)
 
-### [ ] S-2: the storyteller plans a main circle
+### [x] S-2: the storyteller plans a main circle
 - Files: `campaign/story.py`, `campaign/jobs.py`, `campaign/service.py`, `campaign/tests/test_story.py`.
 - Interfaces: `story.plan(model, scene, circle) -> [intent] * 8`; `story.replan(model, scene, circle, reason)`, which
   keeps landed beats.
@@ -91,8 +91,9 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
   model from two invented campaigns, read by hand: at least 8 give a want and a need that pull against each other.
 - Needs: S-1
 - Ticket: #47
+- Done 2026-12-27: suite 1452 passed, 66 skipped (live Postgres, off); 10 live plans read by hand, 9 with a want and need that pull against each other. Lines that wrote "you", or "When <name> returns", got through that run and are refused since.
 
-### [ ] S-3: a beat puts pressure on the scene
+### [x] S-3: a beat puts pressure on the scene
 - Files: `campaign/narrator.py`, `campaign/story.py`, `campaign/tests/test_story.py`.
 - Interfaces: a `story` layer in `compile_turn`; `story.pressure(circle, turns) -> "ease"|"press"|"turn"`.
 - Values: the layer holds the present beat only, never later ones, within 700 characters: the main beat, and the
@@ -104,6 +105,7 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
   full; with `off`, prompts equal `master`'s.
 - Needs: S-2
 - Ticket: #48
+- Done 2026-12-27: tests in `campaign/tests/test_story.py`, in the same suite run.
 
 ### [ ] S-4: beats land, and the plan bends to the player
 - Files: `campaign/story.py`, `campaign/jobs.py`, `campaign/tests/test_story.py`.
@@ -140,7 +142,7 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
 - Needs: S-5, `WORLD_ERAS_PLAN.md` S-6
 - Ticket: #51
 
-### [ ] S-7: the story reveals its circle, and nothing else does
+### [x] S-7: the story reveals its circle, and nothing else does
 - Files: `campaign/story.py`, `campaign/service.py`, `campaign/player_view.py`, `campaign/export.py`,
   `campaign/adventure.py`, `campaign/projectfile.py`, `campaign/api.py`, `campaign/access.py`, `openapi/v1.json`, their
   tests.
@@ -154,6 +156,7 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
   export or error a player can get.
 - Needs: S-4
 - Ticket: #52
+- Done 2026-12-27: the marker tests (`test_secrecy.py`, `test_story.py`, `test_api.py`), in the same suite run; Whimsy also looked for one in a browser.
 
 ### [ ] S-8: tried in play, then live for Whimsy
 - **Changes a running service: ask first.** Whimsy's S-1 and S-2 go live with it.

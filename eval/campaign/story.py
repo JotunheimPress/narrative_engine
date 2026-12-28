@@ -31,7 +31,7 @@ sys.path.insert(0, str(ROOT))
 from campaign import seedpack, service, story  # noqa: E402
 from campaign.files import open_tenant  # noqa: E402
 from campaign.jobs import MemoryJobs  # noqa: E402
-from campaign.models import (CampaignOptionsRequest, Event, OpeningLine, PlayerCharacter, Scenario, StoryBeat, StoryCircle, Template,  # noqa: E402
+from campaign.models import (CampaignOptionsRequest, Event, OpeningLine, PlayerCharacter, PlayerControl, Scenario, StoryBeat, StoryCircle, Template,  # noqa: E402
                              World)  # noqa: E402
 from services.kobold import KoboldClient  # noqa: E402
 
@@ -116,6 +116,16 @@ async def judged(model, count: int) -> str:
 MOVES = ["I look closer.", "I ask what they mean by that.", "I say nothing and wait.", "I go and see for myself."]
 
 
+async def written(tenant, model, cid: str) -> str:
+    """A move by Write for me. It is allowed only for this call, so the turns are guarded as a player's are."""
+    pc = service.load(tenant, cid).player
+    tenant.catalog.players.save(pc.model_copy(update={"control": PlayerControl(actions=True, dialogue=True)}))
+    try:
+        return (await service.assist(tenant, model, cid, "write"))["text"]
+    finally:
+        tenant.catalog.players.save(pc)
+
+
 async def play(model, which: str, count: int, mode: str, moves: list) -> str:
     tenant, cid = fresh(which)
     service.set_options(tenant, cid, CampaignOptionsRequest(story=mode))
@@ -126,7 +136,7 @@ async def play(model, which: str, count: int, mode: str, moves: list) -> str:
             move = moves[n - 1]
         else:
             try:
-                move = (await service.assist(tenant, model, cid, "write"))["text"]
+                move = await written(tenant, model, cid)
             except Exception as exc:                        # noqa: BLE001 - the run goes on with a plain move
                 print(f"write for me: {exc}", flush=True)
                 move = MOVES[n % len(MOVES)]
