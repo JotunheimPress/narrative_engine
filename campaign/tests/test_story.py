@@ -238,7 +238,7 @@ class Landing(StoryBase):
 
     def setUp(self):
         super().setUp()
-        self.told()
+        self.told(1, "The ferry leaves Wren on the pier in the rain.")
         self.work(Planner(answer()))
         self.events_before = len(self.t.campaigns.read_events(self.cid))
 
@@ -293,6 +293,31 @@ class Landing(StoryBase):
         self.assertEqual(ev.payload["answer"], "replanned")
         self.assertEqual((self.circle().diverged, self.circle().current), (0, 1))
         self.assertEqual([b.intent for b in self.circle().beats], new)
+
+    def test_a_beat_that_was_pushed_and_did_not_come_is_planned_again(self):
+        self.told(30, self.TEXT)
+        self.work(Planner(verdict("not_yet")))
+        self.assertEqual(self.circle().beats[0].intent, GOOD[0])         # the push is still to come
+        self.told(1, self.TEXT)                                          # it came, and a check follows at once
+        new = ["The fog takes the pier."] + GOOD[1:]
+        model = Planner(verdict("not_yet"), {"beats": new})
+        self.assertEqual(self.work(model).payload["answer"], "replanned")
+        self.assertEqual((self.circle().current, [b.intent for b in self.circle().beats]), (1, new))
+        self.assertEqual(story.pressure(self.circle(), self.t.campaigns.read_timeline(self.cid)), "ease")
+        self.told(1, self.TEXT)
+        self.assertIsNone(self.work(Planner(verdict("not_yet"))))        # and the new beat gets its own patience
+
+    def test_a_pushed_beat_that_came_lands(self):
+        self.told(31, self.TEXT)
+        self.assertEqual(self.work(Planner(verdict())).payload["answer"], "landed")
+        self.assertEqual(self.circle().current, 2)
+
+    def test_the_first_beat_may_be_the_opening(self):
+        first = next(e for e in self.t.campaigns.read_timeline(self.cid) if "ferry leaves" in e.payload.get("text", ""))
+        self.assertLessEqual(first.seq, self.circle().opened_seq)
+        self.told(6, "Rain falls on the pier.")
+        self.work(Planner(verdict(quote=" ".join(first.payload["text"].split()[:8]))))
+        self.assertEqual((self.circle().current, self.circle().beats[0].evidence_seq), (2, first.seq))
 
     def test_the_last_beat_closes_the_circle(self):
         st = self.state()
@@ -514,7 +539,7 @@ class Pressure(StoryBase):
         c = story.main(self.state())
         seen = []
         for n in range(44):
-            evs = [Event(type="narration", source="model", seq=c.beat_seq + 1 + i) for i in range(n)]
+            evs = [Event(type="narration", source="model", seq=c.opened_seq + 1 + i) for i in range(n)]
             seen.append(story.pressure(c, evs))
         self.assertEqual(seen[:15] + seen[31:36], ["ease"] * 20)
         self.assertEqual(seen[15:30], ["press"] * 15)

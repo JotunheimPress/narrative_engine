@@ -107,7 +107,7 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
 - Ticket: #48
 - Done 2026-12-27: tests in `campaign/tests/test_story.py`, in the same suite run.
 
-### [ ] S-4: beats land, and the plan bends to the player
+### [x] S-4: beats land, and the plan bends to the player
 - Files: `campaign/story.py`, `campaign/jobs.py`, `campaign/tests/test_story.py`.
 - Interfaces: `story.judge(model, circle, turns) -> {answer: "not_yet"|"landed"|"diverged", quote, told}`; an event
   `story_beat` with ids only.
@@ -119,6 +119,7 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
   false `landed`.
 - Needs: S-3
 - Ticket: #49
+- Done 2026-12-27: stub tests in `campaign/tests/test_story.py`; the 16 cases on the live model twice → 15 and 15 right, 0 false landed.
 
 ### [ ] S-5: episodes grow out of play
 - Files: `campaign/story.py`, `campaign/jobs.py`, `campaign/tests/test_story.py`.
@@ -227,3 +228,7 @@ are built on what the proof of concept taught.
 - **D-19: With several players, each reads only the lines from turns they were in.** (S-7)
 - **D-20: Code refuses more of what a plan may not say:** a need that only names the mystery or repeats the prompt's
   example, and a line where the player's character acts, also as "they" after their name. Cost if wrong: a retry. (S-2)
+- **D-21: A beat that was pushed and still didn't happen is planned again from where the story is,** as if it had
+  diverged. In 40 live turns an episode waited 24 turns for something the story had left behind. A check follows each
+  push, and reads about six turns, not three. Cost if wrong: a longer job, and a hidden plan rewritten. (S-4, S-5)
+- **D-22: The main story's first beat may be the opening itself,** which was told before there was a plan. (S-4)

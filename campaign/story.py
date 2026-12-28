@@ -284,8 +284,10 @@ async def plan(p, model, events: List[Event]) -> StoryCircle:
     beats = [StoryBeat(n=i, intent=x, status="landed" if i < got.now else "now" if i == got.now else "ahead",
                        told=x if i < got.now else "") for i, x in enumerate(got.beats, 1)]
     players = p.state.players()
+    # The plan comes after the first turn, and its first beat is often the opening itself: that counts too.
+    since = 0 if got.now == 1 and not under_way else last
     return StoryCircle(kind="main", owner=players[0].id if len(players) == 1 else PARTY, want=got.want, need=got.need,
-                       beats=beats, current=got.now, opened_seq=last, beat_seq=last, judged_seq=last)
+                       beats=beats, current=got.now, opened_seq=last, beat_seq=since, judged_seq=last)
 
 
 async def replan(p, model, events: List[Event], circle: StoryCircle, why: str = "") -> StoryCircle:
@@ -332,10 +334,15 @@ NOW = ("Something happens in this turn that moves the story underneath: one conc
        "people in it, that can't be waved away. Show it; don't explain it.")
 
 
+def _waited(circle: StoryCircle, events: List[Event]) -> int:
+    """Turns the present beat has had. The first may look for itself before the plan, but its wait starts there."""
+    return len(turns(events, max(circle.beat_seq, circle.opened_seq)))
+
+
 def pressure(circle: StoryCircle, events: List[Event]) -> str:
     """How hard the present beat pushes, from the turns told since it began."""
     press, turn, rest = PATIENCE[circle.kind]
-    n = len(turns(events, circle.beat_seq))
+    n = _waited(circle, events)
     if n >= turn:                                          # a push, a rest, a push
         return "turn" if (n - turn) % (rest + 1) == 0 else "ease"
     return "press" if n >= press else "ease"
@@ -374,10 +381,12 @@ def for_turn(p, events: List[Event]) -> Tuple[str, str]:
 # told in a few scenes, and has eight of them.
 JUDGE_EVERY = {"main": 6, "episode": 3, "quest": 3}
 LAND_MOST = {"main": 1, "episode": 2, "quest": 2}
-JUDGE_CHARS = 7000
+JUDGE_CHARS = 14000                      # about six turns: what a check of the main story has to read
 JUDGE_MAX_TOKENS = 220
 QUOTE_WORDS = 5
 DIVERGED_TWICE = 2
+OUTGROWN = ("it was brought on and still didn't happen, because the story is busy with something else. Make beat {n} "
+            "something the latest turns are already moving toward, close enough to happen in the next turn or two")
 
 JUDGE_PROMPT = """You keep track of where a role-playing story is. Read the turns, then answer one question about them.
 
@@ -433,10 +442,16 @@ def _told(told: str, quote: str, intent: str, evs: List[Event], known: str) -> s
     return _clip(quote.strip().strip("\"\u201c\u201d"), 240)
 
 
+def pushed(circle: StoryCircle, events: List[Event]) -> bool:
+    """The present beat has had its push: a turn was told to bring it on."""
+    return _waited(circle, events) > PATIENCE[circle.kind][1]
+
+
 def due(circle: StoryCircle, events: List[Event]) -> bool:
-    """A check is due: enough turns since the last, or a scene that ended."""
+    """A check is due: enough turns since the last, a scene that ended, or a push to look for the effect of."""
     n = len(turns(events, circle.judged_seq))
-    return n >= JUDGE_EVERY[circle.kind] or (n > 0 and any(e.type == "scene_changed" and e.seq > circle.judged_seq for e in events))
+    return n >= JUDGE_EVERY[circle.kind] or (n > 0 and (pushed(circle, events) or any(
+        e.type == "scene_changed" and e.seq > circle.judged_seq for e in events)))
 
 
 async def judge(p, model, circle: StoryCircle, events: List[Event]) -> Verdict:
@@ -482,6 +497,8 @@ async def check(tenant: Tenant, campaign_id: str, p, model, circle: StoryCircle,
     new = None
     if v.answer == "diverged" and circle.diverged + 1 >= DIVERGED_TWICE:
         new = await replan(p, model, events, circle, v.why)
+    elif v.answer != "landed" and pushed(circle, events):  # the story has left this beat behind: don't wait for it
+        new = await replan(p, model, events, circle, OUTGROWN.format(n=circle.current))
     n = circle.current
 
     def change(st: WorldState, timeline: List[Event]) -> bool:
