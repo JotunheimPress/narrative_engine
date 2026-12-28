@@ -27,7 +27,7 @@ def cast(state: WorldState, templates: Dict[str, Template], viewer: Optional[str
         m = state.cast[mid]
         if m.role == "player" and (viewer is None or mid == viewer or m.status != "active"):
             continue
-        t = templates.get(m.template_id) if m.template_id else None
+        t = templates.get(m.template_id) if m.template_id and m.role != "player" else None    # theirs is their own
         out.append({"id": m.id, "display_name": m.display_name, "presence": m.presence,
                     "portrait": bool(t is not None and t.image)})
     return out

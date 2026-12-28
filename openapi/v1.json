@@ -1544,6 +1544,11 @@
             "title": "Seed Id",
             "type": "string"
           },
+          "template_id": {
+            "default": "",
+            "title": "Template Id",
+            "type": "string"
+          },
           "title": {
             "default": "",
             "title": "Title",

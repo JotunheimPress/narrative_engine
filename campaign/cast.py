@@ -59,8 +59,51 @@ def seed_met(rel_type: str, has_met: Optional[bool] = None) -> bool:
     return (rel_type or "").strip().lower() not in ("stranger", "strangers")
 
 
-def build(player: PlayerCharacter, world: World, scenario: Optional[Scenario],
-          templates: Dict[str, Template], start: dict) -> Tuple[Dict[str, CastMember], List[RelationshipEdge]]:
+def play(m: CastMember, t: Template) -> None:
+    """This player's member is who the template describes (PLAY_AS_CAST_PLAN.md): they know what it knew, and are
+    meant by its names."""
+    m.template_id = t.id
+    names = [n for n in (_clean_name(t.name), *t.aliases) if n and n.lower() != m.display_name.lower()]
+    m.aliases = list(dict.fromkeys(m.aliases + names))[-12:]
+
+
+def known_as(state: WorldState, templates: Dict[str, Template], member_id: str, t: Template) -> None:
+    """What the others hold toward template `t` they hold toward the player who plays it. Someone only `t` itself
+    names has met them, but how they feel isn't said there. An edge that is there already stays."""
+    by_seed = {}
+    for m in list(state.cast.values()):
+        other = templates.get(m.template_id)
+        if other is None or m.role == "player":
+            continue
+        if other.seed_id:
+            by_seed[other.seed_id] = m.id
+        for r in other.relationships:
+            if t.seed_id and r.character_id == t.seed_id and not state.edge(m.id, member_id):
+                state.edges.append(RelationshipEdge(
+                    source=m.id, target=member_id, note="; ".join(x for x in (r.type, r.initial_attitude) if x),
+                    relation=r.type, has_met=seed_met(r.type, r.has_met)))
+    for r in t.relationships:
+        mid = by_seed.get(r.character_id)
+        if mid and not state.edge(mid, member_id):
+            state.edges.append(RelationshipEdge(source=mid, target=member_id, has_met=seed_met(r.type, r.has_met)))
+    for person in t.people:
+        name = _clean_name(person.name)
+        if not name:
+            continue
+        mid = match(state, name)
+        if not mid:
+            mid = new_id("a")
+            head = f"{person.relation} of {state.cast[member_id].display_name}" if person.relation else ""
+            state.cast[mid] = CastMember(id=mid, display_name=name, tier="associate",
+                                         profile=": ".join(x for x in (head, person.about) if x)[:PROFILE_CHARS])
+        if mid != member_id and state.cast[mid].role != "player" and not state.edge(mid, member_id):
+            state.edges.append(RelationshipEdge(source=mid, target=member_id, note=person.relation,
+                                                relation=person.relation, has_met=seed_met(person.relation)))
+
+
+def build(player: PlayerCharacter, world: World, scenario: Optional[Scenario], templates: Dict[str, Template],
+          start: dict, played: Optional[Dict[str, Tuple[CastMember, Template]]] = None,
+          ) -> Tuple[Dict[str, CastMember], List[RelationshipEdge]]:
     """The starting cast and edges.
 
     - the player character: core, player, present
@@ -69,6 +112,8 @@ def build(player: PlayerCharacter, world: World, scenario: Optional[Scenario],
     - People of those templates and of the scenario: associates
     - edges: the scenario's notes toward the player, the templates' seeded relationships
       (already met, see seed_met), and each template's relation to its People
+    - `played`: the player characters made from a template, by id, as the members they are. The template
+      isn't in the casts given here; what the others hold toward it is toward them (known_as)
     A name that matches someone already in the cast links to them instead of duplicating."""
     state = WorldState()
     cast = state.cast                  # the state's own dict: every check below sees additions
@@ -76,6 +121,8 @@ def build(player: PlayerCharacter, world: World, scenario: Optional[Scenario],
     pid = player.id
     cast[pid] = CastMember(id=pid, display_name=player.name or "Player", player_id=pid,
                            tier="core", role="player", presence="present")
+    for mid, (member, _) in (played or {}).items():
+        cast[mid] = member
     present = set(start.get("present") or [])
     sides = [c for c in dict.fromkeys(list(world.cast) + list(scenario.members if scenario else [])
                                       + list(present)) if c in templates]
@@ -120,6 +167,8 @@ def build(player: PlayerCharacter, world: World, scenario: Optional[Scenario],
                 note = "; ".join(x for x in (r.type, r.initial_attitude) if x)
                 edges.append(RelationshipEdge(source=cid, target=target, note=note, relation=r.type,
                                               has_met=seed_met(r.type, r.has_met)))
+    for mid, (_, t) in (played or {}).items():
+        known_as(state, templates, mid, t)
     for cid, n in (start.get("notes") or {}).items():
         if cid in cast and cid != pid:
             e = state.edge(cid, pid)
@@ -138,7 +187,11 @@ def fill_relations(state: WorldState, templates: Dict[str, Template], player: Pl
     note may have replaced the edge's note, so the note can't be relied on for it. Changes
     only the loaded copy."""
     me = state.player()
-    if me is None or not player.seed_id:
+    if me is None:
+        return
+    plays = templates.get(me.template_id)
+    seeds = {player.seed_id, plays.seed_id if plays is not None else ""} - {""}
+    if not seeds:
         return
     for m in state.cast.values():
         t = templates.get(m.template_id)
@@ -146,7 +199,7 @@ def fill_relations(state: WorldState, templates: Dict[str, Template], player: Pl
         if t is None or e is None or e.relation:
             continue
         for r in t.relationships:
-            if r.character_id == player.seed_id and r.type:
+            if r.character_id in seeds and r.type:
                 e.relation = r.type
                 break
 

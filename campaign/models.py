@@ -270,6 +270,7 @@ class PlayerCharacter(BaseModel):
     id: str = Field(default_factory=_uid)
     project_id: str = DEFAULT_PROJECT
     seed_id: str = ""
+    template_id: str = ""                # the template they were made from: where they play, it isn't in the cast too
     name: str = "Player"
     title: str = ""
     pronouns: str = ""

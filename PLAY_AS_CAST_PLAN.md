@@ -32,7 +32,7 @@ None.
 
 ## Steps
 
-### [ ] S-1: A campaign has one of whoever the player was made from
+### [x] S-1: A campaign has one of whoever the player was made from
 - Files: `campaign/models.py`, `campaign/layers.py`, `campaign/service.py` (`start`, `load`, `move`, `add_player`), `campaign/cast.py`,
   `campaign/knowledge.py`, `campaign/api.py` (`newer=("template_id",)` on players), `openapi/`, their tests.
 - Interfaces: `PlayerCharacter.template_id: str = ""` in the API, exports and imports. `layers.without_played(world, players) -> World`
@@ -45,6 +45,7 @@ None.
   it, a scenario that starts with it present, and an old player character without the field behaving as before.
 - Needs: nothing
 - Ticket: #59
+- Done 2026-12-28: `unittest` → campaign 1,554 run, OK, 20 of them new (14 skipped), the Postgres ones again on a scratch Postgres 271 OK, chat 392 OK (19 skipped), rhapsode 199 OK
 
 ### [ ] S-2: Live
 - Rebuild and restart narrative_engine. **This changes a running service: ask first.** Undo: tag the image before as
@@ -65,3 +66,14 @@ None.
 - Keeping the player character in step with later edits to the template.
 
 ## Decided while building
+
+- **D-4: The player's member carries the template's id, in the `template_id` a member always had.** It is worked out again on
+  every load from the player character, like their name. So what the template knew, and lore that names it, reach the player by the
+  rules that were there already. A campaign keeps it after a move to a world without them. Cost if wrong: D-1's "nothing
+  new is stored" holds for the format, not for this value. (Claude)
+- **D-5: The template's names are the player's too.** Playing Corwin as "Carl", a line about Corwin means Carl, and nobody
+  called Corwin is made up beside him. Cost: a persona who isn't meant to be him under another name shouldn't be made from him. (Claude)
+- **D-6: People only the template names are still in the story,** and whoever it names has met the player, without a feeling made
+  up for them. (Claude)
+- **D-7: Someone already in a campaign's cast stays there when its player is later made from them.** Nothing is removed from a
+  story that is under way. (Claude)

@@ -108,7 +108,10 @@ def load(tenant: Tenant, campaign_id: str) -> Parts:
         m.display_name = other.name or m.display_name
         players[pid], members[pid] = other, m.id
     scenario = cat.scenarios.get(camp.scenario_id) if camp.scenario_id else None
+    there = _people_of(world, scenario)
     world = layers.composed(tenant, world, scenario)
+    plays = _plays(state, players, members, there)
+    world = layers.without_played(world, plays.values())
     templates = {}
     for tid in dict.fromkeys(world.cast + [m.template_id for m in state.cast.values() if m.template_id]):
         t = cat.templates.get(tid)
@@ -117,8 +120,41 @@ def load(tenant: Tenant, campaign_id: str) -> Parts:
     me = state.player()
     if me is not None:
         me.display_name = player.name or me.display_name      # the name follows the player character
+    for mid, pc in plays.items():
+        if pc.template_id in templates:
+            cast_mod.play(state.cast[mid], templates[pc.template_id])
     cast_mod.fill_relations(state, templates, player)
     return Parts(camp, state, world, player, scenario, templates, players, members)
+
+
+PLAYED = "someone already plays them"
+
+
+def _people_of(world: World, scenario: Optional[Scenario]) -> set:
+    """The template ids that belong to this world or story, one the story leaves out included."""
+    return {*world.cast, *((*scenario.members, *scenario.cast) if scenario is not None else ())}
+
+
+def _plays(state: WorldState, players: Dict[str, PlayerCharacter], members: Dict[str, str],
+           there: set) -> Dict[str, PlayerCharacter]:
+    """Member id -> player character, for those who play the template they were made from (PLAY_AS_CAST_PLAN.md).
+    It follows from the player character on every load: their member's `template_id` is set again here, or cleared.
+    A template from elsewhere changes nothing, and neither does one who is in the cast as themselves."""
+    out: Dict[str, PlayerCharacter] = {}
+    for pid, pc in players.items():
+        m = state.cast.get(members[pid])
+        if m is None or m.role != "player":
+            continue
+        was, m.template_id = m.template_id, ""
+        same = [x for x in state.cast.values() if pc.template_id and x.id != m.id and x.template_id == pc.template_id]
+        if not pc.template_id or pc.template_id not in there | {was} or any(
+                x.role != "player" or x.id in out for x in same):
+            continue
+        for x in same:                                     # a player who left, or whose turn below comes to nothing
+            x.template_id = ""
+        m.template_id = pc.template_id
+        out[m.id] = pc
+    return out
 
 
 def member_of(camp: Campaign, state: WorldState, player_id: str) -> str:
@@ -133,6 +169,21 @@ def member_of(camp: Campaign, state: WorldState, player_id: str) -> str:
 def _player_member(pc: PlayerCharacter) -> CastMember:
     return CastMember(id=pc.id, display_name=pc.name or "Player", player_id=pc.id, tier="core", role="player",
                       presence="present")
+
+
+def _played(cat, pcs: List[PlayerCharacter], there: set) -> Dict[str, tuple]:
+    """Player id -> (their member, the template they play), for a campaign that starts."""
+    out: Dict[str, tuple] = {}
+    for pc in pcs:
+        t = cat.templates.get(pc.template_id) if pc.template_id in there else None
+        if t is None:
+            continue
+        if any(t.id == x.id for _, x in out.values()):
+            raise Refused(PLAYED)
+        m = _player_member(pc)
+        cast_mod.play(m, t)
+        out[pc.id] = (m, t)
+    return out
 
 
 def _opening_core(state: WorldState, template_id: str, templates: Dict[str, Template]) -> str:
@@ -221,6 +272,7 @@ def start(tenant: Tenant, world_id: str, player_id: str, scenario_id: str = "", 
             raise NotFound("scenario not found")
         if scenario.world_id != world.id:
             raise Refused("that scenario belongs to another world")
+    there = _people_of(world, scenario)
     world = layers.composed(tenant, world, scenario)
     try:
         state, begin = initial_state(scenario)
@@ -229,13 +281,24 @@ def start(tenant: Tenant, world_id: str, player_id: str, scenario_id: str = "", 
     if on := state.on or (scenario.starts_on if scenario else "") or world.starts:
         state.on, state.date = on, calendar.time_of(state.date, on)
         timeline_mod.settle(state, world.timeline)
-    wanted = dict.fromkeys(world.cast + (scenario.members if scenario else []) + begin["present"])
+    played = _played(cat, pcs, there | set(begin["present"]))
+    who = {t.id: mid for mid, (_, t) in played.items()}      # template id -> the player who is them
+    world = layers.without_played(world, [pc for pc in pcs if pc.id in played])
+    begin["present"] = [t for t in begin["present"] if t not in who]
+    if begin.get("core_ai", "") in who:
+        begin["core_ai"] = ""
+    for k in state.knowledge:
+        k.character_id, k.revealed_to = who.get(k.character_id, k.character_id), [who.get(x, x) for x in k.revealed_to]
+    others = scenario and scenario.model_copy(update={"members": [t for t in scenario.members if t not in who],
+                                                      "cast": [t for t in scenario.cast if t not in who]})
+    wanted = dict.fromkeys(world.cast + (others.members if others else []) + begin["present"])
     templates = {t: tpl for t in wanted if (tpl := cat.templates.get(t)) is not None}
-    state.cast, state.edges = cast_mod.build(player, world, scenario, templates, begin)
     for pc in pcs[1:]:
-        if pc.id in state.cast:
+        if pc.id in templates:
             raise Refused(f"{pc.name or pc.id} can't play: the id is already in the cast")
-        state.cast[pc.id] = _player_member(pc)
+    state.cast, state.edges = cast_mod.build(player, world, others, templates, begin, played)
+    for pc in pcs[1:]:
+        state.cast.setdefault(pc.id, _player_member(pc))
     core_note = _opening_core(state, begin.get("core_ai", ""), templates)
     camp = Campaign(name=(name or "").strip()[:120] or world.name + (f": {scenario.name}" if scenario else ""),
                     project_id=tenant.project_id, world_id=world.id,
@@ -244,7 +307,8 @@ def start(tenant: Tenant, world_id: str, player_id: str, scenario_id: str = "", 
                     payload={"world_id": world.id, "scenario_id": camp.scenario_id, "player_id": player.id,
                              **({"player_ids": ids} if len(ids) > 1 else {}),
                              **({"core_ai_note": core_note} if core_note else {}),
-                             **({"scenario": scenario_copy(scenario, templates)} if scenario else {})})]
+                             **({"scenario": scenario_copy(scenario, {**templates, **{t.id: t for _, t in played.values()}})}
+                                if scenario else {})})]
     for line in (scenario.opening if scenario else []):
         text = macros(line.text, names_and([pc.name or "Player" for pc in pcs])).strip()
         if text:
@@ -303,6 +367,9 @@ def change_cast(tenant: Tenant, campaign_id: str, member_id: str, req: CastChang
     template_id, new = req.template_id, None
     if template_id and tenant.catalog.templates.get(template_id) is None:
         raise NotFound("template not found")
+    if template_id and any(x.role == "player" and x.status == "active" and x.template_id == template_id
+                           for x in state.cast.values()):
+        raise Refused(PLAYED)
     if req.create_template:
         if m.template_id:
             raise Refused(f"{m.display_name} already has a template")
@@ -1943,6 +2010,7 @@ def move(tenant: Tenant, campaign_id: str, req: MoveRequest) -> dict:
                 state.timeline_through = state.scene_records[-1].through_seq
         state.on = on
         timeline_mod.settle(state, world.timeline)
+    world = layers.without_played(world, [pc for pc in p.pcs() if pc.id in state.cast and state.cast[pc.id].template_id])
     theirs = list(dict.fromkeys(world.cast + (scenario.members if scenario else [])))
     templates = {**p.templates, **{t: x for t in theirs if (x := cat.templates.get(t)) is not None}}
     here = narrator.CampaignScene(world=p.world, player=p.player, state=p.state, templates=p.templates,
@@ -1955,7 +2023,7 @@ def move(tenant: Tenant, campaign_id: str, req: MoveRequest) -> dict:
     lore = list(dict.fromkeys(e.name or e.id for e in narrator.all_lore(here, whole_cast=True)
                               if e.id not in held and people & knowledge.knowers(e, p.state, by_member, p.player)))
     cast = [m.display_name for m in state.cast.values()
-            if m.template_id and m.status == "active" and m.template_id not in theirs]
+            if m.template_id and m.role != "player" and m.status == "active" and m.template_id not in theirs]
     out = {"moved": False, "on": state.on, "revision": p.state.state_revision, "lore_missing": lore, "cast_missing": cast}
     if req.dry_run:
         return out
@@ -2047,6 +2115,21 @@ async def rebuild_memory(tenant: Tenant, model: Model, campaign_id: str, context
     return {**report, "written": True, "revision": after.state_revision}
 
 
+def _joins_as(tenant: Tenant, p: Parts, state: WorldState, pc: PlayerCharacter, mid: str) -> Optional[Template]:
+    """The template a joining player plays, or None. Refused when they are in the campaign already."""
+    if not pc.template_id:
+        return None
+    for x in state.cast.values():
+        if x.id != mid and x.template_id == pc.template_id:
+            if x.role != "player":
+                raise Refused("they are already in this story")
+            if x.status == "active":
+                raise Refused(PLAYED)
+    raw = tenant.catalog.worlds.get(p.campaign.world_id)
+    there = _people_of(raw, p.scenario) if raw is not None else set()
+    return tenant.catalog.templates.get(pc.template_id) if pc.template_id in there else None
+
+
 def add_player(tenant: Tenant, campaign_id: str, player_id: str, revision: Optional[int] = None) -> dict:
     """A player character joins the campaign, present in the scene (SEVERAL_PLAYERS_PLAN.md D-14). One who left
     comes back as the member they were. The cast is committed first and the campaign's `player_ids` saved after,
@@ -2067,8 +2150,12 @@ def add_player(tenant: Tenant, campaign_id: str, player_id: str, revision: Optio
     if not active and len(state.players()) >= PLAYERS_MAX:
         raise Refused(f"a campaign has at most {PLAYERS_MAX} players")
     if not active:
+        plays = _joins_as(tenant, p, state, pc, mid)
         if m is None:
             state.cast[pc.id] = _player_member(pc)
+            if plays is not None:
+                cast_mod.play(state.cast[pc.id], plays)
+                cast_mod.known_as(state, p.templates, pc.id, plays)
         else:
             m.status, m.presence, m.display_name = "active", "present", pc.name or m.display_name
         ev = Event(type="cast_changed", source="player", participants=[mid],

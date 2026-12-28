@@ -243,7 +243,7 @@ def _player_fields(d: Dict[str, Any]) -> Dict[str, Any]:
     used = {"id", "is_default", "extra", "schema_version", "age", "birth_year", "appearance", "abilities",
             "magic", "secrets", "control", "seed_id"}
     for k in ("name", "title", "pronouns", "description", "background", "writing_style", "origin", "family",
-              "personality", "limitations", "image", "guard", "groups"):
+              "personality", "limitations", "image", "guard", "groups", "template_id"):
         if d.get(k) not in (None, "", [], {}):
             out[k] = d[k]
     if d.get("age") not in (None, ""):

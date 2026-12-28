@@ -374,7 +374,8 @@ def build_router(deps: CampaignDeps) -> APIRouter:
         return await asyncio.to_thread(npc_templates.move, deps.tenant(project_id).catalog.templates, dry_run)
 
     catalog_routes("/templates", "template", Template, "templates", service.delete_template)
-    catalog_routes("/players", "player", PlayerCharacter, "players", service.delete_player)
+    catalog_routes("/players", "player", PlayerCharacter, "players", service.delete_player,
+                   newer=("template_id",))
     catalog_routes("/worlds", "world", World, "worlds", service.delete_world,
                    newer=("kind", "builds_on", "starts", "ends", "timeline"), check=layers.check)
     catalog_routes("/scenarios", "scenario", Scenario, "scenarios", keep=("pack",),
