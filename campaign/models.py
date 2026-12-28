@@ -432,6 +432,45 @@ class HubItemRequest(BaseModel):
     suggests: List[HubSuggestion] = Field(default=[], max_length=20)
 
 
+class HubMark(BaseModel):
+    """Whose items these are, for an app that keeps several people's in one project (content hub D-18): stamped on
+    what is added as `extra[key]`, and only items with it count as already there."""
+    key: Literal["mythwarden"]
+    value: Dict[str, str] = Field(min_length=1, max_length=5)
+
+
+class HubPick(BaseModel):
+    """An item of a hub. Without a version the newest, without a source the first that has it."""
+    id: str
+    version: Optional[int] = None
+    source: Optional[str] = None
+
+
+class HubSettingPick(BaseModel):
+    """`suggested`: the one the era names, or the hub's setting `id`. `mine`: the project's own `world_id`."""
+    use: Literal["suggested", "mine", "none"] = "suggested"
+    id: str = ""
+    version: Optional[int] = None
+    source: Optional[str] = None
+    world_id: str = ""
+
+
+class HubCharacterPick(HubPick):
+    """`name_taken`: what to do when the project has them, or someone of that name, already. `into`: worlds of the
+    project whose cast they join, or "era" for the one being added."""
+    name_taken: Literal["keep", "beside", "replace"] = "keep"
+    into: List[str] = Field(default=[], max_length=50)
+
+
+class HubAddRequest(BaseModel):
+    """What to add from a content hub (campaign/hub_in.py): every part is optional, one is needed."""
+    era: Optional[HubPick] = None
+    setting: Optional[HubSettingPick] = None
+    characters: List[HubCharacterPick] = Field(default=[], max_length=200)
+    mark: Optional[HubMark] = None
+    dry_run: bool = False
+
+
 OPENING_KINDS = ("narrator", "char", "note_user", "note_ai")
 
 
