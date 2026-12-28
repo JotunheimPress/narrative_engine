@@ -178,12 +178,13 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
 - Ticket: #43
 - Done 2026-12-28: `campaign/tests/test_move.py` → 7 passed; whole suite → 1522 passed, 66 skipped; those run on a scratch Postgres (`NE_PG_LIVE=1`) → 273 passed.
 
-### [ ] S-9: live on the workstation
+### [x] S-9: live on the workstation
 - **Changes a running service: ask first.** Whimsy's S-1 to S-5 go live with it.
 - Check: the whole suite passes; the image is tagged for rollback; after the restart the health route answers and an
   existing campaign's prompt is the same as before. Undo: run the rollback image; it ignores the new fields.
 - Needs: S-1 to S-8
 - Ticket: #44
+- Done 2026-12-28: merged as #56 (b45c879) and live; whole suite 1539 passed; all 8 existing playthroughs gave the same prompt before and after; health answers. Rollback image: rollback-pre-world-eras.
 
 ### [ ] S-10: the owner's library is arranged this way
 - **Changes the owner's data: ask first.** The content stays in their library and is never put in this repo.

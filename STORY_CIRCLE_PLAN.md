@@ -170,6 +170,7 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
   first word comes no more than 1 s later. Undo: set the option to `off`, or run the rollback image.
 - Needs: S-5, S-7 (S-6 may follow later)
 - Ticket: #53
+- 2026-12-28: live with #56, off for existing playthroughs. Still to do: the owner plays with it on.
 
 ### [ ] S-9: a GM runs the circles
 - Files: `campaign/api.py`, `campaign/service.py`, `campaign/story.py`, `campaign/access.py`, `openapi/v1.json`,
