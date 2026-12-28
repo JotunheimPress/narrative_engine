@@ -490,6 +490,8 @@ def turn_voice(state: WorldState, mode: str, player_input: str = "", limits=None
 def _voice(p: Parts, scene: narrator.CampaignScene, mode: str, to: str = "") -> Optional[CastMember]:
     voice = turn_voice(p.state, mode, scene.player_input, scene.limits,
                        p.templates if p.campaign.options.addressed_voice else None, to, p.templates)
+    if voice is not None and scene.story_now and not mode and not to and voice is not cast_mod.core_ai(p.state):
+        voice = None                                       # something is to happen, and only the narrator is told what
     for_voice(scene.limits, p.state, voice.id if voice is not None else "")
     return voice
 

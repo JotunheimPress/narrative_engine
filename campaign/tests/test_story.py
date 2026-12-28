@@ -545,8 +545,8 @@ class Pressure(StoryBase):
         self.assertEqual(seen[15:30], ["press"] * 15)
         self.assertEqual([i for i, x in enumerate(seen) if x == "turn"], [30, 36, 42])
         ep = circle(kind="episode")
-        self.assertEqual([story.pressure(ep, [Event(type="narration", source="model", seq=i + 1) for i in range(n)])
-                          for n in (2, 3, 6, 7, 8, 9)], ["ease", "press", "turn", "ease", "ease", "turn"])
+        self.assertEqual([story.pressure(ep, [Event(type="narration", source="model", seq=ep.opened_seq + i + 1) for i in range(n)])
+                          for n in (1, 2, 4, 5, 6, 7)], ["ease", "press", "turn", "ease", "ease", "turn"])
 
     def test_the_narrator_gets_the_present_beat_and_no_later_one(self):
         c = self.prompt()
@@ -570,9 +570,9 @@ class Pressure(StoryBase):
         self.assertIn("Beside it: other", text)
 
     def test_a_push_adds_a_closing_line(self):
-        self.assertNotIn("Something happens in this turn", self.prompt().messages[-1]["content"])
+        self.assertNotIn("This turn opens with an event", self.prompt().messages[-1]["content"])
         self.told(30)
-        self.assertIn("Something happens in this turn", self.prompt().messages[-1]["content"])
+        self.assertIn("This turn opens with an event", self.prompt().messages[-1]["content"])
 
     def test_a_small_window_the_players_note_and_off_leave_it_out(self):
         self.assertNotIn(self.BEAT, json.dumps(self.prompt(tokens=2048).messages))
@@ -583,6 +583,21 @@ class Pressure(StoryBase):
         self.assertNotIn(self.BEAT, json.dumps(c.messages))
         self.assertNotIn("story", [l["name"] for l in c.layers])
 
+    def test_the_narrator_takes_a_turn_that_has_a_push(self):
+        ask = "I ask Mara what she heard."
+        self.assertEqual(service.preview(self.t, self.cid, ask)["voice"], self.mara.id)
+        self.told(30)
+        self.assertEqual(service.preview(self.t, self.cid, ask)["voice"], "")
+        self.assertEqual(service.preview(self.t, self.cid, ask, to=self.mara.id)["voice"], self.mara.id)     # picked
+
+    def test_a_push_nobody_was_told_of_is_still_owed(self):
+        c = story.main(self.state())
+        def evs(*voices):
+            return [Event(type="narration", source="model", seq=c.opened_seq + 1 + i, provenance={"voice": v})
+                    for i, v in enumerate([""] * 30 + list(voices))]
+        self.assertEqual((story.pressure(c, evs("mara")), story.pushed(c, evs("mara"))), ("turn", False))
+        self.assertEqual((story.pressure(c, evs("mara", "")), story.pushed(c, evs("mara", ""))), ("ease", True))
+
     def test_a_characters_own_prompt_never_has_it(self):
         from campaign import narrator
         self.told(30)
@@ -591,7 +606,7 @@ class Pressure(StoryBase):
         self.assertTrue(scene.story and scene.story_now)
         c = narrator.compile_core(scene, p.state.cast[self.mara.id], 8192)
         self.assertNotIn(self.BEAT, json.dumps(c.messages))
-        self.assertNotIn("Something happens in this turn", json.dumps(c.messages))
+        self.assertNotIn("This turn opens with an event", json.dumps(c.messages))
 
     def test_debug_and_preview_name_the_layer_and_hide_it(self):
         self.model.tokens = ["The gulls go quiet."]

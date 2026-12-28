@@ -322,7 +322,7 @@ def _players(p) -> List[str]:
 # --------------------------------------------------------------------------
 LAYER_CHARS = 700
 # Turns in a beat before it is pressed for, before it is brought on, and the ease after each push.
-PATIENCE = {"main": (15, 30, 5), "episode": (3, 6, 2), "quest": (3, 6, 2)}
+PATIENCE = {"main": (15, 30, 5), "episode": (2, 4, 2), "quest": (2, 4, 2)}
 PUSH = {
     "ease": "Let the scene breathe. A small sign of this at most, and only if it fits.",
     "press": "Bring this a step closer through the world and its people: a cost, an offer, an arrival, a deadline.",
@@ -330,21 +330,32 @@ PUSH = {
 }
 HEAD = ("Where the story is heading. Never state or explain it, and never write {who}'s part in it: what {who} "
         "does about it is the player's.")
-NOW = ("Something happens in this turn that moves the story underneath: one concrete event, from the world or the "
-       "people in it, that can't be waved away. Show it; don't explain it.")
+# The very last thing the narrator reads, and it says where the event goes. Told only that "something happens", or
+# told it before "continue from the player's action", a small model let the talk go on instead.
+NOW = ("This turn opens with an event. In the first paragraph, as plain narration, this happens in front of {who}: "
+       "{what} Fit it to the scene, but it does happen, here and now, and nobody only talks about it. Then the others "
+       "react to it, and to what {who} just did. What {who} does about it is the player's.")
 
 
-def _waited(circle: StoryCircle, events: List[Event]) -> int:
-    """Turns the present beat has had. The first may look for itself before the plan, but its wait starts there."""
-    return len(turns(events, max(circle.beat_seq, circle.opened_seq)))
+def _pushes(circle: StoryCircle, events: List[Event]) -> Tuple[int, Optional[int], bool]:
+    """(turns the present beat has had, which of them was the last push, whether one is owed now). Only the
+    narrator can carry a push: a turn a character answered for themself never saw it, so it is owed still."""
+    _, due_at, rest = PATIENCE[circle.kind]
+    # The first beat may look for itself before the plan, but its wait starts there.
+    had = turns(events, max(circle.beat_seq, circle.opened_seq))
+    last = None
+    for i, e in enumerate(had[due_at:], due_at):
+        if (last is None or i - last > rest) and not e.provenance.get("voice"):
+            last = i
+    return len(had), last, len(had) >= due_at and (last is None or len(had) - last > rest)
 
 
 def pressure(circle: StoryCircle, events: List[Event]) -> str:
     """How hard the present beat pushes, from the turns told since it began."""
-    press, turn, rest = PATIENCE[circle.kind]
-    n = _waited(circle, events)
+    press, turn, _ = PATIENCE[circle.kind]
+    n, _, owed = _pushes(circle, events)
     if n >= turn:                                          # a push, a rest, a push
-        return "turn" if (n - turn) % (rest + 1) == 0 else "ease"
+        return "turn" if owed else "ease"
     return "press" if n >= press else "ease"
 
 
@@ -371,7 +382,8 @@ def for_turn(p, events: List[Event]) -> Tuple[str, str]:
     if missed is not None and small is None:
         out.append(f"While {name} was elsewhere, this went on without them, and may show: "
                    + _clip(missed.beats[missed.current - 1].intent, max(room // len(push), 80)))
-    return "\n".join(out), NOW if "turn" in push.values() else ""
+    now = next((c for c in (small, big) if c is not None and push[c.id] == "turn"), None)
+    return "\n".join(out), NOW.format(what=_clip(now.beats[now.current - 1].intent, 300), who=name) if now else ""
 
 
 # --------------------------------------------------------------------------
@@ -444,7 +456,7 @@ def _told(told: str, quote: str, intent: str, evs: List[Event], known: str) -> s
 
 def pushed(circle: StoryCircle, events: List[Event]) -> bool:
     """The present beat has had its push: a turn was told to bring it on."""
-    return _waited(circle, events) > PATIENCE[circle.kind][1]
+    return _pushes(circle, events)[1] is not None
 
 
 def due(circle: StoryCircle, events: List[Event]) -> bool:
@@ -511,7 +523,7 @@ async def check(tenant: Tenant, campaign_id: str, p, model, circle: StoryCircle,
         c.judged_seq = last
         if v.answer == "landed":
             land(c, v.seq, v.told, st.date)
-            c.beat_seq = v.seq if c.kind != "main" else last     # the next may already have begun
+            c.beat_seq = max(v.seq, c.opened_seq) if c.kind != "main" else last     # the next may already have begun
             if c.status == "complete":
                 c.closed_seq = last
                 for other in active(st, "main"):                 # a finished episode may have moved the main story
@@ -535,6 +547,7 @@ EPISODE_GAP = 6                          # turns after the main circle began, or
 FADE_AFTER = 12                          # turns without its owner before an episode goes on without the player
 AFTERMATH = 6                            # turns the narrator is told of one that did
 SEEDS_MAX = 8
+LOOK_BACK = 6                            # turns before an episode in which its first beat may be found
 
 
 @dataclass(frozen=True)
@@ -597,10 +610,13 @@ async def open_episode(tenant: Tenant, campaign_id: str, p, model, events: List[
     if not title or len(title.split()) > 8 or check_line(title, _players(p), _words_of(text + " " + frame + " " + title.lower())):
         title = f"{owner}'s trouble"
     last = max(e.seq for e in events)
+    # Its first beat is how things are for its owner, which the turns it grew from may have shown already.
+    lately = turns(events)[-LOOK_BACK - 1:]
+    since = lately[0].seq if len(lately) > LOOK_BACK else 0
     c = StoryCircle(kind="episode", title=title, owner=seed.owner, want=got.want or seed.text, need=got.need, parent=big.id,
                     beats=[StoryBeat(n=i, intent=x.replace("someone in this story", owner), status="now" if i == 1 else "ahead")
                            for i, x in enumerate(got.beats, 1)],
-                    opened_seq=last, beat_seq=last, judged_seq=last)
+                    opened_seq=last, beat_seq=since, judged_seq=since)
     return await _store(tenant, campaign_id, Event(type="story_planned", source="model", payload={"circle": c.id}),
                         lambda st, _: (main(st) is not None and seed.owner in st.cast and not active(st, "episode")
                                        and (st.circles.append(c) or True)))

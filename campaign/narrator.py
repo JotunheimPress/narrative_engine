@@ -983,8 +983,8 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
     limit = scene_limits.prompt_line(scene.limits, state, user)
     if limit:
         focus = f"[{limit}]\n" + focus
-    if pressing and scene.story_now:
-        focus = f"[{_data(scene.story_now)}]\n" + focus
+    if pressing and scene.story_now:         # last, where it is followed: before "continue from …" it was passed over
+        focus += f"\n[{_data(scene.story_now)}]"
     if scene.retake:                         # its own line: joined to the note, it buried the note (D-27)
         focus = f"[{_data(scene.retake)}]\n" + focus
     if note and scene.player_input.strip():

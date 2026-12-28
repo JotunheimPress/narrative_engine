@@ -219,7 +219,7 @@ are built on what the proof of concept taught.
 - **D-13: The plan is left out of views and debug from S-1,** not S-7, so no build in between can leak it. (S-1)
 - **D-14: The storyteller works before the memory fold** in the same background job, so a long fold can't starve it.
   Cost if wrong: the fold waits for one more call. (S-2)
-- **D-15: Episodes are checked every 3 turns and may land two beats, each on its own quote;** their patience is 3 and 6
+- **D-15: Episodes are checked every 3 turns and may land two beats, each on its own quote;** their patience is 2 and 4
   turns with 2 of ease, not 4 and 8, so a small story fits in a few scenes. (S-4, S-5)
 - **D-16: A check and an episode's opening never share a job,** which keeps a turn's job to one long call. (S-5)
 - **D-17: A campaign already 12 turns in starts at beat 4 at the latest,** and the beats before that are the model's own
@@ -232,3 +232,8 @@ are built on what the proof of concept taught.
   diverged. In 40 live turns an episode waited 24 turns for something the story had left behind. A check follows each
   push, and reads about six turns, not three. Cost if wrong: a longer job, and a hidden plan rewritten. (S-4, S-5)
 - **D-22: The main story's first beat may be the opening itself,** which was told before there was a plan. (S-4)
+- **D-23: A turn with a push is the narrator's,** even when the player speaks to one character, whose own prompt never
+  has the story. A character the player picked, and a core AI, still answer, and the push stays owed. Its line comes
+  last in the prompt and names the beat. Pushed beats that happened in that very turn, on the live model: 2 of 6
+  before, 12 of 12 after. Cost if wrong: now and then a character is voiced by the narrator. (S-3)
+- **D-24: An episode's first beat may be found in the 6 turns before it,** since it says how things already are. (S-5)
