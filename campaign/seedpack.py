@@ -373,9 +373,11 @@ def import_pack(pack: Pack, tenant: Tenant, *, replace: bool = False, dry_run: b
     old_templates = {m.seed_id: m for m in cat.templates.list() if mine(m)}
     old_world = next((w for w in cat.worlds.list() if w.seed_id == seed), None)
 
+    template_ids = {sid: (old_templates.get(sid) or t).id for sid, t in pack.templates.items()}
+    for p in pack.players.values():                        # who they were made from, by the pack's own id
+        p.template_id = template_ids.get(clean_id(p.template_id), "")
     player_ids = {sid: place("persona", sid, p, old_players.get(sid), cat.players).id
                   for sid, p in pack.players.items()}
-    template_ids = {sid: (old_templates.get(sid) or t).id for sid, t in pack.templates.items()}
     for sid, t in pack.templates.items():
         place("character", sid, t, old_templates.get(sid), cat.templates)
 

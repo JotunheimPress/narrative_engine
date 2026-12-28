@@ -760,6 +760,9 @@ modes and touches neither.
   (`campaign/timeline.py`) happen when their day passes, unless the story or a person marked them otherwise; nothing a
   player can reach may show one that is still to come. `service.move` puts a playthrough in another world or story, and a
   rollback can't go past that.
+- **Playing one of the cast** ([`PLAY_AS_CAST_PLAN.md`](PLAY_AS_CAST_PLAN.md)). `PlayerCharacter.template_id` names the template they were
+  made from. In a campaign they play, that template isn't in the cast (`layers.without_played`), and their member carries its id, so
+  what it knew they know and what the others feel toward it is toward them (`cast.known_as`). `service.load` works it out each time.
 - **The scenario a campaign started from** ([`CAMPAIGN_SCENARIO_PLAN.md`](CAMPAIGN_SCENARIO_PLAN.md)):
   `service.start` keeps a copy in `campaign_created`'s payload (`scenario: {copy, names}`), so branches and
   rollbacks keep it. It is a reference only: turns still read the live scenario. `GET …/campaigns/{id}/scenario`

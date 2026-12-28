@@ -7,9 +7,9 @@ is loaded, and nothing put together is stored, so a change to a setting reaches 
 from __future__ import annotations
 
 import logging
-from typing import List, Optional, TypeVar
+from typing import Iterable, List, Optional, TypeVar
 
-from campaign.models import LoreEntry, Scenario, TimelineEvent, World
+from campaign.models import LoreEntry, PlayerCharacter, Scenario, TimelineEvent, World
 from campaign.ports import Refused, Tenant
 
 log = logging.getLogger("campaign.layers")
@@ -71,6 +71,15 @@ def setting_of(tenant: Tenant, world: World) -> Optional[World]:
 
 def composed(tenant: Tenant, world: World, scenario: Optional[Scenario] = None) -> World:
     return compose(world, setting_of(tenant, world), scenario)
+
+
+def without_played(world: World, players: Iterable[PlayerCharacter]) -> World:
+    """The world without the templates these player characters were made from (PLAY_AS_CAST_PLAN.md): whoever is
+    played isn't in the cast as well."""
+    gone = {pc.template_id for pc in players} - {""}
+    if not gone & set(world.cast):
+        return world
+    return world.model_copy(update={"cast": [c for c in world.cast if c not in gone]})
 
 
 def whole(tenant: Tenant, world: World, scenario: Optional[Scenario] = None) -> World:
