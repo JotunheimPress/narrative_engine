@@ -61,6 +61,11 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
 
 - **Q-1:** In MythWarden, may the storyteller suggest that a beat has landed, for the GM to confirm, or does the GM
   mark every beat? The owner's. S-9 builds the suggestion and leaves it off by default.
+- **Q-2: How long is an episode?** (the owner's; S-5 and S-8 wait for it) The third 40-turn run, 2026-12-27: one
+  episode, none on top of another, opened at turn 7 and on beat 6 of 8 at turn 40, so about 6 turns a beat. S-5 asks for
+  one completed within 40. Either the check gets 60 turns, or something is pushed on more often than every fifth turn.
+- **Q-3: Which moves does S-8's comparison use?** (the owner's; S-8 waits for it) The same 40 moves were written for the
+  story with the storyteller, and name people and things the other one never had, which makes `off` read worse than it is.
 
 ## Steps
 
