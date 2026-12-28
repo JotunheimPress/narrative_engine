@@ -81,7 +81,7 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
   the era's entry replaces the setting's by id and by name; a switched-off one hides it; a missing setting is logged
   and the campaign still loads; a world without the new fields compiles to the same prompt as `master`.
 - Needs: nothing.
-- Ticket:
+- Ticket: #36
 
 ### [ ] S-2: a story has its own rules, and leaves out what it replaces
 - Files: `campaign/models.py`, `campaign/layers.py`, `campaign/cast.py`, `campaign/service.py`, `openapi/v1.json`,
@@ -91,7 +91,7 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
 - Check: same file: the story's rules follow the world's; someone left out isn't in a new campaign's cast and their
   own lore isn't in the prompt; the world itself is unchanged for another scenario.
 - Needs: S-1
-- Ticket:
+- Ticket: #37
 
 ### [ ] S-3: a playthrough knows what day it is
 - Files: `campaign/calendar.py` (new), `campaign/models.py`, `campaign/state.py`, `campaign/start.py`,
@@ -105,7 +105,7 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
 - Check: a table of at least 40 phrases with the day each gives, including leap days, the turn of a year, a date in
   the past (no move) and a 60-day jump the player didn't ask for (no move); a rollback brings the old day back.
 - Needs: S-1
-- Ticket:
+- Ticket: #38
 
 ### [ ] S-4: an era has a timeline
 - Files: `campaign/models.py`, `campaign/timeline.py` (new), `campaign/layers.py`, `campaign/service.py`,
@@ -122,7 +122,7 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
   every event in between, in order; rollback and branch keep the marks of their revision; no coming event is in the
   default answer or the player's view.
 - Needs: S-2, S-3
-- Ticket:
+- Ticket: #39
 
 ### [ ] S-5: turns know today, what has happened, and what is coming
 - Files: `campaign/narrator.py`, `campaign/knowledge.py`, `campaign/recall.py`, `campaign/tests/test_timeline.py`.
@@ -134,7 +134,7 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
   note, not as written; a world without dates gets no layer. Then 10 live turns on a throwaway copy, reading each for
   a character who knows the future.
 - Needs: S-4
-- Ticket:
+- Ticket: #40
 
 ### [ ] S-6: the story can change what is coming
 - Files: `campaign/timeline.py`, `campaign/jobs.py`, `campaign/tests/test_timeline.py`.
@@ -146,7 +146,7 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
   changes nothing. Then 12 hand-written cases (4 of each answer) on the live model, twice: at least 10 right, and no
   `still` case judged `prevented`.
 - Needs: S-5
-- Ticket:
+- Ticket: #41
 
 ### [ ] S-7: files carry the new fields
 - Files: `campaign/adventure.py`, `campaign/seedpack.py`, `campaign/projectfile.py`, `campaign/export.py`,
@@ -157,7 +157,7 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
 - Check: a pack from an era on a setting, imported into an empty project, compiles to the same prompt as the original;
   a pack and a project file made before this still import.
 - Needs: S-4
-- Ticket:
+- Ticket: #42
 
 ### [ ] S-8: a playthrough can move to another world
 - Files: `campaign/service.py`, `campaign/api.py`, `openapi/v1.json`, `campaign/tests/test_move.py` (new).
@@ -168,14 +168,14 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
 - Check: after a move, the next prompt has the new layers and the same cast, memories and knowledge; `dry_run` writes
   nothing; a rollback to before the move is refused with the reason.
 - Needs: S-4
-- Ticket:
+- Ticket: #43
 
 ### [ ] S-9: live on the workstation
 - **Changes a running service: ask first.** Whimsy's S-1 to S-5 go live with it.
 - Check: the whole suite passes; the image is tagged for rollback; after the restart the health route answers and an
   existing campaign's prompt is the same as before. Undo: run the rollback image; it ignores the new fields.
 - Needs: S-1 to S-8
-- Ticket:
+- Ticket: #44
 
 ### [ ] S-10: the owner's library is arranged this way
 - **Changes the owner's data: ask first.** The content stays in their library and is never put in this repo.
@@ -185,7 +185,7 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
 - Check: the move's dry run lists nothing missing; the owner is happy with the branch. Undo: delete the branch and the
   new worlds.
 - Needs: S-9
-- Ticket:
+- Ticket: #45
 
 ## Likely failures
 

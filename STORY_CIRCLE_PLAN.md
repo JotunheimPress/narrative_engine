@@ -76,7 +76,7 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
 - Check: `.venv/bin/python -m pytest -q campaign/tests/test_story.py`: beat names and order equal `rhapsode.beats`'; an
   old state loads with no circles; rollback and branch keep the circles of their revision.
 - Needs: nothing.
-- Ticket:
+- Ticket: #46
 
 ### [ ] S-2: the storyteller plans a main circle
 - Files: `campaign/story.py`, `campaign/jobs.py`, `campaign/service.py`, `campaign/tests/test_story.py`.
@@ -89,7 +89,7 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
 - Check: with a stub, each rule is enforced and a failed plan still leaves a usable circle. Then 10 plans on the live
   model from two invented campaigns, read by hand: at least 8 give a want and a need that pull against each other.
 - Needs: S-1
-- Ticket:
+- Ticket: #47
 
 ### [ ] S-3: a beat puts pressure on the scene
 - Files: `campaign/narrator.py`, `campaign/story.py`, `campaign/tests/test_story.py`.
@@ -102,7 +102,7 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
 - Check: tests for each threshold; no circle text in `compile_core`; the layer is the first dropped when a prompt is
   full; with `off`, prompts equal `master`'s.
 - Needs: S-2
-- Ticket:
+- Ticket: #48
 
 ### [ ] S-4: beats land, and the plan bends to the player
 - Files: `campaign/story.py`, `campaign/jobs.py`, `campaign/tests/test_story.py`.
@@ -115,7 +115,7 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
   meanwhile isn't overwritten. Then 16 hand-written cases on the live model, twice: at least 13 right, and at most 1
   false `landed`.
 - Needs: S-3
-- Ticket:
+- Ticket: #49
 
 ### [ ] S-5: episodes grow out of play
 - Files: `campaign/story.py`, `campaign/jobs.py`, `campaign/tests/test_story.py`.
@@ -127,7 +127,7 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
 - Check: tests for each source, the limits and fading. Then 40 live turns on a throwaway campaign: at least one
   episode completes, and none opens on top of another.
 - Needs: S-4
-- Ticket:
+- Ticket: #50
 
 ### [ ] S-6: era events become beats
 - Files: `campaign/story.py`, `campaign/timeline.py`, `campaign/tests/test_story.py`.
@@ -137,7 +137,7 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
   replanned.
 - Check: tests for each of those; an event's text never reaches a character who may not know it.
 - Needs: S-5, `WORLD_ERAS_PLAN.md` S-6
-- Ticket:
+- Ticket: #51
 
 ### [ ] S-7: the story reveals its circle, and nothing else does
 - Files: `campaign/story.py`, `campaign/service.py`, `campaign/player_view.py`, `campaign/export.py`,
@@ -152,7 +152,7 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
 - Check: `campaign/tests/test_secrecy.py` puts a marker in every hidden field and finds it in no view, debug answer,
   export or error a player can get.
 - Needs: S-4
-- Ticket:
+- Ticket: #52
 
 ### [ ] S-8: tried in play, then live for Whimsy
 - **Changes a running service: ask first.** Whimsy's S-1 and S-2 go live with it.
@@ -161,7 +161,7 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
 - Check: the owner prefers `hidden`; the player's character is written for no more often than with `off`; the reply's
   first word comes no more than 1 s later. Undo: set the option to `off`, or run the rollback image.
 - Needs: S-5, S-7 (S-6 may follow later)
-- Ticket:
+- Ticket: #53
 
 ### [ ] S-9: a GM runs the circles
 - Files: `campaign/api.py`, `campaign/service.py`, `campaign/story.py`, `campaign/access.py`, `openapi/v1.json`,
@@ -174,7 +174,7 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
 - Check: tests for each action and for a player calling each (403); in `gm` mode a campaign left alone for 40 stubbed
   turns changes no circle.
 - Needs: S-7
-- Ticket:
+- Ticket: #54
 
 ### [ ] S-10: a GM generates multipart quests
 - Files: `campaign/story.py`, `campaign/tests/test_story_gm.py`.
@@ -186,7 +186,7 @@ Whimsy's screens: JotunheimPress/whimsy `STORY_CIRCLE_PLAN.md`. Dates and events
 - Check: tests for parts, failure and players who can't see another's quest. Then 10 quests on the live model, read by
   hand: at least 8 could be run as they are.
 - Needs: S-9
-- Ticket:
+- Ticket: #55
 
 MythWarden's screens get their own plan in its repo once S-8 is judged. S-9 and S-10 wait for that too, so that they
 are built on what the proof of concept taught.
