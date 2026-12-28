@@ -12,6 +12,8 @@ Only `fresh` packs, a new start in the world (D-28): a `continue` pack, a story 
 
 **Export** (`export_scenario`) builds every file from the models: the scenario, its world and every
 template either names, and, if asked, the scenario's player character, with or without their secrets.
+A world that is an era of a setting goes out with the setting combined into it, and its days, its timeline and the
+story's own rules go beside companion's fields, which older readers skip (WORLD_ERAS_PLAN.md S-7).
 Left out: the project, seed ids of worlds and scenarios, what other apps left in `extra`, and text
 embedded in portraits. It is read back before it is handed out.
 
@@ -42,7 +44,7 @@ from typing import Any, Dict, List, Optional, Set
 
 from pydantic import ValidationError
 
-from campaign import convert
+from campaign import convert, layers
 from campaign.models import LoreEntry, PackOffer, PlayerCharacter, Scenario, Template, World
 from campaign.ports import NotFound, Refused, Tenant
 from campaign.start import initial_state
@@ -67,7 +69,7 @@ PRESET_ONLY = ("character_id", "power_dynamic", "social_acceptance", "affection"
 # Text a person reads: never an id, even when a hand-made id ("mara") is the same word (companion's list).
 _TEXT_KEYS = {"name", "display_name", "nickname", "aliases", "title", "text", "content", "description", "keys",
               "secondary_keys", "tags", "comment", "profile", "notes", "note", "relation", "speaker_name", "label",
-              "location", "date", "world_time", "start_location", "start_date", "pronouns", "personality", "about"}
+              "location", "date", "what", "world_time", "start_location", "start_date", "pronouns", "personality", "about"}
 CONTINUE_REFUSED = ("this pack carries a story under way; only fresh-start packs can be imported here. "
                     "Export it again from companion as a fresh start")
 
@@ -168,15 +170,23 @@ def _lore_out(entries: List[LoreEntry]) -> List[dict]:
     return out
 
 
+def _days_out(item, *fields: str) -> dict:
+    """The fields of WORLD_ERAS_PLAN.md that are set: a pack without them is as it always was."""
+    d = item.model_dump(include=set(fields))
+    return {k: d[k] for k in fields if d[k]}
+
+
 def world_in(d: dict) -> World:
-    w = {k: v for k, v in d.items() if k in World.model_fields and k not in _TIMES and k not in ("lore", "project_id")}
+    # A pack's world stands alone: it can't be a setting, or name one that happens to be here.
+    w = {k: v for k, v in d.items() if k in World.model_fields and k not in _TIMES
+         and k not in ("lore", "project_id", "kind", "builds_on")}
     return World.model_validate({**w, "lore": _lore_in(d.get("lore"))})
 
 
 def world_out(w: World, cast: List[str]) -> dict:
     return {"id": w.id, "seed_id": "", "name": w.name, "description": w.description, "rules": w.rules,
             "narrator_guidance": w.narrator_guidance, "lore": _lore_out(w.lore), "cast": cast,
-            "relationship_mode": w.relationship_mode, "extra": {}}
+            "relationship_mode": w.relationship_mode, "extra": {}, **_days_out(w, "starts", "ends", "timeline")}
 
 
 def scenario_in(d: dict) -> Scenario:
@@ -208,7 +218,8 @@ def scenario_out(sc: Scenario, cast: List[str], members: List[str], player_id: s
             "opening": [o.model_dump() for o in sc.opening], "lore": _lore_out(sc.lore),
             "scene_beats": list(sc.scene_beats), "people": people, "world_id": sc.world_id,
             "start_date": sc.start_date, "start_location": sc.start_location, "cast": cast, "members": members,
-            "initial_state": state, "seed_id": "", **_story_out(sc)}
+            "initial_state": state, "seed_id": "", **_story_out(sc),
+            **_days_out(sc, "starts_on", "timeline", "rules", "narrator_guidance", "leaves_out")}
 
 
 def template_in(d: dict) -> Template:
@@ -289,6 +300,7 @@ def export_scenario(tenant: Tenant, scenario_id: str, player: Optional[bool] = N
     world = cat.worlds.get(sc.world_id)
     if world is None:
         raise AdventureError("this scenario's world was deleted")
+    world = layers.whole(tenant, world, sc)
     if player and pc is None:
         raise AdventureError("this scenario has no player character to include")
     present = list((sc.initial_state or {}).get("active_npc_ids") or []) if isinstance(
@@ -472,6 +484,10 @@ def _validate(pack: Pack) -> None:
     if not all(isinstance(i, str) and _ITEM_ID.match(i) for i in ids) or len(set(ids)) != len(ids):
         raise AdventureError("its ids are damaged")
     world, sc = world_in(pack.world), scenario_in(pack.scenario)
+    try:
+        layers.dates(world)
+    except Refused as exc:
+        raise AdventureError(str(exc))
     for d in pack.cards:
         template_in(d)
     if pack.persona is not None:

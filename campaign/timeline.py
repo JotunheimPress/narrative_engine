@@ -147,7 +147,7 @@ def shown(events: List[TimelineEvent], state: WorldState, templates: Dict[str, T
         who = knowers(e, state, templates)
         if member and (off or not (knowledge.EVERYONE in who or member in who)):
             continue
-        names = ", ".join(state.cast[x].display_name for x in sorted(who) if x in state.cast)
+        names = ", ".join(sorted(state.cast[x].display_name for x in who if x in state.cast))
         known = "" if member or knowledge.EVERYONE in who else f" (Known to {names}.)" if names else " (Known to no one.)"
         if passed(e, state):
             if (date.fromisoformat(state.on) - date.fromisoformat(end(e))).days <= PAST_DAYS:

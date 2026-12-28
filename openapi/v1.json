@@ -8183,7 +8183,7 @@
     },
     "/api/v1/projects/{project_id}/worlds/{world_id}/world-info": {
       "get": {
-        "description": "The world as a SillyTavern World Info file that also carries the whole world.",
+        "description": "The world as a SillyTavern World Info file that also carries the whole world, with the setting it\nbuilds on combined into it.",
         "operationId": "export_world_info",
         "parameters": [
           {

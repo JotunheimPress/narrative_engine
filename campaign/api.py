@@ -853,18 +853,20 @@ def build_router(deps: CampaignDeps) -> APIRouter:
             world, warnings = worldinfo.parse(data, {x.id: x for x in t.catalog.templates.list()}, name)
         except ValueError as exc:
             raise Refused(str(exc))
+        layers.check(t, world)
         world.project_id = project_id
         return {"world": t.catalog.worlds.save(world).model_dump(), "warnings": warnings}
 
     @r.get("/worlds/{world_id}/world-info", operation_id="export_world_info")
     async def export_world_info(project_id: str, world_id: str):
-        """The world as a SillyTavern World Info file that also carries the whole world."""
+        """The world as a SillyTavern World Info file that also carries the whole world, with the setting it
+        builds on combined into it."""
         from campaign import worldinfo
         t = deps.tenant(project_id)
         world = t.catalog.worlds.get(world_id)
         if world is None:
             raise NotFound("world not found")
-        return worldinfo.export_world(world, {x.id: x for x in t.catalog.templates.list()})
+        return worldinfo.export_world(layers.whole(t, world), {x.id: x for x in t.catalog.templates.list()})
 
     @r.post("/imports/template", status_code=201, operation_id="import_template")
     async def import_template(project_id: str, data: dict = Body(...)):

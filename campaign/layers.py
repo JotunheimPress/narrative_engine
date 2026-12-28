@@ -73,13 +73,29 @@ def composed(tenant: Tenant, world: World, scenario: Optional[Scenario] = None) 
     return compose(world, setting_of(tenant, world), scenario)
 
 
-def check(tenant: Tenant, world: World) -> None:
-    """Whether a world may be saved like this. One level only (D-4)."""
-    cat = tenant.catalog
+def whole(tenant: Tenant, world: World, scenario: Optional[Scenario] = None) -> World:
+    """A world as it goes into a file on its own: its setting combined into it, and no longer named (S-7). With the
+    `scenario` that goes along, without the entries that story replaces: the copy has no setting, and only a world
+    with one lets a story's entry stand in for another of its name (D-12)."""
+    setting = setting_of(tenant, world)
+    out = compose(world, setting)
+    if setting is not None and scenario is not None:
+        out = out.model_copy(update={"lore": without(out.lore, scenario.lore)})
+    return out.model_copy(update={"builds_on": ""}) if out.builds_on else out
+
+
+def dates(world: World) -> None:
+    """Whether a world's days fit together, wherever it comes from."""
     if world.starts and world.ends and world.ends < world.starts:
         raise Refused("this world ends before it starts")
     if world.timeline and not world.starts:
         raise Refused("a world needs the day it starts before it can have a timeline")
+
+
+def check(tenant: Tenant, world: World) -> None:
+    """Whether a world may be saved like this. One level only (D-4)."""
+    cat = tenant.catalog
+    dates(world)
     if world.kind == "setting":
         if world.timeline:
             raise Refused("a setting holds in every era: its events belong to one of its worlds")

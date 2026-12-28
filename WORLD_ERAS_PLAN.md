@@ -154,7 +154,7 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
 - Ticket: #41
 - Done 2026-12-28: `campaign/tests/test_timeline.py` → 25 passed; whole suite → 1506 passed, 66 skipped; 12 live cases twice → 10 and 10 right, no `still` case judged prevented. The misses: an event brought forward was left as it was (both runs), one moved to another place (once), and a contestant's setback was read as a change to the contest (once).
 
-### [ ] S-7: files carry the new fields
+### [x] S-7: files carry the new fields
 - Files: `campaign/adventure.py`, `campaign/seedpack.py`, `campaign/projectfile.py`, `campaign/export.py`,
   `campaign/worldinfo.py`, their tests.
 - Values: an adventure pack stays format v1 and holds the era with its setting already combined, so older readers can
@@ -164,6 +164,7 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
   a pack and a project file made before this still import.
 - Needs: S-4
 - Ticket: #42
+- Done 2026-12-28: `campaign/tests/test_eras_files.py` → 9 passed, with a pack of an era giving the same narrator and character prompts in an empty project; whole suite → 1515 passed, 66 skipped.
 
 ### [ ] S-8: a playthrough can move to another world
 - Files: `campaign/service.py`, `campaign/api.py`, `openapi/v1.json`, `campaign/tests/test_move.py` (new).
@@ -235,3 +236,9 @@ The storyteller that turns these events into a story's beats: `STORY_CIRCLE_PLAN
 - **D-21: The judge must copy the sentence of the scene that shows the change,** and code checks it is there. Without one
   the event stands. Cost if wrong: a real change is missed, and the player marks it by hand. (S-6)
 - **D-22: A playthrough given its first date later starts looking from there:** the scenes before it are not judged. (S-6)
+- **D-23: A World Info file and a pack hold one world on its own,** its setting combined into it, so they can be opened
+  anywhere. Only a project file keeps the layers apart. Importing one never links to a setting that is already here. (S-7)
+- **D-24: A seed pack can't make a setting.** Importing one again with `replace` keeps the setting its world was put
+  under by hand. Its events take their id from their name, so a playthrough's marks still find them. (S-7)
+- **D-25: The player's export counts every event it leaves out,** coming or not theirs to know, in one number, so it
+  doesn't say which. The timeline page still gives no number. (S-7)

@@ -22,7 +22,8 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List
 
-from campaign.models import AGENCY_DEFAULTS, LoreEntry, PlayerCharacter, PlayerControl, PlayerSecret, Template, clean_id
+from campaign.models import (AGENCY_DEFAULTS, LoreEntry, PlayerCharacter, PlayerControl, PlayerSecret, Template,
+                             TimelineEvent, clean_id)
 
 LORE_EXT_FIELDS = ("id", "tags", "visibility", "access")
 CARD_KEPT = ("scenario", "system_prompt", "post_history_instructions", "alternate_greetings", "tags",
@@ -97,6 +98,19 @@ def lore_from_seed(d: Any, fallback_id: str) -> LoreEntry:
     if not entry["content"]:
         raise ValueError(f"lore entry {entry['id'] or '?'} has no content")
     return LoreEntry(**entry)
+
+
+def event_from_seed(d: Any) -> TimelineEvent:
+    """A timeline event ({id, name, on, until, what, access, after, depends_on}). Without an id it takes its name's,
+    so the same pack imported again finds the event a playthrough has marked."""
+    if not isinstance(d, dict):
+        raise ValueError("an event must be an object")
+    name = text(d.get("name") or d.get("title")).strip()
+    fields = {k: d[k] for k in ("on", "until", "after", "enabled") if k in d}
+    return TimelineEvent(id=clean_id(d.get("id") or name) or clean_id(d.get("on")) or "event", name=name,
+                         what=text(d.get("what") or d.get("content")).strip(),
+                         **{k: [clean_id(x) for x in d.get(k) or [] if clean_id(x)] for k in ("access", "depends_on")},
+                         **{"on": "", **fields})
 
 
 # --------------------------------------------------------------------------

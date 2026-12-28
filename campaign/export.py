@@ -16,9 +16,13 @@ player character. Version 1:
       "facts": [{id, title, content, visibility, known_by: [member ids] | ["*"], discovered}],
       "suggestions": [{member_id, to_tier, why, event_id}],
       "summary": {text, through_seq},
+      "timeline": {on, events: [{id, name, on, until, text, status, note, by}], left_out: int},
       "events": [{id, seq, revision, type, source, world_time, participants, payload, timestamp}],
       "secrets_included": bool
     }
+
+`timeline` is there in a dated world only (WORLD_ERAS_PLAN.md S-7): what has happened and the player may know, and
+how many events that leaves out; with secrets every event. Like `relation`, it is additive within v1.
 
 `relation` on edges is additive within v1 (Whimsy added it in El-Iguana/companion#55).
 
@@ -31,7 +35,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Dict, List, Optional
 
-from campaign import knowledge
+from campaign import knowledge, timeline
 from campaign.models import Campaign, Event, LoreEntry, PlayerCharacter, Scenario, Template, World, WorldState
 
 SPEC = "whimsy_cast"
@@ -120,6 +124,15 @@ def _pc_name(camp: Campaign, state: WorldState, player_id: str, first: PlayerCha
     return m.display_name if m is not None else ""
 
 
+def _timeline(state: WorldState, world: World, player: PlayerCharacter, templates: Dict[str, Template],
+              secrets: bool) -> dict:
+    if secrets:
+        return {"on": state.on, "events": timeline.whole(world.timeline, state), "left_out": 0}
+    first = state.player()
+    events = timeline.told(world.timeline, state, first.id if first else "", templates, player)
+    return {"on": state.on, "events": events, "left_out": len(timeline.ordered(world.timeline)) - len(events)}
+
+
 def export(camp: Campaign, state: WorldState, events: List[Event], world: World, player: PlayerCharacter,
            scenario: Optional[Scenario], templates: Dict[str, Template], lore: List[LoreEntry],
            secrets: bool = False) -> dict:
@@ -160,6 +173,7 @@ def export(camp: Campaign, state: WorldState, events: List[Event], world: World,
         "edges": [e.model_dump() for e in state.edges],
         "facts": facts,
         "suggestions": [s.model_dump(exclude={"at"}) for s in state.suggestions],
+        **({"timeline": _timeline(state, world, player, templates, secrets)} if state.on else {}),
         "summary": {"text": state.session_summary, "through_seq": state.summary_through},
         "events": [_player_safe(e.model_dump(include={"id", "seq", "revision", "type", "source", "world_time",
                                                       "participants", "payload", "timestamp"}), secrets)
