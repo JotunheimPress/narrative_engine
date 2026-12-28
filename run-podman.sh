@@ -175,6 +175,11 @@ if podman container exists "$CONTAINER"; then
   podman rm -f "$CONTAINER"
 fi
 
+# ---- The Halo's content hub (npc_maker writes to it; read-only here) ----
+HUB_DIR="${HUB_DIR:-$HOME/jotunheimPress/hub}"
+mkdir -p "$HUB_DIR"
+[[ -n "${HUB_SOURCES:-}" ]] || HUB_SOURCES='[{"name": "Halo", "path": "/hub"}]'
+
 # ---- Run ---------------------------------------------------
 echo "==> Starting $CONTAINER on port $PORT …"
 podman run -d \
@@ -185,6 +190,8 @@ podman run -d \
   -e "KOBOLD_URL=${KOBOLD_URL}" \
   -e "FORTUNA_URL=${FORTUNA_URL}" \
   --env-file "$DB_ENV" \
+  -e "HUB_SOURCES=$HUB_SOURCES" \
+  -v "$HUB_DIR:/hub:ro,z" \
   -v "$SCRIPT_DIR/data/sessions:/app/data/sessions:z" \
   -v "$SCRIPT_DIR/data/scenarios:/app/data/scenarios:z" \
   -v "$SCRIPT_DIR/data/characters:/app/data/characters:z" \

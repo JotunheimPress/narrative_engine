@@ -38,6 +38,8 @@ ERA = "era"                              # in `into`: the era being added
 # Not the author's words, or changed here without anyone editing them.
 _NOT_EDITS = {"id", "project_id", "seed_id", "created_at", "updated_at", "extra", "image", "cast", "builds_on"}
 
+_CARD_EMPTY = {"appearance": "", "power_dynamic": 0, "social_acceptance": 50}     # npc_maker's card when nobody set them
+
 
 # ---- looking ----------------------------------------------------------------------------
 def _about(x: Listed) -> Dict[str, Any]:
@@ -449,6 +451,9 @@ def fingerprint(item: Owner) -> str:
     change here without the text being edited."""
     card = dict((item.extra or {}).get("card") or {})
     whimsy = (card.pop("extensions", None) or {}).get("whimsy")    # other apps' settings, npc_maker's own included, aren't
+    # npc_maker sends every field of its card, empty ones and its own dates too: only what someone filled in counts.
+    more = card.pop("unmapped", None) or {}
+    card.update({k: more[k] for k, empty in _CARD_EMPTY.items() if more.get(k, empty) != empty})
     d = item.model_dump(mode="json", exclude=_NOT_EDITS, exclude_defaults=True)
     for e in [*d.get("lore", []), *d.get("timeline", [])]:
         e.pop("access", None)
