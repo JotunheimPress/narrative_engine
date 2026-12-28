@@ -18,7 +18,7 @@ import httpx
 from campaign import auth_context, files, npc_templates
 from campaign.npcmaker import NpcMaker
 from campaign.tests import (test_acceptance, test_adventure, test_api, test_assist, test_cast, test_core_ai,
-                            test_drafts, test_gm, test_imports, test_narrator, test_packs, test_projectfile)
+                            test_drafts, test_gm, test_hub_out, test_imports, test_narrator, test_packs, test_projectfile)
 from campaign.tests import minted
 from campaign.tests.npcmaker_stub import FULL, NpcMakerStub
 from campaign.tests.test_npc_templates import OWNER
@@ -26,7 +26,7 @@ from chat.tests import test_api as chat_api, test_fortuna, test_longterm, test_m
 from chat.tests import test_recall, test_relationship, test_scene, test_turn
 
 CAMPAIGN = (test_acceptance, test_adventure, test_api, test_assist, test_cast, test_core_ai, test_drafts, test_gm,
-            test_imports, test_narrator, test_packs, test_projectfile)
+            test_hub_out, test_imports, test_narrator, test_packs, test_projectfile)
 CHAT = (chat_api, test_turn, test_scene, test_relationship, test_fortuna, test_memory, test_longterm, test_recall,
         chat_projectfile)
 MODULES = CAMPAIGN + CHAT

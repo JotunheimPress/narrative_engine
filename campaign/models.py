@@ -413,6 +413,25 @@ class World(BaseModel):
         return v if v in WORLD_KINDS else "world"
 
 
+class HubSuggestion(BaseModel):
+    """Something that goes well with an item: its `id` is a hub id, or a world's or template's of this project."""
+    kind: Literal["setting", "era", "character", "style", "pack"]
+    id: str
+    name: str = ""
+    why: str = ""
+
+
+class HubItemRequest(BaseModel):
+    """What its author says about an item for a content hub (campaign/hub_out.py)."""
+    by: str                              # a name they chose, never taken from an account
+    basis: Literal["original", "fan work", "licensed"]
+    licence: str
+    rating: Literal["everyone", "teen", "mature"]
+    about: str = ""
+    notes: str = ""                      # what changed in this version
+    suggests: List[HubSuggestion] = Field(default=[], max_length=20)
+
+
 OPENING_KINDS = ("narrator", "char", "note_user", "note_ai")
 
 
