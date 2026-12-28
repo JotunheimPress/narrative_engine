@@ -48,7 +48,7 @@ from campaign import layers, narrator, service
 from campaign.jobs import MemoryJobs
 from campaign.adventure import KEY as PACK_TAG
 from campaign.hub_out import KEY as HUB_TAG
-from campaign.models import (AssistRequest, WriteRequest, BranchRequest, CampaignCreate, CampaignPlayerAdd, MemberPut, CastChange, CheckpointRequest, DraftApproval, DriftRequest, EventMarkRequest, GmNarration, HubAddRequest, HubItemRequest, MoveRequest, PlayerCharacter,
+from campaign.models import (AssistRequest, WriteRequest, BranchRequest, CampaignCreate, CampaignPlayerAdd, MemberPut, CastChange, CheckpointRequest, DraftApproval, DriftRequest, EventMarkRequest, GmNarration, HubAddRequest, HubItemRequest, HubMark, HubUpdateRequest, MoveRequest, PlayerCharacter,
                              PackRequest, RebuildRequest, RollbackRequest, CampaignOptionsRequest, Scenario, SummaryRestoreRequest, SceneChange, Template, TurnAction, TurnRequest, World)
 from campaign.ports import (DRAFT_OPEN, CampaignError, Model, NoPlayer, NotFound, Refused, RevisionClash, StoreUnavailable,
                             SummaryMoved, Tenant)
@@ -837,6 +837,21 @@ def build_router(deps: CampaignDeps) -> APIRouter:
         or nothing. `dry_run`: what would be added and what is there already, with nothing written."""
         from campaign import hub_in
         return await asyncio.to_thread(hub_in.add, deps.tenant(project_id), hub, body)
+
+    @r.get("/hub/updates", operation_id="list_hub_updates")
+    async def list_hub_updates(project_id: str, owner: str = ""):
+        """The project's copies whose hub has a newer version. `edited`: it was changed here, so it isn't updated in
+        place; the new version can be added beside it. `owner`: only Mythwarden's items of that GM."""
+        from campaign import hub_in
+        mark = HubMark(key="mythwarden", value={"owner": owner}) if owner else None
+        return {"items": await asyncio.to_thread(hub_in.updates, deps.tenant(project_id), hub, mark)}
+
+    @r.post("/hub/update", operation_id="hub_update")
+    async def hub_update(project_id: str, body: HubUpdateRequest):
+        """Bring an unedited copy up to its hub's newest version, in place: its id, its cast, its portrait and who
+        knows what stay."""
+        from campaign import hub_in
+        return await asyncio.to_thread(hub_in.update, deps.tenant(project_id), hub, body)
 
     hub_file = {200: {"content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}},
                       "description": "a `jp_hub_item` file; with `preview`, JSON"}}

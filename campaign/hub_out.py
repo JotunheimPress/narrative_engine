@@ -114,7 +114,7 @@ def clean_card(card: Dict[str, Any]) -> List[str]:
             left.append(f"card: {k}")
     ext = card.get("extensions") if isinstance(card.get("extensions"), dict) else {}
     settings = ext.get("whimsy") if isinstance(ext.get("whimsy"), dict) else {}
-    left += [f"card: {k}'s settings" for k in ext if k != "whimsy"]
+    left += [f"card: {k}'s settings" for k in ext if k not in ("whimsy", KEY)]
     left += [f"card: {k}" for k in settings if k not in _SETTINGS]
     card["extensions"] = {"whimsy": {k: v for k, v in settings.items() if k in _SETTINGS}}
     return left

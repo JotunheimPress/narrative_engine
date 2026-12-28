@@ -287,7 +287,7 @@ class Spec(unittest.TestCase):
 
     def test_every_route_is_under_api_v1_with_its_project(self):
         paths = api.spec_app().openapi()["paths"]
-        self.assertEqual(len(paths), 81)                  # 41, 17 for chats (WHIMSY_CHAT_PLAN.md), health, write (WHIMSY_FRONTEND_PLAN.md), pack, packs, an import (ADVENTURE_PACKS_PLAN.md), the templates' source, move and npc (NPC_MAKER_TEMPLATES_PLAN.md), a campaign's scenario (CAMPAIGN_SCENARIO_PLAN.md), its player view (PLAYER_VIEW_PLAN.md), its players and one of them, its members and one of them (SEVERAL_PLAYERS_PLAN.md), what its storyteller has revealed (STORY_CIRCLE_PLAN.md), its timeline, one event and a move (WORLD_ERAS_PLAN.md), a world and a template as hub items, the hubs' items, one of them and adding (jp-parent spec-content-hub.md)
+        self.assertEqual(len(paths), 83)                  # 41, 17 for chats (WHIMSY_CHAT_PLAN.md), health, write (WHIMSY_FRONTEND_PLAN.md), pack, packs, an import (ADVENTURE_PACKS_PLAN.md), the templates' source, move and npc (NPC_MAKER_TEMPLATES_PLAN.md), a campaign's scenario (CAMPAIGN_SCENARIO_PLAN.md), its player view (PLAYER_VIEW_PLAN.md), its players and one of them, its members and one of them (SEVERAL_PLAYERS_PLAN.md), what its storyteller has revealed (STORY_CIRCLE_PLAN.md), its timeline, one event and a move (WORLD_ERAS_PLAN.md), a world and a template as hub items, the hubs' items, one of them, adding, the updates and updating (jp-parent spec-content-hub.md)
         app_wide = {"/api/v1/health"}                     # WHIMSY_FRONTEND_PLAN.md S-1
         self.assertTrue(all(p.startswith("/api/v1/projects/{project_id}/") for p in set(paths) - app_wide))
         self.assertTrue(app_wide <= set(paths))

@@ -20,11 +20,12 @@ import binascii
 import logging
 import threading
 import time
-from typing import Any, Callable, Dict, List, Literal, Optional
+from typing import Any, Callable, Dict, List, Literal, Optional, Set
 
 from pydantic import BaseModel
 
 from campaign import adventure, auth_context, npc_card
+from campaign.hub_out import known_as
 from campaign.models import Template
 from campaign.npcmaker import Denied, NpcMaker
 from campaign.ports import CampaignError, Collection, NotFound, StoreUnavailable
@@ -58,6 +59,7 @@ def make_client(project_id: str, token: str) -> NpcMaker:
 
 _refreshed: Dict[str, float] = {}
 _locks: Dict[str, threading.Lock] = {}
+_to_connect: Set[str] = set()     # projects whose new characters may have secrets waiting (`arrived`)
 _locks_lock = threading.Lock()
 
 
@@ -112,6 +114,8 @@ class SourcedTemplates:
                  sources: Collection[TemplateSource], key: str):
         self.project_id, self.mirror, self.links, self.sources, self.key = project_id, mirror, links, sources, key
         self.npc_project = project_id                   # the project's name in npc_maker; the same one
+        # Called after a refresh brought in a character from a content hub (campaign/hub_in.arrived).
+        self.arrived: Optional[Callable[[List[Template]], Any]] = None
 
     # ---- the switch ----
     def source(self) -> str:
@@ -144,7 +148,14 @@ class SourcedTemplates:
             except (StoreUnavailable, CampaignError, ValueError) as exc:    # any odd answer: the mirror
                 log.info("templates for %s from the mirror: %s", self.project_id, type(exc).__name__)
                 return False
-            return True
+        if self.key in _to_connect and self.arrived is not None:
+            _to_connect.discard(self.key)
+            try:
+                self.arrived(self.mirror.list())
+            except Exception:  # noqa: BLE001 - whoever is reading gets their characters; the next refresh tries again
+                _to_connect.add(self.key)
+                log.exception("secrets waiting in %s couldn't be connected", self.project_id)
+        return True
 
     def _refresh(self, client: NpcMaker) -> None:
         npcs = client.list()
@@ -172,6 +183,8 @@ class SourcedTemplates:
             t = t.model_copy(update={"project_id": self.project_id,
                                      **({"created_at": base.created_at} if base is not None else {})})
             self.mirror.save(t)
+            if known_as(t) and (base is None or known_as(t) != known_as(base)):
+                _to_connect.add(self.key)
             self.links.save(NpcLink(id=tid, npc_id=npc_id, revision=int(n.get("revision") or 0),
                                     npc_updated_at=str(n.get("updated_at") or ""), card=n["card"],
                                     has_portrait=bool(n.get("has_portrait"))))
