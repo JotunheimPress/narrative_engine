@@ -96,6 +96,30 @@ def _hub(item: Owner) -> Dict[str, Any]:
     return h if isinstance(h, dict) else {}
 
 
+def known_as(item: Owner) -> List[str]:
+    """The hub ids an item of the project goes by: the one it was added from, and the one it was published as."""
+    h = _hub(item)
+    p = h.get("published")
+    return [i for i in (h.get("id"), p.get("id") if isinstance(p, dict) and p.get("of") == item.id else None)
+            if isinstance(i, str)]
+
+
+def clean_card(card: Dict[str, Any]) -> List[str]:
+    """Takes out of a card what a hub item may not carry, and says what that was. Both ways: a file is untrusted."""
+    left = []
+    for k in [k for k in card if k not in _CARD]:
+        kind = _CARD_ALSO.get(k)
+        if kind is None or not isinstance(card[k], kind):
+            card.pop(k)
+            left.append(f"card: {k}")
+    ext = card.get("extensions") if isinstance(card.get("extensions"), dict) else {}
+    settings = ext.get("whimsy") if isinstance(ext.get("whimsy"), dict) else {}
+    left += [f"card: {k}'s settings" for k in ext if k != "whimsy"]
+    left += [f"card: {k}" for k in settings if k not in _SETTINGS]
+    card["extensions"] = {"whimsy": {k: v for k, v in settings.items() if k in _SETTINGS}}
+    return left
+
+
 def _line(text: str) -> str:
     return " ".join(text.split())[:NAME]
 
@@ -133,7 +157,7 @@ def _world(out: _Out, w: World) -> Tuple[str, Dict[str, Any], Tuple[Person, ...]
 
 def _character(out: _Out, t: Template) -> Dict[str, Any]:
     # A relationship names a seed id (cast.seed), or an id.
-    by_seed = {x.seed_id: x for x in out.templates.values() if x.seed_id}
+    by_seed = {i: x for x in out.templates.values() for i in (*known_as(x), x.seed_id) if i}
     rels = []
     for r in t.relationships:
         other = by_seed.get(r.character_id) or out.templates.get(r.character_id)
@@ -144,19 +168,8 @@ def _character(out: _Out, t: Template) -> Dict[str, Any]:
     card = adventure.template_out(t.model_copy(update={"relationships": rels, "seed_id": "", "image": None}))
     for k in ("id", "image", "character_book"):
         card.pop(k, None)
-    for k in [k for k in card if k not in _CARD]:
-        kind = _CARD_ALSO.get(k)
-        if kind is None or not isinstance(card[k], kind):
-            card.pop(k)
-            out.left(f"card: {k}")
-    ext = card["extensions"]
-    for k in ext:
-        if k != "whimsy":
-            out.left(f"card: {k}'s settings")
-    for k in ext["whimsy"]:
-        if k not in _SETTINGS:
-            out.left(f"card: {k}")
-    card["extensions"] = {"whimsy": {k: v for k, v in ext["whimsy"].items() if k in _SETTINGS}}
+    for what in clean_card(card):
+        out.left(what)
     if t.lore:
         card["character_book"] = {"entries": out.lore(t.lore, "own lore")}
     return card

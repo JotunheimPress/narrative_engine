@@ -9,16 +9,21 @@ calls a test makes on a tenant directly. Background jobs still run with none (D-
 """
 from __future__ import annotations
 
+import base64
 import json
+import tempfile
 import unittest
 from unittest import mock
 
 import httpx
+from bifrost.hub import Folder, Hub, Item, Manifest, write
 
-from campaign import auth_context, files, npc_templates
+from campaign import auth_context, files, hub_in, npc_templates
+from campaign.models import HubAddRequest
 from campaign.npcmaker import NpcMaker
+from campaign.ports import StoreUnavailable
 from campaign.tests import (test_acceptance, test_adventure, test_api, test_assist, test_cast, test_core_ai,
-                            test_drafts, test_gm, test_hub_out, test_imports, test_narrator, test_packs, test_projectfile)
+                            test_drafts, test_gm, test_hub_in, test_hub_out, test_imports, test_narrator, test_packs, test_projectfile)
 from campaign.tests import minted
 from campaign.tests.npcmaker_stub import FULL, NpcMakerStub
 from campaign.tests.test_npc_templates import OWNER
@@ -26,7 +31,7 @@ from chat.tests import test_api as chat_api, test_fortuna, test_longterm, test_m
 from chat.tests import test_recall, test_relationship, test_scene, test_turn
 
 CAMPAIGN = (test_acceptance, test_adventure, test_api, test_assist, test_cast, test_core_ai, test_drafts, test_gm,
-            test_hub_out, test_imports, test_narrator, test_packs, test_projectfile)
+            test_hub_in, test_hub_out, test_imports, test_narrator, test_packs, test_projectfile)
 CHAT = (chat_api, test_turn, test_scene, test_relationship, test_fortuna, test_memory, test_longterm, test_recall,
         chat_projectfile)
 MODULES = CAMPAIGN + CHAT
@@ -86,6 +91,7 @@ def _on_npc_maker(cls):
 def load_tests(loader, tests, pattern):
     suite = unittest.TestSuite()
     suite.addTests(loader.loadTestsFromTestCase(PacksOnNpcMaker))
+    suite.addTests(loader.loadTestsFromTestCase(HubAddOnNpcMaker))
     for m in MODULES:
         for cls in vars(m).values():
             if isinstance(cls, type) and issubclass(cls, unittest.TestCase) and cls.__module__ == m.__name__:
@@ -95,7 +101,7 @@ def load_tests(loader, tests, pattern):
 
 # ---- adventure packs, explicitly (the owner asked that they keep working, 2026-12-14) ----
 from campaign import adventure as adv                                                  # noqa: E402
-from campaign.tests.test_adventure import COMPANION_PACK                              # noqa: E402
+from campaign.tests.test_adventure import COMPANION_PACK, png                              # noqa: E402
 from campaign.tests.test_npc_templates import NpcBase                                 # noqa: E402
 
 ZIP = {"content-type": "application/zip"}
@@ -175,3 +181,29 @@ class PacksOnNpcMaker(NpcBase):
         self.assertEqual(self.live(), [])
         self.assertEqual(self.tenant.catalog.templates.mirror.list(), [])
         self.assertEqual(self.c.get(f"{self.base}/worlds", headers=self.h()).json()["items"], [])
+
+
+class HubAddOnNpcMaker(NpcBase):
+    """A character added from a content hub is an NPC, and one that fails half done isn't left behind."""
+
+    def test_a_portrait_that_fails_archives_what_was_made(self):
+        def item(name, picture=None):
+            m = Manifest(kind="character", id=f"{name.lower()}-00000001", version=1, name=name, by="x", basis="original",
+                         licence="x", rating="teen")
+            return write(Item(m, {"name": name}, picture))
+
+        def no_portraits(request):
+            return httpx.Response(503, json={"detail": "busy"}) if request.url.path.endswith("/portrait") else None
+        body = HubAddRequest(characters=[{"id": "tam-00000001"}, {"id": "wren-00000001"}])
+        with tempfile.TemporaryDirectory() as tmp, auth_context.as_caller(OWNER):
+            hub = Folder("Halo", tmp)
+            hub.add(item("Tam"))
+            hub.add(item("Wren", base64.b64decode(png())))
+            self.stub.fail = no_portraits
+            with self.assertRaises(StoreUnavailable):
+                hub_in.add(self.tenant, Hub([hub]), body)
+            self.assertEqual([bool(n["archived"]) for n in self.stub.npcs.values()], [True, True])
+            self.assertEqual(self.tenant.catalog.templates.mirror.list(), [])
+            self.stub.fail = None
+            hub_in.add(self.tenant, Hub([hub]), body)
+            self.assertEqual(sorted(n["name"] for n in self.stub.npcs.values() if not n["archived"]), ["Tam", "Wren"])
