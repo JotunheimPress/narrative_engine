@@ -20,7 +20,7 @@ from campaign.tests.test_api import ApiBase
 MARK = re.compile(r"SECRET-[a-z]+-7f3a")
 PLACES = ("tplsecret", "tpllore", "narrator", "undiscovered", "notes", "profile", "memory", "person", "absent",
           "setup", "edge", "knowledge", "summary", "history", "scene", "catchup", "flag", "suggestion", "proposal",
-          "direction", "button", "draft", "mine", "circle", "beat", "need", "coming", "passed", "mark")
+          "direction", "button", "draft", "mine", "circle", "beat", "need", "coming", "passed", "mark", "shared", "cover")
 SAFE = "The fog thickens over the harbour.\n\n[Mara Vell] \"Lantern's out again.\""
 
 
@@ -47,6 +47,8 @@ class Fixture(ApiBase):
             {"id": "deep", "name": "The deep", "keys": ["deep"], "content": m("narrator"), "visibility": "narrator"},
             {"id": "vault", "name": "The vault", "keys": ["vault"], "content": m("undiscovered"),
              "visibility": "undiscovered"},
+            {"id": "shared", "name": "Between them", "keys": ["lantern"], "content": m("shared"), "guarded": True,
+             "cover": m("cover"), "access": [mara["id"]]},
             {"id": "pier", "name": "The pier", "keys": ["pier"], "content": "Old and creaking."}]}, 201).json()
         player = self.post("/players", {"name": "Wren", "secrets": [{"id": "s", "text": m("mine")}],
                                         "control": {"actions": True, "words": True, "thoughts": True}}, 201).json()

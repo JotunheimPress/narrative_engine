@@ -76,7 +76,7 @@ None.
 
 ### Part A: shared secrets
 
-### [ ] S-1: A secret can be recorded as shared, with its cover story
+### [x] S-1: A secret can be recorded as shared, with its cover story
 - Files: `campaign/models.py`, `campaign/knowledge.py`, `campaign/service.py` (`_tell`), `campaign/hub_out.py`,
   `campaign/adventure.py`, `openapi/v1.json`, `CLAUDE.md`, new `campaign/tests/test_shared_secrets.py`
 - Interfaces:
@@ -89,6 +89,8 @@ None.
   the player routes `test_secrecy.py` reads unless the player's character knows it.
 - Needs: nothing
 - Ticket: #68
+- Done 2026-12-29: `campaign.tests.test_shared_secrets` → 17 passed; `test_secrecy` with a guarded entry and its cover among
+  the markers → passed; the whole suite → 2335 passed; `NE_PG_LIVE=1` → 626 passed. 16 deliberate breakages, all caught.
 
 ### [ ] S-2: A writer who doesn't know it is never shown it
 - Files: `campaign/narrator.py`, `campaign/knowledge.py`, `campaign/memory.py`, tests
@@ -162,8 +164,8 @@ Each is its own change, after Part A, and none waits for another.
 - Ticket: #75
 - Done 2026-12-29: `campaign.tests.test_minors` and `chat.tests.test_minors` → 21 passed; the whole suite → 2319 passed;
   `NE_PG_LIVE=1` on a scratch Postgres → 626 passed. 16 deliberate breakages, all caught (one only after its test was
-  made stricter). On the 62 different live sheets: the 7 characters under 18 found, no adult. Not live, and not tried
-  with the model.
+  made stricter). On the 62 different live sheets: the 7 characters under 18 found, no adult. Not tried
+  with the model then. Live since 2026-12-29 13:45 (#79); rollback image `localhost/narrative_engine:before-minors`.
 
 ### [ ] S-9: "Father" and "Dad" reach the right character
 - Files: `campaign/cast.py` (`addressed`, `_to`), tests
@@ -216,5 +218,8 @@ Each is its own change, after Part A, and none waits for another.
   until their sheet is reworded.
 - **D-14: What plans the story (`campaign/story.py`) gets the rule too.** Recaps, summaries and the reading of changes
   don't: they only retell what was already written.
-- Not covered: a sheet that gives only a school year or a birth date isn't recognised, and text the player or GM edits
+- **D-15: The secret and its cover go through every file format** (SillyTavern World Info, cards and seed packs too, not
+  only the hub and adventure files S-1 named). Otherwise a secret taken through one would come back unguarded.
+- **D-16: `guarded_from` also takes `players`,** every player character when there are several: each is judged alone.
+- Not covered by S-8: a sheet that gives only a school year or a birth date isn't recognised, and text the player or GM edits
   into a stored turn isn't checked.

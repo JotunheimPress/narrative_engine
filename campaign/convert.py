@@ -25,7 +25,7 @@ from typing import Any, Dict, List
 from campaign.models import (AGENCY_DEFAULTS, LoreEntry, PlayerCharacter, PlayerControl, PlayerSecret, Template,
                              TimelineEvent, clean_id)
 
-LORE_EXT_FIELDS = ("id", "tags", "visibility", "access")
+LORE_EXT_FIELDS = ("id", "tags", "visibility", "access", "guarded", "cover")
 CARD_KEPT = ("scenario", "system_prompt", "post_history_instructions", "alternate_greetings", "tags",
              "creator", "creator_notes", "character_version", "nickname", "group_only_greetings")
 _ENTRY_MAPPED = {"keys", "content", "extensions", "enabled", "insertion_order", "case_sensitive", "name",
@@ -92,7 +92,7 @@ def lore_from_seed(d: Any, fallback_id: str) -> LoreEntry:
         "visibility": d.get("visibility", "public"),
         "access": [clean_id(a) for a in d.get("access") or [] if clean_id(a)],
     }
-    for k in ("priority", "enabled", "constant", "case_sensitive", "insertion_order", "comment"):
+    for k in ("priority", "enabled", "constant", "case_sensitive", "insertion_order", "comment", "guarded", "cover"):
         if k in d:
             entry[k] = d[k]
     if not entry["content"]:

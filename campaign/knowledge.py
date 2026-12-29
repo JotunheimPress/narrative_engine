@@ -20,6 +20,7 @@ first player), so a hidden entry can't leak just by being retrieved.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Set
 
 from campaign.models import CharacterKnowledge, LoreEntry, PlayerCharacter, Template, WorldState
@@ -87,6 +88,39 @@ def player_knows(entry: LoreEntry, state: WorldState, player: Optional[PlayerCha
         return knows(entry, state, _first(state), templates) if _first(state) else \
             entry.visibility == "public" and entry.id not in state.undiscovered_secret_ids
     return knows(entry, state, _first(state) or player.id, templates, player)
+
+
+@dataclass
+class Guarded:
+    """A shared secret in force: who in the scene knows it, and who must not learn of it (member ids)."""
+    entry: LoreEntry
+    knows: List[str]
+    unaware: List[str]
+
+
+def guarded_from(entries: Iterable[LoreEntry], state: WorldState, templates: Dict[str, Template],
+                 player: Optional[PlayerCharacter], present: Iterable[str],
+                 players: Optional[List[PlayerCharacter]] = None) -> List[Guarded]:
+    """The shared secrets that someone in `present` doesn't know, while somebody else there, or a player's
+    character wherever they are, does (SHARED_SECRETS_PLAN.md D-3). In force whether or not their words come up
+    (D-2). `present`: the member ids in the scene, whoever is reached from afar included; `players`: every player
+    character, when there are several."""
+    pcs = {pc.id: pc for pc in (players or ([player] if player is not None else []))}
+    if player is not None:
+        pcs.setdefault(_first(state) or player.id, player)       # the first one's member may have an id of its own
+    playing = [m.id for m in state.players()] or list(pcs)
+    here = list(dict.fromkeys(present))
+    out = []
+    for e in entries:
+        if not (e.guarded and e.enabled):
+            continue
+        who = knowers(e, state, templates)
+        aware = {i for i in dict.fromkeys([*here, *playing])
+                 if (knows(e, state, i, templates, pcs.get(i)) if i in playing else i in who)}
+        unaware = [i for i in here if i not in aware]
+        if aware and unaware:
+            out.append(Guarded(e, [i for i in here if i in aware], unaware))
+    return out
 
 
 def visible_lore(entries: Iterable[LoreEntry], state: WorldState, player: Optional[PlayerCharacter],

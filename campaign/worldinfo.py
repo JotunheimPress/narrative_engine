@@ -85,7 +85,8 @@ def entry_to_st(e: LoreEntry, uid: int, templates: Dict[str, Template]) -> Dict[
     for key, value in st_only.items():
         out.setdefault(key, value)
     ours = {"id": e.id, "tags": e.tags, "visibility": e.visibility, "priority": e.priority,
-            "access": _names(e.access, templates), "min_stage": ext.pop("min_stage", "")}
+            "access": _names(e.access, templates), "min_stage": ext.pop("min_stage", ""),
+            "guarded": e.guarded or None, "cover": e.cover}
     ext = {k: v for k, v in ext.items() if k not in EXT_ST}
     ext["whimsy"] = {k: v for k, v in ours.items() if v not in ("", [], None)}
     out["extensions"] = ext
@@ -122,7 +123,7 @@ def entry_from_st(d: Dict[str, Any]) -> LoreEntry:
         ext["_st"] = unmapped
     keys = d.get("key") or []
     second = d.get("keysecondary") or []
-    fields = {k: ours[k] for k in ("id", "tags", "visibility", "priority") if ours.get(k) not in (None, "")}
+    fields = {k: ours[k] for k in ("id", "tags", "visibility", "priority", "guarded", "cover") if ours.get(k) not in (None, "")}
     if ours.get("min_stage"):
         ext["min_stage"] = ours["min_stage"]        # Whimsy's relationship gate: kept, not used here
     return LoreEntry(

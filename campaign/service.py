@@ -320,15 +320,18 @@ def start(tenant: Tenant, world_id: str, player_id: str, scenario_id: str = "", 
 
 def _tell(tenant: Tenant, campaign_id: str, p: Parts, state: WorldState, m: CastMember, req: CastChange,
           ev: Event, revision: int) -> dict:
-    """The GM tells a player character a fact (#7): they know it from now on, as if found out in play."""
-    if m.role != "player" or m.status != "active":
-        raise Refused("only a player character still in the campaign can be told a fact")
+    """The GM tells a player character a fact (#7): they know it from now on, as if found out in play. Anyone
+    still in the campaign can be let in on a shared secret (SHARED_SECRETS_PLAN.md D-9)."""
     scene = narrator.CampaignScene(world=p.world, player=p.player, state=state, templates=p.templates,
                                    events=[], player_input="", scenario=p.scenario)
-    entry = next((e for e in narrator.all_lore(scene) if e.id == req.fact_id), None) if req.fact_id else None
-    if entry is None:
+    entry = next((e for e in narrator.all_lore(scene) if e.id == req.fact_id), None) or \
+        next((e for e in narrator.all_lore(scene, whole_cast=True) if e.guarded and e.id == req.fact_id), None)
+    if m.status != "active" or (m.role != "player" and not (entry is not None and entry.guarded)):
+        raise Refused("only a player character still in the campaign can be told a fact")
+    if entry is None or not req.fact_id:
         raise NotFound("no such fact in this world")
-    if any(k.character_id == m.id and k.fact_id == entry.id for k in state.knowledge):
+    if any(k.character_id == m.id and k.fact_id == entry.id for k in state.knowledge) or (
+            m.role != "player" and m.id in knowledge.knowers(entry, state, narrator.member_templates(scene))):
         raise Refused(f"{m.display_name} already knows it")
     state.knowledge.append(CharacterKnowledge(character_id=m.id, fact_id=entry.id, event_id=ev.id))
     ev.payload = {"member_id": m.id, "action": "tell", "fact_id": entry.id, "name": m.display_name}

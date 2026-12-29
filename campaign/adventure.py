@@ -166,6 +166,9 @@ def _lore_out(entries: List[LoreEntry]) -> List[dict]:
         stage = d["extensions"].get("min_stage")
         d["extensions"] = {}
         d["min_stage"] = stage if isinstance(stage, str) else ""
+        for k in ("guarded", "cover"):
+            if not d[k]:
+                del d[k]                          # a pack without them is as it always was
         out.append(d)
     return out
 
