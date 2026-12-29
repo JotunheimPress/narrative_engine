@@ -1,0 +1,205 @@
+# Secrets some characters share
+
+Status: approved 2026-12-29 (owner)
+
+Some characters share a secret, and nobody else in the story may know it, say it or hint at it. After this
+plan, a secret can be recorded with who knows it and what they say instead. Someone who doesn't know it is
+written without ever being shown it, someone who does keeps to the cover story in front of others, and a reply
+that still hints is caught before the player sees it. Only the player can let the secret out. Smaller faults
+found in the same review follow in Part B. Whimsy's side (writing a secret down) is in its own
+`SHARED_SECRETS_PLAN.md` (JotunheimPress/whimsy).
+
+## Today
+Found by reading a 22-turn campaign (2026-12-29). The player's character and his daughter share the truth
+about where she came from, and agreed a cover story. When his father was called, he hinted at a truth nobody
+had told him ("how much truth do you want me to know?"), and the daughter hinted at it to him ("our... story").
+
+- **Who knows a fact** comes from `campaign/knowledge.py`, but only for a recorded `LoreEntry`. This secret was
+  never recorded: it was plain text in a character's description, the player character's `abilities`, the
+  scenario's description and the story summary.
+- **One prompt, every voice.** `narrator.compile_turn` writes all characters in an open turn, with the premise,
+  the summary and every present character's sheet in it. The rule "someone who doesn't know a thing can't
+  mention or hint at it" is there, and didn't hold.
+- **A character's own prompt leaks too.** `narrator.compile_core` leaves out the premise and the summary, but
+  `_roster_line` gives the first sentence of everyone else's description, and `_player_layers` gives the
+  player character's whole sheet. Built from the campaign's data without a model call, the father's own prompt
+  held both halves of the secret.
+- **Knowing isn't guarding.** `knowledge._say_rule` stops people who don't know from showing they do. Nothing
+  tells those who know not to hint in front of others. In `compile_core`, a known entry that isn't in the
+  character's own `secret_ids` is listed with no word that it is a secret.
+- **Text is shown as it is written.** `service.generate` streams each token. A later check can only take text
+  back (`retry`) after the player has read it.
+- **Must not change:** a campaign with no shared secret (its prompts stay byte for byte the same), the player
+  view's guarantees (`test_secrecy.py`), and drafts for a GM.
+
+## Decisions
+- **D-1: A shared secret is a `LoreEntry` with `guarded: true` and `cover: str`.** `content` is the truth,
+  `access` who knows it, `cover` what they say instead (may be empty), `keys` the words that give it away.
+  Worlds, scenarios and templates can all hold one already, and who knows it uses the existing records.
+  `visibility` is `restricted`, so an older reader keeps it hidden too. (Claude)
+- **D-2: It is always in force,** whether or not its keys come up, and never cut by `LORE_MAX`. (Claude)
+- **D-3: A guarded turn is one where someone in the scene doesn't know a guarded secret** that somebody else
+  in the scene, or the player's character, knows. Someone reached by Trump, telephone or the like counts as in
+  the scene. All other turns work as today. (Claude)
+- **D-4: On a guarded turn each character is written alone,** by `compile_core`. A turn to one character is
+  theirs only. An open turn goes to at most 3: whoever is spoken to first, then who has been quiet longest.
+  Each sees what was written before them in the turn. The narrator writes only when the turn needs it: a move,
+  time passing, an arrival, or somebody with no template. Costs: more model calls, so slower. (user: separate
+  writing; Claude: the order and the limit)
+- **D-5: The secret is taken out of what a writer who doesn't know it is given.** Every sentence or summary
+  line that holds one of the secret's `keys` is dropped from sheets, roster lines, premise, summary, memories,
+  ties, recalled moments and setup. The narrator on a guarded turn counts as not knowing. This is plain text
+  matching, so it is certain for the words listed and blind to others: D-7 is the second net. Turns the
+  character saw themselves are never cut. (Claude)
+- **D-6: A character who knows it is told to guard it,** in the closing note beside the newest message: who here
+  doesn't know, the cover story as the only version to give, and no hints, loaded pauses or remarks about
+  having a story or a secret. Not in the system part, where the distance lost it. (user: the behaviour)
+- **D-7: Each character's part is checked before it is shown.** One short model call reads the part, the secret
+  and who may not know it, and answers whether it states or hints at it, quoting the sentence. A hint gets one
+  rewrite that is told what was wrong; if that hints too, the sentence is cut; if nothing is left, that
+  character says nothing. A check that fails or can't be read counts as a hint. (user: the check; Claude: the
+  steps)
+- **D-8: On a guarded turn text arrives a character at a time,** after its check, not token by token. The
+  stream sends a new `writing` event with the name of who is being written. Other turns stream as today.
+  Cost: the first words come later; S-6 measures it. (Claude)
+- **D-9: Only the player lets it out.** A character who doesn't know learns it when the player uses "tell", or
+  when the player's own action plainly states it (the D-7 call asked of the action; unsure is no). What a
+  character says never counts, so a slip can't make it known. `told` proposals for guarded entries are
+  refused. (user)
+- **D-10: The checks read the rules, not the option `guard`,** which is about writing the player's character
+  and can be off. (Claude)
+
+## Open questions
+None.
+
+## Steps
+
+### Part A: shared secrets
+
+### [ ] S-1: A secret can be recorded as shared, with its cover story
+- Files: `campaign/models.py`, `campaign/knowledge.py`, `campaign/service.py` (`_tell`), `campaign/hub_out.py`,
+  `campaign/adventure.py`, `openapi/v1.json`, `CLAUDE.md`, new `campaign/tests/test_shared_secrets.py`
+- Interfaces:
+  - `LoreEntry.guarded: bool = False`, `LoreEntry.cover: str = ""` (600 characters).
+  - `knowledge.guarded_from(entries, state, templates, player, present) -> List[Guarded]`, with
+    `Guarded(entry, knows: List[str], unaware: List[str])`: the D-3 rule.
+  - `tell` takes any cast member for a guarded entry, not only a player character.
+- Values: `guarded` forces `visibility` to `restricted`. Files made before this load unchanged.
+- Check: the campaign suite passes with new tests for D-1 to D-3; a guarded entry and its cover are in none of
+  the player routes `test_secrecy.py` reads unless the player's character knows it.
+- Needs: nothing
+- Ticket:
+
+### [ ] S-2: A writer who doesn't know it is never shown it
+- Files: `campaign/narrator.py`, `campaign/knowledge.py`, `campaign/memory.py`, tests
+- Interfaces: `knowledge.without(text, guarded) -> str`, applied to every layer in D-5.
+- Check: a fixture campaign has the marker word in every place D-5 names. The prompt of a character who doesn't
+  know holds it nowhere; the prompt of one who does, does. Taking the filter off any one place fails a test. With no
+  guarded entry, `test_prompt_golden.py` is unchanged.
+- Needs: S-1
+- Ticket:
+
+### [ ] S-3: Those who know it guard it
+- Files: `campaign/narrator.py` (`compile_core`), tests
+- Values: the closing note, with one line per secret: "{unaware} must not learn this, or suspect there is anything to
+  learn: {content} Asked about it, {name} gives only this version, as plain fact: {cover} No hints, no loaded
+  pauses, no mention of a secret or a story they agreed on." With no cover: "{name} turns the talk elsewhere,
+  naturally."
+- Check: tests for the note's presence, its place right before the newest message's closing note, and its absence once
+  everyone present knows.
+- Needs: S-1
+- Ticket:
+
+### [ ] S-4: On a guarded turn each character is written alone and checked first
+- Files: `campaign/service.py` (`generate`), new `campaign/secrets_check.py`, `campaign/api.py`,
+  `openapi/v1.json`, tests
+- Interfaces: `secrets_check.hints(model, text, guarded, speaker) -> Optional[str]` (the sentence, or None);
+  the stream event `writing` `{"name": str}`; provenance `guarded: [entry ids]`, `voices: [member ids]`,
+  `hints: [{"member", "sentence", "outcome": "rewritten" | "cut"}]`.
+- Check: with a stand-in model: the writers and their order; no token of an unchecked part is ever sent; a rewrite,
+  a cut and an unreadable answer; stop halfway stores nothing; another take, and a GM's draft, go the same way.
+  Player routes never carry `hints` or `guarded`.
+- Needs: S-2, S-3
+- Ticket:
+
+### [ ] S-5: Only the player lets it out
+- Files: `campaign/state.py`, `campaign/service.py`, tests
+- Check: a character's slip changes nobody's knowledge; the player's plain statement does; a vague one doesn't; after it,
+  the same scene is no longer guarded for that character.
+- Needs: S-1, S-4
+- Ticket:
+
+### [ ] S-6: Measured on the scene that failed (uses the GPU: ask first)
+- What: the scene copied to a scratch campaign, never the player's own, with the secret recorded. Four player
+  actions with the father present, 10 runs each, on the old code and the new.
+- Check: a person reads all 80 replies, marked without saying which code wrote them. New code: no reply states the
+  secret, at most 1 of 40 hints at it, and the cover story is never contradicted. Report the time to the first words
+  and to the end for both, and how often the check was wrong either way. If it misses, stop and report.
+- Needs: S-1 to S-5
+- Ticket:
+
+### [ ] S-7: Live, and the player's campaign put right (changes a running service and data: ask first)
+- What: tag a rollback image, back up the database, rebuild. Then, with the owner's yes: record the secret and its cover
+  in the campaign's scenario; take the plain statements of it out of the daughter's description, the player
+  character's abilities and the scenario's description; rewind to just before the father is introduced.
+- Undo: the rollback image; the backup; the rewind keeps a checkpoint.
+- Values: the rewind also undoes a tie set by hand on 2026-12-29 (the father's relation to the player's
+  character), so set it again after.
+- Check: the father's prompt, built from live data without a model call, holds neither half of the secret.
+- Needs: S-6, Whimsy's S-1 merged
+- Ticket:
+
+### Part B: the other faults from the same review
+Each is its own change, after Part A, and none waits for another.
+
+### [ ] S-8: Characters who are or look under 18 are never written romantically or sexually
+- Files: new `campaign/minors.py`, `campaign/narrator.py`, `chat/prompt.py`, `campaign/assist.py`, tests in both
+- Values: read from the sheet's age, description and look ("12 years old", "appears 12", "tween", "child"). Looking
+  under 18 counts, whatever age is claimed. The rule is in every prompt such a character is in, comes last, and
+  no option, note, style or sheet turns it off. Sheet lines that say otherwise about them are left out.
+- Check: tests for ages in words and digits, "looks 12 but is centuries old", an adult described as "childlike"
+  or "has a child" (not matched), and the rule in campaign, single-character and one-to-one chat prompts.
+- Needs: nothing
+- Ticket:
+
+### [ ] S-9: "Father" and "Dad" reach the right character
+- Files: `campaign/cast.py` (`addressed`, `_to`), tests
+- Values: a word for a relative, called out, means the one present member whose tie to the player's character
+  says so. Someone being introduced ("your granddaughter, Mira") isn't spoken to.
+- Check: "Father. Allow me to introduce you to your granddaughter, Mira." goes to the father; two present relatives
+  who fit the same word go to neither; the stored actions of the 2026-12-18 test pick as they did.
+- Needs: nothing
+- Ticket:
+
+### [ ] S-10: Being talked about isn't arriving
+- Files: `campaign/state.py`, tests
+- Values: an arrival needs the member to speak or act in the turn, or the existing short question to find them
+  there. Being named isn't enough.
+- Check: "Aunt Fiona will sense your power" brings nobody in; a call answered by Trump, and someone walking in, still do.
+- Needs: nothing
+- Ticket:
+
+### [ ] S-11: A question that was answered isn't asked again (uses the GPU: ask first)
+- Files: `campaign/scene_habits.py`, `campaign/narrator.py`, tests
+- Values: a character's questions and set phrases from their last 6 turns go in the closing note as already used,
+  and a turn that asks for advice is told to give some.
+- Check: unit tests; then the scene's last action ("I wanted your counsel on this"), 10 runs before and after: advice given
+  in at least 9, and the repeated question in at most 1.
+- Needs: S-6 (same scratch campaign)
+- Ticket:
+
+## Likely failures
+1. The secret is told in words not in its `keys` → the filter misses it, the check should catch it → S-6 counts it.
+2. The check flags an innocent line, and characters go flat or silent → S-6 counts wrong flags; the cut is one sentence.
+3. A turn takes too long, with three writers and three checks on one GPU → S-6 measures it; the limit of 3 is the lever.
+4. The summary is written from turns where it was discussed, and carries it back in → S-2 filters it when read → S-2's marker.
+5. The player's own message hints at it in front of others → allowed: it is theirs to do; characters may react to
+   what they heard → S-5's vague case.
+
+## Not doing
+- Finding secrets in sheets by itself: the player says what is secret.
+- Secrets between two characters that the player doesn't know. Those stay as they are today.
+- One-to-one chats: only one character is there.
+- Checking sheets for S-8 when they are written in npc_maker: worth its own ticket there.
+
+## Decided while building
