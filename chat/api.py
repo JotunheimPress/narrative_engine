@@ -139,9 +139,10 @@ def add_routes(r: APIRouter, deps) -> None:
 
     @r.post("/chats/{chat_id}/turn", operation_id="chat_turn", tags=["chats"],
             responses={200: {"content": {"text/event-stream": {}},
-                             "description": "SSE: `text` events ({delta}), then `done` ({message_id, mood, valence, "
-                                            "relationship, revision, and content + tidied when the guard took "
-                                            "sentences out, note when a (( note )) steered it}) or `error`"}})
+                             "description": "SSE: `text` events ({delta}); `retry` ({empty} or {copied}) drops the text so "
+                                            "far and starts again; then `done` ({message_id, mood, valence, "
+                                            "relationship, revision, content when what was saved isn't what "
+                                            "streamed, tidied when the guard took sentences out, note when a (( note )) steered it}) or `error`"}})
     async def chat_turn(project_id: str, chat_id: str, body: ChatTurn):
         """One reply from the character: to `text`, or Another take on the last reply (`regenerate`), or
         Continue (`continue_turn`). `direction` steers this reply only and is never saved. A client that

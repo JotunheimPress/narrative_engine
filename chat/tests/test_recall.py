@@ -13,6 +13,7 @@ from unittest import mock
 import numpy as np
 from muninn import embeddings
 
+from chat.tests import told
 from chat import memory, recall, service
 from chat.models import CharacterMemory, Chat, ChatMessage, MemoryFact, chat_owner, pair_owner
 from chat.tests.test_longterm import PairModel
@@ -361,7 +362,7 @@ class Turns(JobBase):
         return [r["meta"] for r in self.tenant().chats.recall_rows(owner, kind)]
 
     def system(self):
-        return self.model.seen[-1][0]["content"]
+        return told(self.model.seen[-1])
 
     def play(self, text="hi"):
         async def go():
@@ -714,7 +715,7 @@ class Lore(JobBase):
             self.assertEqual(self.find(e, _msgs("Hi.", "The airship again?")), [])
 
     def system(self, i=-1):
-        return self.model.seen[i][0]["content"]
+        return told(self.model.seen[i])
 
     def test_found_lore_reaches_her_prompt_and_the_narrators_and_is_never_saved(self):
         mira = self.template(name="Mira", lore=[KESTREL, TOMAS, COMPASS, KEYED, ALWAYS])

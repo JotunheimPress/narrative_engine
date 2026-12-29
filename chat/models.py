@@ -62,17 +62,15 @@ class MoodState(BaseModel):
 
 
 class GenerationConfig(BaseModel):
-    """Companion's chat samplers (D-9)."""
+    """A chat's own samplers. The repetition penalties are the campaign's (`prompt.kobold_params`, D-31); a chat
+    saved before then still holds its old ones, which are ignored."""
     max_tokens: int = 220
     temperature: float = 0.9
     top_p: float = 0.92
     top_k: int = 40
-    rep_pen: float = 1.1
     min_p: float = 0.05
     dry_multiplier: float = 0.8
     dry_base: float = 1.75
-    dry_allowed_length: int = 2
-    dry_penalty_last_n: int = 0          # 0 = the whole context
     stop_sequences: List[str] = []
 
 
@@ -82,6 +80,7 @@ class ChatOptions(BaseModel):
     style: str = "chat"                  # "chat" (one short beat) or "story" (passages of prose)
     suggest_actions: bool = False
     guard_user: bool = False
+    reply_length: str = ""               # a prompt.REPLY_LENGTHS key; "" keeps the card's own (D-31)
 
 
 class Chat(BaseModel):
@@ -306,6 +305,7 @@ class ChatOptionsPatch(BaseModel):
     style: Optional[str] = None
     suggest_actions: Optional[bool] = None
     guard_user: Optional[bool] = None
+    reply_length: Optional[str] = None
 
 
 class MessageEdit(BaseModel):

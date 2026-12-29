@@ -255,10 +255,12 @@ class Messages(ChatApiBase):
     def test_options_change_one_at_a_time_and_style_is_checked(self):
         r = self.c.patch(self.base + f"{self.url}/options", json={"style": "story"})
         self.assertEqual(r.json(), {"allow_side_characters": True, "style": "story", "suggest_actions": False,
-                                    "guard_user": False})
+                                    "guard_user": False, "reply_length": ""})
         self.assertEqual(self.c.patch(self.base + f"{self.url}/options", json={"guard_user": True}).json()["style"],
                          "story")
         self.assertEqual(self.c.patch(self.base + f"{self.url}/options", json={"style": "poem"}).status_code, 400)
+        for length, status in (("short", 200), ("epic", 400), ("", 200)):
+            self.assertEqual(self.c.patch(self.base + f"{self.url}/options", json={"reply_length": length}).status_code, status)
 
     def test_an_edit_made_while_a_turn_saved_lands_on_the_newer_chat(self):
         from chat import service

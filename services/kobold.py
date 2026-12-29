@@ -64,6 +64,10 @@ def _strip_think(buf: str, in_think: bool) -> tuple[str, str, bool]:
     return output, buf, in_think
 
 
+# The end of a sentence, with whatever closes it: a quote, the asterisk of an action, a bracket.
+_SENTENCE_END = re.compile(r'[.!?\u2026]["\u201d\u2019*_)]*$')
+
+
 class KoboldClient:
     def __init__(self, base_url: str = "http://localhost:5001"):
         self.base_url = base_url.rstrip("/")
@@ -293,7 +297,10 @@ class KoboldClient:
 
             # Hit token limit — check if we ended on a sentence boundary
             stripped = full_text.strip()
-            if re.search(r'[.!?]["\u201d\u2019]?\s*$', stripped) or _NEXT_TURN.search(full_text):
+            # or that this round added nothing. KoboldCPP says "length" for a stop sequence too, so a
+            # finished reply gets here; one ending '*…the way out.*' was sent back three times.
+            if (_SENTENCE_END.search(stripped) or _NEXT_TURN.search(full_text)
+                    or (_round and not round_text.strip())):
                 if buf and not in_think:
                     yield buf
                     buf = ""

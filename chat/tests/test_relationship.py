@@ -11,6 +11,7 @@ import unittest
 from muninn import episodic
 
 from campaign.models import Template
+from chat.tests import told
 from chat import bond, emotion
 from chat import relationship as R
 from chat.models import ChatTurn, PairingContext, Relationship
@@ -88,7 +89,7 @@ class RelBase(TurnBase):
         return self.tenant().chats.pairing(self.mira["id"], self.eli["id"]).memory.moments
 
     def system(self, i=-1):
-        return self.model.prompts[i][0][0]["content"]
+        return told(self.model.prompts[i][0])
 
     def intimacy(self, on=True):
         self.assertEqual(self.c.patch(f"{self.base}/chat-settings", json={"intimacy": on}).json()["intimacy"], on)

@@ -9,6 +9,7 @@ import re
 import unittest
 
 from campaign.jobs import MAX_YIELDS
+from chat.tests import told
 from chat import memory, service
 from chat.models import CharacterMemory, Chat, ChatMessage, MemoryFact, PairingMemoryEdit
 from chat.tests.test_memory import BUDGET, LONG, JobBase, JobModel, _between, _first_marker
@@ -353,7 +354,7 @@ class Pairing(JobBase):
                       self.last_system())
 
     def last_system(self):
-        return self.model.seen[-1][0]["content"]
+        return told(self.model.seen[-1])
 
     def test_a_scenario_chat_neither_folds_nor_remembers(self):
         service.change_pairing(self.tenant(), self.mira["id"], self.eli["id"],

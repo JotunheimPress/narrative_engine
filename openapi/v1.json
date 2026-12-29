@@ -407,6 +407,17 @@
             ],
             "title": "Guard User"
           },
+          "reply_length": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reply Length"
+          },
           "style": {
             "anyOf": [
               {
@@ -6281,7 +6292,7 @@
               },
               "text/event-stream": {}
             },
-            "description": "SSE: `text` events ({delta}), then `done` ({message_id, mood, valence, relationship, revision, and content + tidied when the guard took sentences out, note when a (( note )) steered it}) or `error`"
+            "description": "SSE: `text` events ({delta}); `retry` ({empty} or {copied}) drops the text so far and starts again; then `done` ({message_id, mood, valence, relationship, revision, content when what was saved isn't what streamed, tidied when the guard took sentences out, note when a (( note )) steered it}) or `error`"
           },
           "422": {
             "content": {

@@ -92,7 +92,7 @@ as it will campaigns. MythWarden doesn't use chats; nothing of its changes.
   `recall_top_k` 4, `story_memory`, `auto_facts_enabled`, `auto_facts_max_new` 3,
   `longterm_consolidate`), one record in the catalog with companion's defaults, read and changed by
   `GET`/`PATCH …/chat-settings`. Why: Whimsy has a project per player (whimsy#5). (Claude)
-- **D-9: The samplers are companion's `GenerationConfig` defaults,** `rep_pen` 1.1 and DRY over the
+- **D-9 (its repetition penalties replaced by D-31): The samplers are companion's `GenerationConfig` defaults,** `rep_pen` 1.1 and DRY over the
   whole context included, although parity S-3 moved campaigns off them. Why: parity first; chats in
   companion still use them. Cost if wrong: the prose decay #113 found on long campaigns may show on
   long chats; a later change. (Claude)
@@ -453,3 +453,30 @@ Every step's check includes:
     the project has its own.
   - Cost if wrong: a moved project starts over, by design; anyone wanting their chats elsewhere waits for #99.
     Whimsy's own library export (companion #134) carries chats and memories, so the two differ on purpose.
+- **D-31: A chat's turn gets what campaigns' turns have learned since** (owner, 2026-12-28: chats should play as well
+  as campaigns). This is the "later change" D-9 left open, and replaces D-9 for the repetition penalties:
+  - **Samplers:** the campaign's `TURN_REP_PEN` 1.0, DRY on repeats of 3 or more over the last 2048 tokens of story, and
+    speaker and people's names as breakers. Companion's 1.1 and whole-context DRY are what wore the articles out of long
+    campaigns. A chat saved before still holds its old values; they are ignored. Temperature, top_p, top_k and min_p
+    were already the same.
+  - **Prompt order:** the relationship note, lore, long-term memory and recall change every turn, so they moved from the
+    first message to just before the player's newest one (`PER_TURN`), as `stable_first` does in campaigns. Everything
+    before them can be reused by KoboldCPP. What gets cut when the window is small, and in what order, is unchanged.
+  - **Clean-up:** another turn the model writes after its own is cut, a leading "Mira:" goes, and a reply near its token
+    cap ends at its last whole sentence. A shorter one keeps its ending ("~", an emoji).
+  - **One retry:** an empty reply, or one that replays an earlier one, is written once more, with the campaign's `retry`
+    event. A worn line or two is only cut. `done.content` is now sent whenever the saved text isn't what streamed;
+    `tidied` still means the guard.
+  - **`options.reply_length`** (`short`, `paragraph`, `two`, `passage`, or "" for the card's own), as campaigns have. With neither set, a
+    chat-style reply is asked for about 120 words: without that, 6 of 10 ran into the 220-token cap.
+  - **Openings** (`opening_note`): the penalties leave names alone, so all 20 replies of a test chat opened "*Vivienne's …".
+    When either of the last two began with the character's name, or both with the same word, the prompt asks for another
+    opening.
+  - **A finished reply isn't resumed** (`services/kobold.py`, campaigns too): KoboldCPP says "length" for a stop sequence as
+    well, and a reply ending "….*" wasn't seen as finished, so it was sent back three times (82 s for one turn).
+  - Not brought over: what needs a campaign's world state (cast, scene, timeline, storyteller, saves), and D-3 stands.
+  - **Measured** (2026-12-28, Cydonia 24B, one 20-turn chat, one run a side): replies 156 → 84 words on average and no longer
+    growing (85 to 270 before, 59 to 107 after); at the token cap 10 → 0; articles 4.6% → 6.7% of words; opening on the name
+    0 → 7 of 20 (20 without the note). First word on undisturbed turns about 1.4 → 2.7 s: the per-turn notes are read again
+    each turn, but the whole chat no longer is (up to 14 s before). Later turns shared the GPU and aren't timed.
+  Cost if wrong: the notes sit nearer the end of the prompt, so the model may lean on them more. (Claude)
