@@ -96,12 +96,12 @@ def add_routes(r: APIRouter, deps) -> None:
         `default_player_id`, else the project's only one),
         opening with the card's greeting; with a scenario, its relationship, style and opening scene."""
         tt = t(project_id)
-        return service.view(service.create(tt, body), service.settings(tt).intimacy)
+        return service.shown(tt, service.create(tt, body))
 
     @r.get("/chats/{chat_id}", operation_id="get_chat", tags=["chats"])
     async def get_chat(project_id: str, chat_id: str):
         tt = t(project_id)
-        return service.view(service.load(tt, chat_id), service.settings(tt).intimacy)
+        return service.shown(tt, service.load(tt, chat_id))
 
     @r.delete("/chats/{chat_id}", operation_id="delete_chat", tags=["chats"])
     async def delete_chat(project_id: str, chat_id: str):
@@ -115,7 +115,7 @@ def add_routes(r: APIRouter, deps) -> None:
     async def clear_chat(project_id: str, chat_id: str):
         """Back to the opening message, with the chat's memory reset."""
         tt = t(project_id)
-        return service.view(service.clear(tt, chat_id), service.settings(tt).intimacy)
+        return service.shown(tt, service.clear(tt, chat_id))
 
     @r.put("/chats/{chat_id}/messages/{message_id}", operation_id="edit_chat_message", tags=["chats"])
     async def edit_chat_message(project_id: str, chat_id: str, message_id: str, body: MessageEdit):
@@ -135,7 +135,7 @@ def add_routes(r: APIRouter, deps) -> None:
     async def swipe_chat(project_id: str, chat_id: str, body: SwipeRequest):
         """Which take of the last reply is shown."""
         tt = t(project_id)
-        return service.view(service.swipe(tt, chat_id, body.swipe_index), service.settings(tt).intimacy)
+        return service.shown(tt, service.swipe(tt, chat_id, body.swipe_index))
 
     @r.post("/chats/{chat_id}/turn", operation_id="chat_turn", tags=["chats"],
             responses={200: {"content": {"text/event-stream": {}},
@@ -169,7 +169,7 @@ def add_routes(r: APIRouter, deps) -> None:
         player, saved as a `narrator` message. `direction` steers it; `replace` re-rolls a trailing
         narration. A client that leaves before `done` saves nothing."""
         tenant = t(project_id)
-        service.scene_parts(tenant, chat_id)                           # 404, 400 before the stream
+        service.scene_parts(tenant, chat_id, body.direction)                           # 404, 400 before the stream
         if deps.before_turn is not None:
             await deps.before_turn()
         return stream(service.narrate(tenant, deps.model(), chat_id, body, jobs=deps.jobs,
@@ -181,7 +181,7 @@ def add_routes(r: APIRouter, deps) -> None:
     async def chat_draft(project_id: str, chat_id: str, body: SceneRequest):
         """Write for me: the player's next message, in their own style, for the composer. Never saved."""
         tenant = t(project_id)
-        service.scene_parts(tenant, chat_id)
+        service.scene_parts(tenant, chat_id, body.direction)
         if deps.before_turn is not None:
             await deps.before_turn()
         return stream(service.draft(tenant, deps.model(), chat_id, body, jobs=deps.jobs))

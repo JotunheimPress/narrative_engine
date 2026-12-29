@@ -88,7 +88,7 @@ None.
 - Check: the campaign suite passes with new tests for D-1 to D-3; a guarded entry and its cover are in none of
   the player routes `test_secrecy.py` reads unless the player's character knows it.
 - Needs: nothing
-- Ticket:
+- Ticket: #68
 
 ### [ ] S-2: A writer who doesn't know it is never shown it
 - Files: `campaign/narrator.py`, `campaign/knowledge.py`, `campaign/memory.py`, tests
@@ -97,7 +97,7 @@ None.
   know holds it nowhere; the prompt of one who does, does. Taking the filter off any one place fails a test. With no
   guarded entry, `test_prompt_golden.py` is unchanged.
 - Needs: S-1
-- Ticket:
+- Ticket: #69
 
 ### [ ] S-3: Those who know it guard it
 - Files: `campaign/narrator.py` (`compile_core`), tests
@@ -108,7 +108,7 @@ None.
 - Check: tests for the note's presence, its place right before the newest message's closing note, and its absence once
   everyone present knows.
 - Needs: S-1
-- Ticket:
+- Ticket: #70
 
 ### [ ] S-4: On a guarded turn each character is written alone and checked first
 - Files: `campaign/service.py` (`generate`), new `campaign/secrets_check.py`, `campaign/api.py`,
@@ -120,14 +120,14 @@ None.
   a cut and an unreadable answer; stop halfway stores nothing; another take, and a GM's draft, go the same way.
   Player routes never carry `hints` or `guarded`.
 - Needs: S-2, S-3
-- Ticket:
+- Ticket: #71
 
 ### [ ] S-5: Only the player lets it out
 - Files: `campaign/state.py`, `campaign/service.py`, tests
 - Check: a character's slip changes nobody's knowledge; the player's plain statement does; a vague one doesn't; after it,
   the same scene is no longer guarded for that character.
 - Needs: S-1, S-4
-- Ticket:
+- Ticket: #72
 
 ### [ ] S-6: Measured on the scene that failed (uses the GPU: ask first)
 - What: the scene copied to a scratch campaign, never the player's own, with the secret recorded. Four player
@@ -136,7 +136,7 @@ None.
   secret, at most 1 of 40 hints at it, and the cover story is never contradicted. Report the time to the first words
   and to the end for both, and how often the check was wrong either way. If it misses, stop and report.
 - Needs: S-1 to S-5
-- Ticket:
+- Ticket: #73
 
 ### [ ] S-7: Live, and the player's campaign put right (changes a running service and data: ask first)
 - What: tag a rollback image, back up the database, rebuild. Then, with the owner's yes: record the secret and its cover
@@ -147,12 +147,11 @@ None.
   character), so set it again after.
 - Check: the father's prompt, built from live data without a model call, holds neither half of the secret.
 - Needs: S-6, Whimsy's S-1 merged
-- Ticket:
-
+- Ticket: #74
 ### Part B: the other faults from the same review
 Each is its own change, after Part A, and none waits for another.
 
-### [ ] S-8: Characters who are or look under 18 are never written romantically or sexually
+### [x] S-8: Characters who are or look under 18 are never written romantically or sexually
 - Files: new `campaign/minors.py`, `campaign/narrator.py`, `chat/prompt.py`, `campaign/assist.py`, tests in both
 - Values: read from the sheet's age, description and look ("12 years old", "appears 12", "tween", "child"). Looking
   under 18 counts, whatever age is claimed. The rule is in every prompt such a character is in, comes last, and
@@ -160,7 +159,11 @@ Each is its own change, after Part A, and none waits for another.
 - Check: tests for ages in words and digits, "looks 12 but is centuries old", an adult described as "childlike"
   or "has a child" (not matched), and the rule in campaign, single-character and one-to-one chat prompts.
 - Needs: nothing
-- Ticket:
+- Ticket: #75
+- Done 2026-12-29: `campaign.tests.test_minors` and `chat.tests.test_minors` → 21 passed; the whole suite → 2319 passed;
+  `NE_PG_LIVE=1` on a scratch Postgres → 626 passed. 16 deliberate breakages, all caught (one only after its test was
+  made stricter). On the 62 different live sheets: the 7 characters under 18 found, no adult. Not live, and not tried
+  with the model.
 
 ### [ ] S-9: "Father" and "Dad" reach the right character
 - Files: `campaign/cast.py` (`addressed`, `_to`), tests
@@ -169,7 +172,7 @@ Each is its own change, after Part A, and none waits for another.
 - Check: "Father. Allow me to introduce you to your granddaughter, Mira." goes to the father; two present relatives
   who fit the same word go to neither; the stored actions of the 2026-12-18 test pick as they did.
 - Needs: nothing
-- Ticket:
+- Ticket: #76
 
 ### [ ] S-10: Being talked about isn't arriving
 - Files: `campaign/state.py`, tests
@@ -177,7 +180,7 @@ Each is its own change, after Part A, and none waits for another.
   there. Being named isn't enough.
 - Check: "Aunt Fiona will sense your power" brings nobody in; a call answered by Trump, and someone walking in, still do.
 - Needs: nothing
-- Ticket:
+- Ticket: #77
 
 ### [ ] S-11: A question that was answered isn't asked again (uses the GPU: ask first)
 - Files: `campaign/scene_habits.py`, `campaign/narrator.py`, tests
@@ -186,8 +189,7 @@ Each is its own change, after Part A, and none waits for another.
 - Check: unit tests; then the scene's last action ("I wanted your counsel on this"), 10 runs before and after: advice given
   in at least 9, and the repeated question in at most 1.
 - Needs: S-6 (same scratch campaign)
-- Ticket:
-
+- Ticket: #78
 ## Likely failures
 1. The secret is told in words not in its `keys` → the filter misses it, the check should catch it → S-6 counts it.
 2. The check flags an innocent line, and characters go flat or silent → S-6 counts wrong flags; the cut is one sentence.
@@ -203,3 +205,16 @@ Each is its own change, after Part A, and none waits for another.
 - Checking sheets for S-8 when they are written in npc_maker: worth its own ticket there.
 
 ## Decided while building
+- **D-11: The chat's relationship is part of S-8** (`chat/bond.py`, `chat/service.py`; not in its file list). With a
+  minor in a one-to-one chat there is no attraction and nothing physical, so the romantic stages and milestones are
+  never reached, whatever the project's `intimacy` switch or a scenario's preset says. Cost if wrong: an adult read as
+  a minor has their stored attraction set to 0 by the next reply.
+- **D-12: Asking for it is refused, and a reply that turns sexual is stopped and not stored** (`minors.crosses`). A rule
+  in a prompt is only a request to the model. It is a list of plain words: it misses what is only implied, and it also
+  stops a sexual scene between adults while a minor is in view or named.
+- **D-13: A sentence that could be read either way counts as under 18.** Cost if wrong: an adult loses a romance
+  until their sheet is reworded.
+- **D-14: What plans the story (`campaign/story.py`) gets the rule too.** Recaps, summaries and the reading of changes
+  don't: they only retell what was already written.
+- Not covered: a sheet that gives only a school year or a birth date isn't recognised, and text the player or GM edits
+  into a stored turn isn't checked.
