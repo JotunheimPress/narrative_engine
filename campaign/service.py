@@ -1177,10 +1177,14 @@ def _their_own(part: Part, state: WorldState, voice: CastMember) -> List[dict]:
 GUARDED_VOICES = 3
 
 
+OLD_TURNS = 40                               # asked about once each, 0.3 s: 12 s at most, on the first guarded turn
+
+
 def guarded_writers(p: Parts, scene: narrator.CampaignScene, voice: Optional[CastMember],
-                    mode: str = "") -> tuple[List[Optional[CastMember]], List[CastMember]]:
+                    mode: str = "", first: str = "") -> tuple[List[Optional[CastMember]], List[CastMember]]:
     """Who writes a guarded turn, in order (None: the narrator), and everyone with a writer of their own, whom the
-    narrator leaves alone (SHARED_SECRETS_PLAN.md D-4). A turn to one character is theirs only."""
+    narrator leaves alone (SHARED_SECRETS_PLAN.md D-4). A turn to one character is theirs only. `first`: whom the player
+    seems to speak to, without a name (D-30)."""
     state, limits = p.state, scene.limits
     here = [state.cast[m] for m in state.present() if state.cast[m].role != "player"]
     own = [m for m in here if m.template_id in p.templates]
@@ -1191,7 +1195,7 @@ def guarded_writers(p: Parts, scene: narrator.CampaignScene, voice: Optional[Cas
     said = scene.player_input
     spoken = [m for m in here if cast_mod.spoken_to(state, m.id, said)]
     can = [m for m in own if not m.held]
-    order = sorted(can, key=lambda m: (m not in spoken, memory_mod.last_spoke(scene.events, state, m)))
+    order = sorted(can, key=lambda m: (m not in spoken, m.id != first, memory_mod.last_spoke(scene.events, state, m)))
     shift = limits.expects_shift or limits.note_time
     if shift:                                    # who comes along isn't known until it is written
         order = [m for m in order if m in spoken]
@@ -1200,27 +1204,48 @@ def guarded_writers(p: Parts, scene: narrator.CampaignScene, voice: Optional[Cas
     return ([None] if narrated else []) + order[:GUARDED_VOICES], own
 
 
-def _earlier(p: Parts, scene: narrator.CampaignScene, g: knowledge.Guarded) -> Iterator[tuple]:
-    """What the prompts tell of earlier that somebody here who doesn't know the secret wasn't there for:
-    (marks for `scene.unsaid`, text, whether it is one line)."""
+async def _spoken_to(p: Parts, scene: narrator.CampaignScene) -> str:
+    """Whom the player speaks to when no name says so ("I wanted your council on this, dad"), else ""."""
+    state, me = p.state, p.state.player()
+    here = [state.cast[m] for m in state.present() if state.cast[m].role != "player"]
+    if me is None or len(here) < 2 or any(cast_mod.spoken_to(state, m.id, scene.player_input) for m in here):
+        return ""
+    people = {}
+    for m in here:
+        t, e = p.templates.get(m.template_id), state.edge(m.id, me.id)
+        people[m.id] = (m.display_name, "; ".join(x for x in (
+            t.pronouns if t is not None else "", " ".join((e.relation if e is not None else "").split())[:200]) if x))
+    return await secrets_check.spoken_to(scene.player_input, p.player.name or "Player", people)
+
+
+def _earlier(p: Parts, scene: narrator.CampaignScene, g: knowledge.Guarded) -> List[List[tuple]]:
+    """What the prompts tell of earlier, in order: the turns, then the lines of each summary. Each is (marks for
+    `scene.unsaid`, text, whether it is one line); no text for a turn that everybody here who doesn't know the
+    secret was there for. Of the turns the summary covers, the newest: recall and memories may still tell of those."""
     acts: List[Event] = []
+    old, new = [], []
     for e in scene.events:
         if e.type == "player_action":
             acts.append(e)
         elif e.type == "narration":
             there = set(e.participants) | set(e.payload.get("present") or [])
-            if e.seq > p.state.summary_through and not set(g.unaware) <= there:
-                yield {e.id, *(a.id for a in acts)}, narrator.event_text(e), False
+            (new if e.seq > p.state.summary_through else old).append((
+                {e.id, *(a.id for a in acts)}, "" if set(g.unaware) <= there else narrator.event_text(e), False))
             acts = []
-    for text in [p.state.session_summary, *(r.text for r in p.state.scene_records)]:
-        for line in (text or "").split("\n"):
-            if line.strip():
-                yield {line}, line, True
+    return [old[-OLD_TURNS:] + new, *([({x}, x, True) for x in (text or "").split("\n") if x.strip()] for text in
+                                      [p.state.session_summary, *(r.text for r in p.state.scene_records)])]
+
+
+def _with_between(group: List[tuple], about: List[bool]) -> set:
+    """The marks of what is about the secret, and of the one thing between two of those: what was said in the middle
+    of it is part of it (SHARED_SECRETS_PLAN.md D-29)."""
+    return set().union(*(marks for i, (marks, text, _) in enumerate(group) if text and (
+        about[i] or (0 < i < len(group) - 1 and about[i - 1] and about[i + 1]))))
 
 
 def _unsaid_by_words(p: Parts, scene: narrator.CampaignScene, guards: List[knowledge.Guarded]) -> Dict[str, set]:
-    return {g.entry.id: set().union(*(ids for ids, text, _ in _earlier(p, scene, g) if knowledge.holds(text, [g.entry])))
-            for g in guards}
+    return {g.entry.id: set().union(*(_with_between(group, [knowledge.holds(text, [g.entry]) for _, text, _ in group])
+                                      for group in _earlier(p, scene, g))) for g in guards}
 
 
 async def _unsaid(p: Parts, scene: narrator.CampaignScene, guards: List[knowledge.Guarded]) -> Dict[str, set]:
@@ -1229,9 +1254,9 @@ async def _unsaid(p: Parts, scene: narrator.CampaignScene, guards: List[knowledg
     out, names = {}, narrator.names_of(scene)
     for g in guards:
         who, found = secrets_check.named(g.unaware, names), set()
-        for ids, text, line in _earlier(p, scene, g):
-            if await secrets_check.touches(text, g, who, secrets_check.TOUCHES_LINE if line else secrets_check.TOUCHES):
-                found |= ids
+        for group in _earlier(p, scene, g):
+            found |= _with_between(group, [bool(text) and await secrets_check.touches(
+                text, g, who, secrets_check.TOUCHES_LINE if line else secrets_check.TOUCHES) for _, text, line in group])
         out[g.entry.id] = found
     return out
 
@@ -1309,9 +1334,9 @@ async def _write_guarded(tenant: Tenant, p: Parts, model: Model, scene: narrator
                          writers: List[Optional[CastMember]], own_writers: List[CastMember],
                          guards: List[knowledge.Guarded], context_tokens: int, young: bool,
                          own: Optional[Dict[str, str]]) -> AsyncIterator[dict]:
-    """A guarded turn: each writer alone, and none of them shown the secret (SHARED_SECRETS_PLAN.md D-4, D-24 to D-27).
+    """A guarded turn: each writer alone, and none of them shown the secret (SHARED_SECRETS_PLAN.md D-4, D-24 to D-30).
     Yields {"writing"} before each and {"token"} as sentences are written, {"retry"} (then the text so far again) when
-    a part is started over, then {"parts"}: [(writer, Part, Compiled)] and what was found; or {"error"}."""
+    a part is started over for copying, then {"parts"}: [(writer, Part, Compiled)] and what was found; or {"error"}."""
     names, found, done, limits = narrator.names_of(scene), [], [], scene.limits
     alone, so_far = {m.id for m in own_writers}, ""
     player, said = p.player.name or "Player", scene.player_input
@@ -1322,6 +1347,7 @@ async def _write_guarded(tenant: Tenant, p: Parts, model: Model, scene: narrator
     slips = [g.entry.model_copy(update={"keys": [k for k in g.entry.keys if not knowledge.holds(
         g.entry.cover + ("" if g.entry in raised else "\n" + said), [g.entry.model_copy(update={"keys": [k]})])]}) for g in guards]
     knows = {m for g in guards for m in g.knows}
+    about = {g.entry.id: {e.seq for e in scene.events if e.id in unsaid[g.entry.id]} for g in guards}
 
     for voice in writers:
         name = voice.display_name if voice is not None else ""
@@ -1335,45 +1361,35 @@ async def _write_guarded(tenant: Tenant, p: Parts, model: Model, scene: narrator
         at.recalled = [r for r in await asyncio.to_thread(
             recall_mod.search, tenant.campaigns, p.campaign.id, p.state, scene.events, voice, at.player_input, scene.direction)
             if not [g for g in guards if not (hears and g.entry in raised)
-                    and await secrets_check.touches(r["text"], g, who[g.entry.id])]]
+                    and (r.get("seq") in about[g.entry.id] or await secrets_check.touches(r["text"], g, who[g.entry.id]))]]
         compiled = _compile(at, voice, context_tokens)
         # Who doesn't know can't let it slip: their words are only their own.
         bad = (lambda x: knowledge.holds(x, slips)) if voice is None or hears else (lambda x: False)
         speech = narrator.speech_of([n for m in in_scene_others(p.state, scene, voice) for n in
                                      (m.display_name, *m.aliases)]) if voice is not None else None
         lead = "\n\n" if so_far else ""
-        for again in (False, True):
-            shown, part = Shown(p.state, voice, bad, speech, alone), None
-            async for item in _write(p, model, at, voice, compiled, young, own):
-                if "error" in item:
-                    yield item
-                    return
-                if "part" in item:
-                    part = item["part"]
-                elif "retry" in item:
-                    shown = Shown(p.state, voice, bad, speech, alone)
-                    yield item
-                    if so_far:
-                        yield {"token": so_far}
-                elif "token" in item:
-                    first = not shown.sent
-                    if text := shown.feed(item["token"]):
-                        yield {"token": (lead if first else "") + text}
-            first = not shown.sent
-            if text := shown.feed("", end=True):
-                yield {"token": (lead if first else "") + text}
-            member = voice.id if voice is not None else ""
-            found += [{"member": member, "sentence": x, "outcome": "cut"} for x in _tidy_part(part, p.state, voice, bad, speech, alone)]
-            text = narrator.join_segments(part.segments)
-            if again or not text:
-                break
-            if max([await secrets_check.gives_away(text, g, who[g.entry.id]) for g in guards]) < secrets_check.GIVES_AWAY:
-                break
-            log.warning("campaign %s: a part may have given a shared secret away; written again", p.campaign.id)
-            found.append({"member": member, "sentence": "", "outcome": "rewritten"})
-            yield {"retry": {"secret": True}}
-            if so_far:
-                yield {"token": so_far}
+        shown, part = Shown(p.state, voice, bad, speech, alone), None
+        async for item in _write(p, model, at, voice, compiled, young, own):
+            if "error" in item:
+                yield item
+                return
+            if "part" in item:
+                part = item["part"]
+            elif "retry" in item:
+                shown = Shown(p.state, voice, bad, speech, alone)
+                yield item
+                if so_far:
+                    yield {"token": so_far}
+            elif "token" in item:
+                first = not shown.sent
+                if text := shown.feed(item["token"]):
+                    yield {"token": (lead if first else "") + text}
+        first = not shown.sent
+        if text := shown.feed("", end=True):
+            yield {"token": (lead if first else "") + text}
+        member = voice.id if voice is not None else ""
+        found += [{"member": member, "sentence": x, "outcome": "cut"} for x in _tidy_part(part, p.state, voice, bad, speech, alone)]
+        text = narrator.join_segments(part.segments)
         if not part.segments:
             continue
         so_far = f"{so_far}{lead}{text}"
@@ -1486,7 +1502,9 @@ async def generate(tenant: Tenant, model: Model, campaign_id: str, input_text: s
             for item in held:
                 yield item
     if guards:
-        writers, alone = guarded_writers(p, scene, voice, "narrate" if asked_narrator else "")
+        first = await _spoken_to(p, scene) if voice is None and not asked_narrator else ""
+        scene.said_to = first
+        writers, alone = guarded_writers(p, scene, voice, "narrate" if asked_narrator else "", first)
         parts = []
         async for item in _write_guarded(tenant, p, model, scene, writers, alone, guards, context_tokens, young, own):
             if "parts" in item:

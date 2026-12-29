@@ -1,4 +1,4 @@
-"""The yes/no questions a guarded turn asks about a shared secret (SHARED_SECRETS_PLAN.md D-24 to D-28).
+"""The yes/no questions a guarded turn asks about a shared secret (SHARED_SECRETS_PLAN.md D-24 to D-30).
 
 Fortuna answers them, as the chats' reads (chat/fortuna.py): a probability over yes and no, about 0.3 s each. Each
 threshold was measured on 2026-12-29 on a real campaign and 80 replies read by a person. Without Fortuna the secret's
@@ -22,7 +22,7 @@ TOLD = 0.65          # plainly said aloud: 0.84-0.94; anything else, 0.45 at mos
 TOUCHES = 0.6        # an earlier exchange about the secret; the ordinary ones reached 0.53
 TOUCHES_LINE = 0.4   # one line of the summary: short, so less sure of itself
 ASIDE = 0.75         # whispered or only thought: 0.91 and 0.95; shown openly, 0.65
-GIVES_AWAY = 0.3     # a whole part: 8 of 18 found, 2 of 34 clean ones too. A net under the others, no more
+SPOKEN_TO = 0.85     # 18 of 18 right from here up, of 32; below it the order stays as it was
 TEXT_CHARS = 6000
 _seen: "OrderedDict[str, float]" = OrderedDict()       # earlier turns don't change: each is asked about once
 SEEN_MAX = 5000
@@ -81,13 +81,25 @@ async def aside(action: str, g: Guarded, player: str, who: str) -> bool:
     return p is None or p >= ASIDE
 
 
-async def gives_away(text: str, g: Guarded, who: str) -> float:
-    """How likely a part just written shows `who` there is a secret; 0.0 when nobody can say."""
-    return await _ask(_about(g, who) + f"A passage of the story, with {who} present:\n{text[:TEXT_CHARS]}",
-                      f"Would {who}, hearing what is said aloud here, realise that they are being told a made-up story?",
-                      "someone says aloud that it is a story they made, prepared or must sell, or says something that only "
-                      "fits the secret",
-                      f"what is said aloud fits what {who} believes, whatever anyone thinks privately") or 0.0
+async def spoken_to(action: str, player: str, people: Dict[str, tuple]) -> str:
+    """The id of the one the player's words are for, or "" when it isn't plain. `people`: id -> (name, who they are)."""
+    client, ids, total = fortuna.client(), list(people), {}
+    if not action.strip() or not client.available():
+        return ""
+    for order in (ids, ids[::-1]):                   # it leans to whoever is listed first
+        state = (f"In the scene with {player}:\n" + "\n".join(f"- {people[i][0]}: {people[i][1]}" for i in order)
+                 + f"\n\nWhat {player} does and says now:\n{action.strip()[:TEXT_CHARS]}")
+        options = {f"p{ids.index(i)}": f"{player} says it to {people[i][0]}, {people[i][1]}" for i in order}
+        try:
+            answer = (await client.decide(state, {"q": {"type": "choice", "instructions": f"Who is {player} talking to?",
+                                                        "criteria": {**options, "nobody": "to several, or to nobody"}}}))["q"]
+            for k, v in answer["probabilities"].items():
+                total[k] = total.get(k, 0.0) + float(v) / 2
+        except (fortuna.FortunaError, KeyError, TypeError, ValueError, AttributeError) as exc:
+            log.warning("Fortuna couldn't say whom the player speaks to: %s", exc)
+            return ""
+    best = max(total, key=total.get, default="nobody")
+    return ids[int(best[1:])] if re.fullmatch(r"p\d+", best) and total[best] >= SPOKEN_TO else ""
 
 
 def state_prompt(action: str, g: Guarded, player: str, who: str) -> str:

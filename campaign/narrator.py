@@ -25,7 +25,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 import os
-from typing import Dict, List, Optional
+from typing import Collection, Dict, List, Optional
 
 from muninn import context
 
@@ -312,6 +312,7 @@ class CampaignScene:
     story_now: str = ""                   # and its closing line, when something should happen this turn
     reached: List[str] = field(default_factory=list)      # members away whom the turn calls or brings in
     alone: List[str] = field(default_factory=list)        # names written on their own this turn (guarded turns)
+    said_to: str = ""                     # the member the player speaks to, when no name says so (guarded turns)
     so_far: str = ""                      # what other writers wrote before this one, this turn
     raised: List[str] = field(default_factory=list)       # shared secrets the player's action raises, unheard
     unsaid: Dict[str, set] = field(default_factory=dict)  # by secret: ids of earlier turns, and lines, about it
@@ -462,8 +463,8 @@ def _minors_last(focus: str, scene: CampaignScene) -> str:
     return f"{focus}\n[{_data(rule)}]" if rule else focus
 
 
-_SAYS = (r"(?:says|said|asks|asked|repeats|repeated|replies|replied|answers|answered|adds|added|continues|continued|"
-         r"murmurs|murmured|whispers|whispered|mutters|muttered|agrees|agreed|admits|admitted|observes|observed)")
+_GIVES_LINE = (r"(?:says|said|asks|asked|repeats|repeated|replies|replied|answers|answered|adds|added|continues|continued|"
+               r"murmurs|murmured|whispers|whispered|mutters|muttered|agrees|agreed|admits|admitted|observes|observed)")
 
 
 def speech_of(names: List[str]) -> Optional[re.Pattern]:
@@ -474,7 +475,7 @@ def speech_of(names: List[str]) -> Optional[re.Pattern]:
     if not who:
         return None
     n = "(?:" + "|".join(re.escape(w) for w in sorted(who, key=len, reverse=True)) + ")"
-    return re.compile(rf"[\"\u201d]\s+{n}\s+(?:\w+ly\s+)?{_SAYS}\b|(?<!\w){n}\s+(?:\w+ly\s+)?{_SAYS}\b[^\"\u201c.!?\n]{{0,40}}[,:]\s*[\"\u201c]"
+    return re.compile(rf"[\"\u201d]\s+{n}\s+(?:\w+ly\s+)?{_GIVES_LINE}\b|(?<!\w){n}\s+(?:\w+ly\s+)?{_GIVES_LINE}\b[^\"\u201c.!?\n]{{0,40}}[,:]\s*[\"\u201c]"
                       rf"|(?<!\w){n}['\u2019]s\s+(?:voice|laugh|laughter|chuckle|reply|answer)\b[^\"\u201c\n]{{0,100}}[\"\u201c]")
 
 
@@ -541,7 +542,7 @@ def feeling_now(member: CastMember, scene: CampaignScene) -> str:
 
 
 def _npc_block(member: CastMember, t: Template, scene: CampaignScene,
-               lore: Dict[str, LoreEntry], shown: set) -> str:
+               lore: Dict[str, LoreEntry], shown: set, unsaid: Collection[str] = ()) -> str:
     """A side character in full."""
     user = everyone(scene)
     char = member.display_name
@@ -557,7 +558,7 @@ def _npc_block(member: CastMember, t: Template, scene: CampaignScene,
     if t.goals:
         lines.append("Wants: " + "; ".join(t.goals))
     lines += _ties(member, scene, shown)
-    remembers = memory.render_notes(scene.state, member.id)
+    remembers = memory.render_notes(scene.state, member.id, unsaid=unsaid)
     if remembers:
         lines.append(f"Remembers about {user}: {remembers}" if not several(scene) else f"Remembers: {remembers}")
     if member.notes:
@@ -575,13 +576,14 @@ def _npc_block(member: CastMember, t: Template, scene: CampaignScene,
     return _data("\n".join(lines))
 
 
-def _compact(member: CastMember, scene: CampaignScene, shown: set, where: str = "") -> str:
+def _compact(member: CastMember, scene: CampaignScene, shown: set, where: str = "",
+             unsaid: Collection[str] = ()) -> str:
     """An associate or an ephemeral: one line, plus their ties."""
     t = template_of(scene, member)
     about = (cast_mod.current_profile(member, scene.state.location)
              or (_first_sentence(t.description or t.personality) if t else ""))
     head = f"- [{member.display_name}]" + (f" ({where})" if where else "") + (f": {about}" if about else "")
-    remembers = memory.render_notes(scene.state, member.id)
+    remembers = memory.render_notes(scene.state, member.id, unsaid=unsaid)
     extra = (_ties(member, scene, shown)
              + ([f"Remembers about {scene.player.name or 'User'}: {remembers}" if not several(scene)
                  else f"Remembers: {remembers}"] if remembers else [])
@@ -1018,9 +1020,9 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
         m = state.cast[mid]
         t = template_of(scene, m)
         if m.tier in ("side", "core") and t is not None:
-            groups[how].append(_npc_block(m, t, scene, lore_by_id, shown))
+            groups[how].append(_npc_block(m, t, scene, lore_by_id, shown, unsaid))
         else:
-            groups[how].append(_compact(m, scene, shown))
+            groups[how].append(_compact(m, scene, shown, unsaid=unsaid))
     parts = ["\n".join(_data(x) for x in where)]
     core = cast_mod.core_ai(state)
     if core is not None and core.presence == "present":
@@ -1711,7 +1713,7 @@ CORE_RULES = (
 
 
 def _core_self(member: CastMember, t: Template, scene: CampaignScene, known: List[LoreEntry],
-               shown: set, moving: Optional[List[str]] = None) -> str:
+               shown: set, moving: Optional[List[str]] = None, unsaid: Collection[str] = ()) -> str:
     """The core AI's own template, ties, memories and secrets, from where they stand.
     With `moving` (stable_first), what changes as people come and go or each turn (ties to
     others in view, the passing feeling toward the player) goes into that list instead, so the
@@ -1740,7 +1742,7 @@ def _core_self(member: CastMember, t: Template, scene: CampaignScene, known: Lis
             moving.insert(0, now)
     # All they remember (Whimsy #95): with three, a core AI back in the scene saw only the
     # latest notes and none about meeting the player.
-    remembers = memory.render_notes(scene.state, member.id, memory.CORE_RENDER_NOTES, memory.CORE_RENDER_CHARS)
+    remembers = memory.render_notes(scene.state, member.id, memory.CORE_RENDER_NOTES, memory.CORE_RENDER_CHARS, unsaid)
     if remembers:
         lines.append(f"Remembers about {user}: {remembers}")
     if member.notes:
@@ -1833,7 +1835,7 @@ def compile_core(scene: CampaignScene, member: CastMember, context_tokens: int,
     shown = set(view)
     moving: Optional[List[str]] = [] if order == "stable_first" else None
     self_l = Layer("self", f"{name.upper()} (YOU PLAY {name.upper()})",
-                   head=_core_self(member, t, scene, known, shown, moving))
+                   head=_core_self(member, t, scene, known, shown, moving, unsaid))
     player_ls = _player_layers(scene, name, secrets=False)
     where = [x for x in (f"Date: {calendar.when(state)}" if calendar.when(state) else "",
                          f"Place: {state.location}" if state.location else "") if x]
@@ -1889,6 +1891,8 @@ def compile_core(scene: CampaignScene, member: CastMember, context_tokens: int,
         latest = _data(scene.player_input[:PLAYER_INPUT_CHARS]) or f"({user} wait for {name}.)"
         focus = (f"[Write {name}'s response, starting with [{name}]. Only {name}: no one else's words or "
                  f"actions, and nothing {anyone} says, does or decides.{length_line(scene.reply_length)}]")
+    if scene.said_to and scene.said_to != member.id and scene.said_to in state.cast:
+        focus = f"[{_data(f'{user} says this to {state.cast[scene.said_to].display_name}, not to {name}.')}]\n" + focus
     if scene.so_far:                       # what the others did first, this turn
         latest += f"\n\n(So far this turn)\n{_data(scene.so_far)}"
     focus = _style_again(focus, scene.world)

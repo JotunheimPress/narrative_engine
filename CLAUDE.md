@@ -677,8 +677,8 @@ modes and touches neither.
   In such a turn (`service._write_guarded`) each character is written alone and nobody's prompt has the secret, not even
   the prompt of who knows it: they get the `cover` as true (`narrator.hidden_from`, `_guarding`). Sentences with its `keys`
   are cut from whole layers (`knowledge.without`; a new layer must go through `narrator._hide`), and private earlier turns
-  about it are left out (`scene.unsaid`). Fortuna decides which, and whether the player told it (`secrets_check.py`; off: the
-  `keys`). A `told` or `found_out` never gives a guarded fact away: only the player's own words or `tell` do.
+  about it are left out (`scene.unsaid`), with the memories made of them. Fortuna decides which, whether the player told it,
+  and whom they speak to (`secrets_check.py`; off: the `keys`). A `told` or `found_out` never gives a guarded fact away: only the player's own words or `tell` do.
 - **The cast in circles** (`campaign/cast.py`, phase 2): core / side / associate / ephemeral,
   with presence separate from tier and directed relationship edges. Plain functions over
   `WorldState`. Speaker names resolve by full name, alias, unshared given name (`cast.given_name`,

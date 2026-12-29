@@ -23,10 +23,18 @@ HINT = "You know there is more to me."
 class Judge:
     """Fortuna, answering by what is asked: `yes` maps the start of a question to what makes it a yes."""
     def __init__(self, on=True):
-        self.on, self.asked, self.yes = on, [], {}
+        self.on, self.asked, self.yes, self.to = on, [], {}, {}
 
     def available(self):
         return self.on
+
+    async def decide(self, state, questions, timeout=None):
+        """Whom the player speaks to: `to` maps a name to how likely it is them."""
+        self.asked.append((questions["q"]["instructions"], state))
+        if isinstance(self.to, Exception):
+            raise self.to
+        named = {k: next((p for n, p in self.to.items() if f"says it to {n}," in v), 0.0) for k, v in questions["q"]["criteria"].items()}
+        return {"q": {"probabilities": {**named, "nobody": 1 - sum(named.values())}}}
 
     async def noul(self, state, questions, timeout=None):
         text = questions["q"][0]
@@ -256,6 +264,24 @@ class Turn(TurnsBase):
         self.turn("I sit down.", to=self.mara.id)
         self.assertEqual(self.writers(self.turn("I wait."))[0], "Old Tom")
 
+    def test_who_the_player_speaks_to_goes_first(self):
+        self.model.tokens = ['"Hm."']
+        self.turn("I sit down.", to=self.tom.id)                       # so Mara would go first
+        for to, first in (({"Old Tom": 0.9}, "Old Tom"), ({"Old Tom": 0.8}, "Mara Vell"), (fortuna.FortunaError("down"), "Mara Vell")):
+            self.judge.to = to
+            self.assertEqual(self.writers(self.turn("What do you say, old man?"))[0], first)
+            said_so = [p for p, *_ in self.model.prompts[-2:] if "says this to Old Tom, not to Mara Vell." in str(p)]
+            self.assertEqual(len(said_so), int(first == "Old Tom"))
+            self.assertNotIn("not to Old Tom", str(self.model.prompts[-2:]))
+            self.turn("I sit down.", to=self.tom.id)
+
+    def test_nobody_is_asked_when_a_name_says_so(self):
+        self.spoken_to_narrator()
+        self.model.tokens = ['"Hm."']
+        self.judge.to = {"Mara Vell": 1.0}
+        self.assertEqual(self.writers(self.turn("I turn to Old Tom."))[0], "Old Tom")
+        self.assertFalse([q for q, _ in self.judge.asked if q.startswith("Who is")])
+
     def test_at_most_three(self):
         for i in range(3):
             t = self.t.catalog.templates.save(Template(name=f"Hand{i} Pike", description="A hand."))
@@ -314,6 +340,13 @@ class Turn(TurnsBase):
         self.model.takes = [["He looks at the Moonwell."]]                      # and who doesn't know can't give it away
         self.assertIn("Moonwell", self.text(self.turn("I wait.", to=self.tom.id)))
 
+    def test_each_way_of_giving_someone_a_line_is_seen(self):
+        speech = narrator.speech_of(["G\u00e9rard"])
+        for verb in ("says", "repeats", "continues", "admits", "observes"):
+            self.assertTrue(speech.search(f'"Aye," G\u00e9rard {verb}, slowly.'), verb)
+            self.assertTrue(speech.search(f'G\u00e9rard {verb}, "Aye."'), verb)
+        self.assertFalse(speech.search('"Aye," she says to G\u00e9rard.'))
+
     def test_a_lone_writer_speaks_for_nobody_else(self):
         self.model.takes = [["She nods.\n\n\"And how much do I need to know?\" Old Tom asks. \"Tell me.\"\n\nShe sits.\n\n"
                              "Old Tom's laugh rumbles out. \"Aye.\"\n\n[Old Tom] \"Well?\"\n\n\"Evening,\" she says to Old Tom."]]
@@ -322,29 +355,9 @@ class Turn(TurnsBase):
         self.assertEqual(self.text(out), want)
         self.assertEqual(out[-1]["text"].replace("[Mara Vell] ", ""), want.replace("[Mara Vell] ", ""))
 
-    def test_a_part_that_gives_it_away_is_written_again_once(self):
-        self.model.takes = [["She winks."], ["She nods."]]
-        self.judge.yes["Would Old Tom, hearing"] = lambda s: 0.9 * ("winks" in s)
-        out = self.turn("I wait.", to=self.mara.id)
-        i = next(i for i, x in enumerate(out) if "retry" in x)
-        self.assertEqual("".join(x.get("token", "") for x in out[i:]), "[Mara Vell] She nods.")
-        self.assertEqual(out[-1]["text"], "[Mara Vell] She nods.")
-        self.assertEqual(self.last().provenance["hints"], [{"member": self.mara.id, "sentence": "", "outcome": "rewritten"}])
-        self.model.takes = [["She winks."], ["She winks twice."]]
-        self.assertEqual(self.turn("I wait.", to=self.mara.id)[-1]["text"], "[Mara Vell] She winks twice.")
-
-    def test_a_rewrite_shows_what_came_before_it_again(self):
-        self.spoken_to_narrator()
-        self.model.takes = [["He grunts."], ["She winks."], ["She nods."]]
-        self.judge.yes["Would Old Tom, hearing"] = lambda s: "winks" in s
-        out = self.turn("I turn to Old Tom.")
-        i = next(i for i, x in enumerate(out) if "retry" in x)
-        self.assertEqual("".join(x.get("token", "") for x in out[i:]), "[Old Tom] He grunts.\n\n[Mara Vell] She nods.")
-        self.assertEqual(out[-1]["text"], "[Old Tom] He grunts.\n\n[Mara Vell] She nods.")
-
     def test_without_fortuna_the_words_alone_decide(self):
         for judge in (Judge(on=False), Judge()):
-            judge.yes = {q: lambda s: fortuna.FortunaError("down") for q in ("Would", "Does")}
+            judge.yes = {q: lambda s: fortuna.FortunaError("down") for q in ("Who", "Does")}
             self.judge = judge
             self.model.takes = [["She waits. From the Moonwell. She sits."]]
             self.assertEqual(self.turn("I wait.", to=self.mara.id)[-1]["text"], "[Mara Vell] She waits. She sits.")
@@ -372,6 +385,74 @@ class Turn(TurnsBase):
             self.assertIn("Gulls cry.", sent)
         asked = [s for q, s in self.judge.asked if q.startswith("Does this touch") and "rehearse" in s]
         self.assertEqual(len(asked), 1)
+
+    def private(self, *turns):
+        """Turns with only Mara there, then Old Tom comes."""
+        service.change_scene(self.t, self.cid, SceneChange(present=[self.mara.id]))
+        ids = []
+        for text in turns:
+            self.model.tokens = [text]
+            self.turn("Go on.", to=self.mara.id)
+            ids.append(self.last().id)
+        service.change_scene(self.t, self.cid, SceneChange(present=[self.mara.id, self.tom.id]))
+        self.judge.yes["Does this touch"] = lambda s: "rehearse" in s
+        self.model.tokens = ["She waits."]
+        return ids
+
+    def to_mara(self):
+        self.turn("I wait.", to=self.mara.id)
+        return str(self.model.prompts[-1][0])
+
+    def test_what_comes_between_two_of_those_is_left_out_too(self):
+        self.private("Rain falls.", "We rehearse it.", "You are real to me.", "We rehearse more.", "Gulls cry.", "Fog comes.", "We rehearse last.")
+        sent = self.to_mara()
+        self.assertNotIn("real to me", sent)
+        for text in ("Rain falls.", "Gulls cry.", "Fog comes."):
+            self.assertIn(text, sent)
+
+    def test_a_turn_everyone_was_there_for_is_never_left_out(self):
+        self.private("We rehearse it.")
+        self.model.tokens = ["All three laugh."]
+        self.turn("I laugh.", to=self.mara.id)
+        self.private("We rehearse more.")
+        self.assertIn("All three laugh.", self.to_mara())
+
+    def test_a_summary_line_between_two_of_those_goes_too(self):
+        self.private()
+        self.change(lambda st: setattr(st, "session_summary", "They met.\nThey rehearse.\nHe comforts her.\nThey rehearse again.\nTea."))
+        sent = self.to_mara()
+        self.assertNotIn("comforts", sent)
+        self.assertIn("They met.", sent)
+        self.assertIn("Tea.", sent)
+
+    def test_memories_that_come_mostly_from_those_turns_are_left_out(self):
+        a, b, c = self.private("We rehearse it.", "We rehearse more.", "Gulls cry.")
+        self.change(lambda st: (setattr(st, "summary_through", 10 ** 6), st.memories.update({self.mara.id: [
+            MemberNote(text="He called her real", event_ids=[a, b, c]), MemberNote(text="He fed the gulls", event_ids=[a, c]),
+            MemberNote(text="He likes tea")]})))
+        sent = self.to_mara()
+        self.assertNotIn("called her real", sent)
+        self.assertIn("He fed the gulls; He likes tea", sent)
+        service.change_scene(self.t, self.cid, SceneChange(present=[self.mara.id]))
+        self.assertIn("called her real", self.to_mara())
+
+    def test_a_recalled_piece_of_a_left_out_turn_goes_whatever_it_says(self):
+        self.private("We rehearse it.")
+        seq = self.last().seq
+        hits = [{"text": "A tender word.", "seq": seq, "event_id": "x"}, {"text": "An old song.", "seq": 0, "event_id": "y"}]
+        with mock.patch.object(service.recall_mod, "search", lambda *a, **k: [dict(h) for h in hits]):
+            sent = self.to_mara()
+        self.assertNotIn("A tender word.", sent)
+        self.assertIn("An old song.", sent)
+
+    def test_only_the_newest_of_the_old_turns_are_asked_about(self):
+        self.private("Rain falls.", "Wind blows.", "Gulls cry.")
+        self.change(lambda st: setattr(st, "summary_through", 10 ** 6))
+        with mock.patch.object(service, "OLD_TURNS", 2):
+            self.to_mara()
+        asked = " ".join(s for q, s in self.judge.asked if q.startswith("Does this touch"))
+        self.assertNotIn("Rain falls.", asked)
+        self.assertIn("Wind blows.", asked)
 
     def test_without_fortuna_a_private_turn_with_its_words_is_left_out_whole(self):
         self.judge.on = False

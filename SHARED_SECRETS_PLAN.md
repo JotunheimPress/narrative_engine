@@ -156,10 +156,15 @@ None.
 - Run again 2026-12-29 after S-12, **missed narrowly, so not ticked**: 40 replies, new code only, so not marked blind. Stated 0,
   hinted 2 (limit 1), the cover contradicted 2, one of them slight (limit 0). Median first words 5 s, end 37 s (34 s when
   nothing was written again, 55 s when something was). Waits for Q-S6b.
-- **Q-S6b (the owner's):** build these and run it once more? (1) An exchange between two that are left out goes too: "you are
-  real" came from one. (2) The net of D-27 goes: of the 9 drafts it sent back, a person found a hint in 1. (3) Fortuna says whom
-  the player speaks to: in the 10 runs of "I wanted your council on this, dad" the daughter answered first, mostly as if she
-  had been asked. (4) The cover says she never knew her mother, and where the mother was from.
+- Third run 2026-12-29 with D-29 to D-31, **missed by the same measure, so not ticked**: 40 replies, new code only, not blind.
+  Stated 0, hinted 2 (limit 1): "before she ever truly existed", "just... a story to me"; the cover contradicted 1, slightly
+  ("She was... is?", limit 0). No trace of the secret was found in the daughter's 40 prompts, so these look like chance
+  wording. First words 5 s, end 37 s (medians). "Dad" was answered first by him in 10 of 10. In 3 replies the daughter's writer
+  gave the father lines: in 2 a verb list was shadowed by another of the same name (fixed after the run); the third has no name
+  by the line. In 2 the father made up facts about her mother. Waits for Q-S6c.
+- **Q-S6c (the owner's):** accept this and go on to S-7, or work on it further?
+- Q-S6b, four fixes and one more run: yes (the owner, 2026-12-29). See D-29 to D-31. "You are real" turned out to come from the
+  daughter's memories, not from an earlier turn, so D-29 covers those too.
 - Q-S6, whether those who know the secret should be written without it too: yes, and Fortuna where it fits (the owner,
   2026-12-29). See S-12 and D-24 to D-28; this step is run again after it.
 
@@ -281,5 +286,13 @@ Each is its own change, after Part A, and none waits for another.
   replaces it. Asked sentence by sentence it flagged all 30 clean replies and took 8 s a part, so it isn't used so. Replaces D-7.
 - **D-28: Without Fortuna the `keys` alone decide,** and the text model answers whether the player told it. The secret isn't in
   any prompt then either, so a miss costs less than cutting good text would.
+- **D-29: What is part of it goes with it.** One earlier turn, or summary line, between two that are left out goes too, unless
+  everybody was there for it; so does a memory more than half of whose turns are left out, and a recalled piece of one. To
+  know, Fortuna is also asked about the newest 40 turns the summary covers, once each (12 s at most, on the first guarded turn
+  after a restart). Cost: a tender moment in the middle of the planning seems forgotten meanwhile.
+- **D-30: Without a name in it, Fortuna says whom the player speaks to** ("dad"). They are written first, and the others are
+  told it wasn't said to them. Measured on 44 lines, 32 of them to one person: at 0.85 or more, 18 of 18 right; below that the
+  order stays as D-4 has it. Showing it the line before made it worse, so it isn't shown.
+- **D-31: The net of D-27 is gone.** Of the 9 drafts it sent back a person found a hint in 1, and it cost about 20 s each time.
 - Not covered by S-8: a sheet that gives only a school year or a birth date isn't recognised, and text the player or GM edits
   into a stored turn isn't checked.
