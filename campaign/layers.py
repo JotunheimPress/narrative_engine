@@ -20,6 +20,7 @@ def _joined(*texts: str) -> str:
 
 
 E = TypeVar("E", LoreEntry, TimelineEvent)
+T = TypeVar("T", World, Scenario)
 
 
 def _key(e: E) -> str:
@@ -30,6 +31,19 @@ def without(far: List[E], near: List[E]) -> List[E]:
     """`far` less what `near` has its own version of, by id or by name. One switched off in `near` hides it too."""
     ids, names = {e.id for e in near}, {_key(e) for e in near} - {""}
     return [e for e in far if e.id not in ids and _key(e) not in names]
+
+
+def style(*items) -> str:
+    """The writing style to use: the first that has one and isn't off, the nearest first. Never two together, since
+    two manners of writing contradict each other."""
+    return next((i.writing_style for i in items if i is not None and i.writing_style and not i.writing_style_off), "")
+
+
+def unread(item: T) -> T:
+    """A world or story out of a file, with its writing style off: that text becomes a rule to the writers, so
+    someone here has to read it first. Whatever the file says about it being on doesn't count."""
+    item.writing_style_off = bool(item.writing_style)
+    return item
 
 
 def compose(world: World, setting: Optional[World] = None, scenario: Optional[Scenario] = None) -> World:
@@ -55,6 +69,9 @@ def compose(world: World, setting: Optional[World] = None, scenario: Optional[Sc
             out["cast"] = [c for c in world.cast if c not in gone]
             out["lore"] = [e for e in out.get("lore", world.lore) if e.id not in gone]
             out["timeline"] = [e for e in out.get("timeline", world.timeline) if e.id not in gone]
+    used = style(scenario, world, setting)
+    if used != style(world):
+        out.update(writing_style=used, writing_style_off=False)
     return world.model_copy(update=out) if out else world
 
 

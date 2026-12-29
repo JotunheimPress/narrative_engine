@@ -760,6 +760,10 @@ modes and touches neither.
   (`campaign/timeline.py`) happen when their day passes, unless the story or a person marked them otherwise; nothing a
   player can reach may show one that is still to come. `service.move` puts a playthrough in another world or story, and a
   rollback can't go past that.
+- **Writing style** ([`WRITING_STYLE_PLAN.md`](WRITING_STYLE_PLAN.md)). `writing_style` on a `World` or `Scenario` goes among the
+  rules of the narrator and the core AI (`narrator._styled`), the nearest one alone (`layers.style`). It is the one text a user writes
+  that is an instruction and not data, so **every way in from a file passes `layers.unread`**, which leaves it off
+  (`writing_style_off`) until someone saves it as on; a new importer must too. Without a style a prompt doesn't change by a letter.
 - **Playing one of the cast** ([`PLAY_AS_CAST_PLAN.md`](PLAY_AS_CAST_PLAN.md)). `PlayerCharacter.template_id` names the template they were
   made from. In a campaign they play, that template isn't in the cast (`layers.without_played`), and their member carries its id, so
   what it knew they know and what the others feel toward it is toward them (`cast.known_as`). `service.load` works it out each time.

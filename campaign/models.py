@@ -376,6 +376,14 @@ class EventMarkRequest(BaseModel):
     revision: Optional[int] = None
 
 
+STYLE_MAX = 1200
+
+
+def _style(v: Any) -> str:
+    """One paragraph, so it can't start a rule or a heading of its own in the prompt."""
+    return " ".join(str(v or "").split())[:STYLE_MAX].rstrip()
+
+
 class World(BaseModel):
     """Where campaigns are played: rules, narrator guidance, lore and a cast. `kind: "setting"` is one that holds
     in every era and isn't played in; a world that `builds_on` it is one of its eras (WORLD_ERAS_PLAN.md D-4)."""
@@ -392,6 +400,8 @@ class World(BaseModel):
     timeline: List[TimelineEvent] = Field(default=[], max_length=TIMELINE_MAX)   # an era's own; none in a setting
     rules: str = ""                      # how the world works (magic, limits, tone)
     narrator_guidance: str = ""          # how to narrate it
+    writing_style: str = ""              # how the sentences read; a rule to the writers, not data (layers.style)
+    writing_style_off: bool = False      # not used: it came in a file, and nobody here has read and accepted it
     lore: List[LoreEntry] = []
     cast: List[str] = []                 # template ids of the world's characters
     relationship_mode: str = "qualitative"
@@ -405,6 +415,7 @@ class World(BaseModel):
         v = str(v or "qualitative").strip().lower()
         return v if v in RELATIONSHIP_MODES else "qualitative"
 
+    _style = field_validator("writing_style", mode="before")(classmethod(lambda cls, v: _style(v)))
     _days = field_validator("starts", "ends", mode="before")(classmethod(lambda cls, v: calendar.iso(v)))
 
     @field_validator("kind", mode="before")
@@ -566,6 +577,8 @@ class Scenario(BaseModel):
     lore: List[LoreEntry] = []           # lore of this story only, beside the world's
     rules: str = ""                      # this story's own, after the world's
     narrator_guidance: str = ""
+    writing_style: str = ""              # as a world's; the story's own comes before its world's
+    writing_style_off: bool = False
     leaves_out: List[str] = []           # what of its world this story does without: ids of cast, lore and events (D-7)
     opening: List[OpeningLine] = []
     initial_state: Dict[str, Any] = {}   # WorldState fields to start from (checked at campaign start)
@@ -577,6 +590,7 @@ class Scenario(BaseModel):
     updated_at: str = Field(default_factory=_now)
 
     _people = field_validator("people", mode="before")(classmethod(lambda cls, v: _people(v)))
+    _style = field_validator("writing_style", mode="before")(classmethod(lambda cls, v: _style(v)))
     _day = field_validator("starts_on", mode="before")(classmethod(lambda cls, v: calendar.iso(v)))
 
     @field_validator("leaves_out", mode="before")

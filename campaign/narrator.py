@@ -28,7 +28,7 @@ from typing import Dict, List, Optional
 
 from muninn import context
 
-from campaign import calendar, guard, recall, scene_habits, scene_limits
+from campaign import calendar, guard, layers, recall, scene_habits, scene_limits
 from campaign import cast as cast_mod
 from campaign import knowledge, memory
 from campaign import timeline as timeline_mod
@@ -175,6 +175,11 @@ CAMPAIGN_RULES = (
     "or an AI."
 )
 
+# How a story's writing style (layers.style) is put to a writer. Measured: a style makes models drop the tags.
+STYLE_RULE = ("Your prose style, in every paragraph: {style} This is only about how your sentences read. Every other "
+              "rule here still holds, and every paragraph in which a character speaks still starts with their name "
+              "in square brackets.")
+
 # The same rules for a campaign with several player characters (#6, SEVERAL_PLAYERS_PLAN.md S-3): {users} is
 # "Ana, Bo and Cy", {any} "Ana, Bo or Cy". A one-player campaign's prompt is CAMPAIGN_RULES, unchanged (D-17).
 SEVERAL_RULES = (
@@ -213,6 +218,26 @@ SEVERAL_RULES = (
 )
 
 _HEADING = re.compile(r"^\s*={3,}", re.M)
+
+
+def _style(world: World) -> str:
+    return layers.style(world).replace("===", "= =")         # it can't show the model a heading
+
+
+def _style_again(focus: str, world: World) -> str:
+    """The closing note with the style once more: that is where a model follows it (WRITING_STYLE_PLAN.md D-5)."""
+    style = _style(world)
+    return f"{focus}\n[Your prose style, in every paragraph: {style} Keep the name tags.]" if style else focus
+
+
+def _styled(rules: str, world: World) -> str:
+    """The rules with the world's writing style just before the last one, which says how long and in what person
+    (WRITING_STYLE_PLAN.md). Without a style they are unchanged, to the letter."""
+    style = _style(world)
+    if not style:
+        return rules
+    head, _, last = rules.rpartition("\n- ")
+    return f"{head}\n- {STYLE_RULE.replace('{style}', style)}\n- {last}"
 
 
 def _data(text: str) -> str:
@@ -838,9 +863,9 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
     lore_by_id = {e.id: e for e in all_lore(scene)}
     budget = context_tokens - context.reply_reserve(reply_tokens)
 
-    rules = Layer("rules", head=(CAMPAIGN_RULES.replace("{user}", user) if not several(scene) else
-                                 SEVERAL_RULES.replace("{users}", user).replace(
-                                     "{any}", _joined([pc.name or "User" for pc in pcs(scene)], "or"))))
+    rules = Layer("rules", head=_styled(CAMPAIGN_RULES.replace("{user}", user) if not several(scene) else
+                                        SEVERAL_RULES.replace("{users}", user).replace(
+                                            "{any}", _joined([pc.name or "User" for pc in pcs(scene)], "or")), world))
 
     w = []
     if world.rules:
@@ -994,6 +1019,7 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
     limit = scene_limits.prompt_line(scene.limits, state, user)
     if limit:
         focus = f"[{limit}]\n" + focus
+    focus = _style_again(focus, world)
     if pressing and scene.story_now:         # last, where it is followed: before "continue from …" it was passed over
         focus += f"\n[{_data(scene.story_now)}]"
     if scene.retake:                         # its own line: joined to the note, it buried the note (D-27)
@@ -1049,6 +1075,9 @@ def _lead_off(body: str, tag: str, mid: str, index: dict, state: WorldState) -> 
     return body
 
 
+_TAG_INSIDE = re.compile(r"(?<=\S[ \t])\[([^\[\]\n]{1,60})\]")     # not one that opens a line
+
+
 def parse_segments(text: str, state: WorldState, pc: PlayerCharacter) -> List[dict]:
     """The narration as [{speaker, member_id, text}]: a paragraph opening with [Name] is
     that character's, anything else is narration (speaker ""). Names, aliases and first
@@ -1067,13 +1096,18 @@ def parse_segments(text: str, state: WorldState, pc: PlayerCharacter) -> List[di
         for k in (name, name.split()[0] if name.split() else ""):
             if k:
                 keys.setdefault(k, pid)
+    def bare(t: str) -> str:
+        """A name tagged inside a sentence ("and [Old Tom] takes the oars") is only a name."""
+        return _TAG_INSIDE.sub(lambda m: m.group(1) if m.group(1).lower() in index or m.group(1).lower() in keys
+                               else m.group(0), t)
+
     out: List[dict] = []
     for para in [p.strip() for p in re.split(r"\n\s*\n", text or "") if p.strip()]:
         if _SEPARATOR.match(para):
             continue                    # "---" between sections: not part of the story
         m = _TAG.match(para)
         if not m:
-            out.append({"speaker": "", "member_id": "", "text": para})
+            out.append({"speaker": "", "member_id": "", "text": bare(para)})
             continue
         tag = m.group(1).strip()
         mid = index.get(tag.lower(), "") or cast_mod.match(state, tag)    # "[Vivienne Ashcroft]"
@@ -1090,7 +1124,7 @@ def parse_segments(text: str, state: WorldState, pc: PlayerCharacter) -> List[di
         hit = keys.get(tag.lower(), "") or (mid if mid in pids else "")
         if hit:
             mid = hit if many else "player"
-        out.append({"speaker": tag, "member_id": mid, "text": body})
+        out.append({"speaker": tag, "member_id": mid, "text": bare(body)})
     return _carry_speakers(_fix_tags([s for s in out if s["text"]], state), state)
 
 
@@ -1655,6 +1689,7 @@ def compile_core(scene: CampaignScene, member: CastMember, context_tokens: int,
                       .replace("{users}", user).replace("{user}", _joined([pc.name or "User" for pc in pcs(scene)], "or")))
     else:
         rules = Layer("rules", head=CORE_RULES.replace("{name}", name).replace("{user}", user))
+    rules.head = _styled(rules.head, scene.world)
     view = in_view(scene)
     shown = set(view)
     moving: Optional[List[str]] = [] if order == "stable_first" else None
@@ -1711,6 +1746,7 @@ def compile_core(scene: CampaignScene, member: CastMember, context_tokens: int,
         latest = _data(scene.player_input[:PLAYER_INPUT_CHARS]) or f"({user} wait for {name}.)"
         focus = (f"[Write {name}'s response, starting with [{name}]. Only {name}: no one else's words or "
                  f"actions, and nothing {anyone} says, does or decides.{length_line(scene.reply_length)}]")
+    focus = _style_again(focus, scene.world)
     habits = scene_habits.prompt_line(scene.events, state, member.id)
     if habits:
         focus = f"[{_data(habits)}]\n" + focus
