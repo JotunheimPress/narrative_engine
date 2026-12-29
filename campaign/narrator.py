@@ -1075,6 +1075,9 @@ def _lead_off(body: str, tag: str, mid: str, index: dict, state: WorldState) -> 
     return body
 
 
+_TAG_INSIDE = re.compile(r"(?<=\S[ \t])\[([^\[\]\n]{1,60})\]")     # not one that opens a line
+
+
 def parse_segments(text: str, state: WorldState, pc: PlayerCharacter) -> List[dict]:
     """The narration as [{speaker, member_id, text}]: a paragraph opening with [Name] is
     that character's, anything else is narration (speaker ""). Names, aliases and first
@@ -1093,13 +1096,18 @@ def parse_segments(text: str, state: WorldState, pc: PlayerCharacter) -> List[di
         for k in (name, name.split()[0] if name.split() else ""):
             if k:
                 keys.setdefault(k, pid)
+    def bare(t: str) -> str:
+        """A name tagged inside a sentence ("and [Old Tom] takes the oars") is only a name."""
+        return _TAG_INSIDE.sub(lambda m: m.group(1) if m.group(1).lower() in index or m.group(1).lower() in keys
+                               else m.group(0), t)
+
     out: List[dict] = []
     for para in [p.strip() for p in re.split(r"\n\s*\n", text or "") if p.strip()]:
         if _SEPARATOR.match(para):
             continue                    # "---" between sections: not part of the story
         m = _TAG.match(para)
         if not m:
-            out.append({"speaker": "", "member_id": "", "text": para})
+            out.append({"speaker": "", "member_id": "", "text": bare(para)})
             continue
         tag = m.group(1).strip()
         mid = index.get(tag.lower(), "") or cast_mod.match(state, tag)    # "[Vivienne Ashcroft]"
@@ -1116,7 +1124,7 @@ def parse_segments(text: str, state: WorldState, pc: PlayerCharacter) -> List[di
         hit = keys.get(tag.lower(), "") or (mid if mid in pids else "")
         if hit:
             mid = hit if many else "player"
-        out.append({"speaker": tag, "member_id": mid, "text": body})
+        out.append({"speaker": tag, "member_id": mid, "text": bare(body)})
     return _carry_speakers(_fix_tags([s for s in out if s["text"]], state), state)
 
 

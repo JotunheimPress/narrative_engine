@@ -50,6 +50,14 @@ class Style(unittest.TestCase):
         self.assertNotIn("prose style", plain)
         self.assertEqual(system(self.styled(writing_style=STYLE, writing_style_off=True)), plain)
 
+    def test_a_tag_inside_a_sentence_is_only_a_name(self):
+        sc = scene()
+        got = narrator.parse_segments("The boat rocks, and [Old Tom] takes the oars [slowly].\n\n"
+                                      "[Mara Vell] turns to [Wren]. \"Row.\"", sc.state, sc.player)
+        self.assertEqual([(s["speaker"], s["text"]) for s in got],
+                         [("", "The boat rocks, and Old Tom takes the oars [slowly]."),
+                          ("Mara Vell", "turns to Wren. \"Row.\"")])
+
     def test_the_nearest_that_is_on_is_used_alone(self):
         far, era = World(kind="setting", writing_style="Far."), World(writing_style="Era.")
         story = Scenario(writing_style="Story.")
