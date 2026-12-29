@@ -12,7 +12,7 @@ Whimsy's services/world_io.py (companion `5ecfd6c`).
       lore/*.json           one entry, a list, or {"entries": [...]}
       scenarios/*.json      {id, name, premise, world_id, start_date, start_location,
                              cast, people, initial_state, opening, scene_beats, starts_on,
-                             timeline, rules, narrator_guidance, writing_style, leaves_out}
+                             timeline, rules, narrator_guidance, writing_style, content_rating, leaves_out}
       assets/portraits/<id>.png   portraits, by seed id
 
 Every file is untrusted data. The pack is parsed and checked as a whole before anything is
@@ -244,7 +244,7 @@ def read_pack(pack_dir: Path) -> Pack:
                           opening=[OpeningLine(**o) for o in opening or [] if isinstance(o, dict)],
                           starts_on=d.get("starts_on") or "", rules=_rules(d.get("rules")),
                           narrator_guidance=text(d.get("narrator_guidance")).strip(),
-                          writing_style=text(d.get("writing_style")),
+                          writing_style=text(d.get("writing_style")), content_rating=text(d.get("content_rating")),
                           leaves_out=_ids(d.get("leaves_out")))
             sc.timeline = _timeline(pack, d.get("timeline"), f"scenarios/{p.name}")
         except (ValueError, ValidationError) as exc:

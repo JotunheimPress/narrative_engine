@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Tuple
 
-from campaign import calendar, minors, timeline as era
+from campaign import calendar, minors, ratings, timeline as era
 from campaign.models import Event, StoryBeat, StoryCircle, TimelineEvent, WorldState
 from campaign.ports import RevisionClash, Tenant
 
@@ -288,12 +288,14 @@ def _words_of(text: str) -> frozenset:
 
 
 def _minors(p) -> str:
-    """The rule for everyone in the story who is under 18, or looks it, last in what plans it (minors.py)."""
+    """The rule for everyone in the story who is under 18, or looks it, last in what plans it (minors.py),
+    after the campaign's own content rating."""
     from campaign import narrator
     rule = minors.rule([pc.name for pc in p.players.values() if minors.player(pc)]
                        + [m.display_name for m in p.state.cast.values()
                           if m.role != "player" and m.status == "active" and narrator.member_minor(m, p.templates)])
-    return f"\n\n[{rule}]" if rule else ""
+    rated = ratings.rule(p.scenario.content_rating if p.scenario else "", bool(rule))
+    return "".join(f"\n\n[{r}]" for r in (rated, rule) if r)
 
 
 async def _ask(model, prompt: str, first: int, names: List[str], known: frozenset, name: str,

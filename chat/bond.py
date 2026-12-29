@@ -20,6 +20,7 @@ from typing import List, Optional, Tuple
 from muninn import episodic
 
 from campaign.models import Template
+from campaign import ratings
 from chat import emotion, prompt
 from chat import relationship as R
 from chat.models import MoodState, Relationship
@@ -73,6 +74,18 @@ def plain(rel: Relationship) -> Relationship:
     return rel.model_copy(update={"attraction": 0.0, "physical_willingness": 0.0})
 
 
+def ceiling(rating: str) -> float:
+    """The most physical willingness a content rating leaves (campaign/ratings.py): just short of the next rung."""
+    tier = ratings.TIERS[ratings.clean(rating)]
+    return R._TIER_THRESHOLDS[tier] - 0.01 if tier < len(R._TIER_THRESHOLDS) else 100.0
+
+
+def capped(rel: Relationship, rating: str) -> Relationship:
+    """The relationship as a rating lets it show. A copy: what is stored stays, for when the rating is lifted."""
+    top = ceiling(rating)
+    return rel if rel.physical_willingness <= top else rel.model_copy(update={"physical_willingness": top})
+
+
 def notes(rel: Relationship, char: str, user: str, power: float, social: float, pr: R.Pronouns,
           intimacy: bool, minor: bool = False) -> Tuple[str, str]:
     """(the relationship descriptor for the system block, the boundary note after the history)."""
@@ -117,8 +130,9 @@ def move_mood(mood: MoodState, feel: str) -> None:
 
 
 async def advance(model, rel: Relationship, feel: str, reply: str, power: float, social: float,
-                  intimacy: bool, minor: bool = False) -> List[dict]:
-    """Move `rel` for one reply; the milestones it reached, recorded in `rel.milestones`."""
+                  intimacy: bool, minor: bool = False, rating: str = "") -> List[dict]:
+    """Move `rel` for one reply; the milestones it reached, recorded in `rel.milestones`. Under a content rating
+    physical willingness doesn't grow past its ceiling, and no milestone above it fires."""
     willing = rel.physical_willingness
     R.update(rel, feel, power, social)
     if minor:
@@ -132,7 +146,8 @@ async def advance(model, rel: Relationship, feel: str, reply: str, power: float,
         except Exception:  # noqa: BLE001
             act = 0
         R.escalate(rel, act, social)
-    fired = [m for m in R.newly_reached(rel) if intimacy or m["id"] not in PHYSICAL_MILESTONES]
+    rel.physical_willingness = min(rel.physical_willingness, max(willing, ceiling(rating)))
+    fired = [m for m in R.newly_reached(capped(rel, rating)) if intimacy or m["id"] not in PHYSICAL_MILESTONES]
     rel.milestones += [m["id"] for m in fired]
     return fired
 

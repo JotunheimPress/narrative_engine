@@ -17,7 +17,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from muninn import context
 
-from campaign import minors, narrator
+from campaign import minors, narrator, ratings
 from campaign.models import LoreEntry, PlayerCharacter, Scenario, Template
 from campaign.player import about_user, control_note
 from chat.models import Chat
@@ -191,6 +191,7 @@ class Card:
     writing: dict = field(default_factory=lambda: {"reply_length": "", "start_style": "chat"})
     scan_depth: int = SCAN_DEPTH
     minor: bool = False                 # under 18, or looks it (campaign/minors.py)
+    rating: str = ""                    # the strictest of the card's and its scenario's (campaign/ratings.py)
 
 
 def card_view(template: Template, scenario: Optional[Scenario] = None) -> Card:
@@ -206,7 +207,8 @@ def card_view(template: Template, scenario: Optional[Scenario] = None) -> Card:
                 scenario=_text(c.get("scenario")), system_prompt=_text(c.get("system_prompt")),
                 post_history_instructions=_text(c.get("post_history_instructions")),
                 mes_example=template.example_dialogue, lore=lore + people_lore(people), people=people,
-                writing=card_writing(template), minor=minor)
+                writing=card_writing(template), minor=minor,
+                rating=ratings.strictest(ratings.of(template), scenario.content_rating if scenario else ""))
 
 
 def minors_rule(c: Card, player: PlayerCharacter) -> str:
@@ -214,6 +216,12 @@ def minors_rule(c: Card, player: PlayerCharacter) -> str:
     the card (campaign/minors.py). It goes last in every prompt."""
     return minors.rule(([c.name] if c.minor else []) + ([player.name or "User"] if minors.player(player) else [])
                        + [p["name"] for p in c.people if minors.text(p["about"])])
+
+
+def last_rules(c: Card, player: PlayerCharacter) -> List[str]:
+    """What every prompt ends on: the content rating, then the rule for minors, those there are."""
+    young = minors_rule(c, player)
+    return [f"[{r}]" for r in (ratings.rule(c.rating, bool(young)), young) if r]
 
 
 # --- lore ----------------------------------------------------------------------------------------
@@ -629,9 +637,7 @@ def build_messages(c: Card, player: PlayerCharacter, chat: Chat, relationship_no
         tail.append(roleplay_turn_note(latest, char, user, sub, story, words))
     elif last_user:
         tail.append(focus_note(sub(last_user), char, user, story, words))
-    rule = minors_rule(c, player)
-    if rule:
-        tail.append(f"[{rule}]")
+    tail += last_rules(c, player)
     tail = [t for t in tail if t]
     if tail:
         after.append({"role": "system", "content": "\n\n".join(tail)})
@@ -812,8 +818,7 @@ def build_narrator_messages(c: Card, player: PlayerCharacter, chat: Chat, direct
 
 
 def _last(c: Card, player: PlayerCharacter) -> str:
-    rule = minors_rule(c, player)
-    return f"\n[{rule}]" if rule else ""
+    return "".join(f"\n{r}" for r in last_rules(c, player))
 
 
 def writing_style(player: PlayerCharacter) -> str:

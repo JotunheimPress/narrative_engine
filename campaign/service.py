@@ -20,7 +20,7 @@ from pydantic import ValidationError
 
 from campaign import assist as assist_mod
 from campaign import cast as cast_mod
-from campaign import calendar, guard, knowledge, layers, minors, narrator
+from campaign import calendar, guard, knowledge, layers, minors, narrator, ratings
 from campaign import memory as memory_mod
 from campaign import recall as recall_mod
 from campaign import scene_habits, scene_limits
@@ -1757,20 +1757,25 @@ def _player_context(tenant: Tenant, p: Parts, player_id: str = "") -> str:
                                      mid)
 
 
+def _bare_scene(p: Parts) -> "narrator.CampaignScene":
+    return narrator.CampaignScene(world=p.world, player=p.player, state=p.state, templates=p.templates, events=[],
+                                  player_input="", scenario=p.scenario, players=list(p.players.values()))
+
+
 def _young(p: Parts, text: str = "") -> List[str]:
     """The minors in the scene, for help outside a turn; refused when what the player asks for crosses the line."""
-    names = narrator.minors_here(narrator.CampaignScene(world=p.world, player=p.player, state=p.state, templates=p.templates,
-                                                        events=[], player_input="", scenario=p.scenario,
-                                                        players=list(p.players.values())))
+    names = narrator.minors_here(_bare_scene(p))
     if names and minors.crosses(text):
         raise Refused(minors.REFUSED)
     return names
 
 
-def _with_rule(messages: List[dict], young: List[str]) -> List[dict]:
-    if not young:
+def _with_rule(messages: List[dict], young: List[str], rating: str = "") -> List[dict]:
+    """Help outside a turn, with the content rating and the rule for minors last."""
+    rules = [r for r in (ratings.rule(rating, bool(young)), minors.rule(young)) if r]
+    if not rules:
         return messages
-    return [*messages[:-1], {**messages[-1], "content": f"{messages[-1]['content']}\n[{minors.rule(young)}]"}]
+    return [*messages[:-1], {**messages[-1], "content": "\n".join([messages[-1]["content"], *(f"[{r}]" for r in rules)])}]
 
 
 async def assist(tenant: Tenant, model: Model, campaign_id: str, kind: str, input_text: str = "",
@@ -1782,12 +1787,13 @@ async def assist(tenant: Tenant, model: Model, campaign_id: str, kind: str, inpu
         raise Refused("kind is write or suggest")
     p = assist_parts(tenant, campaign_id, kind, player_id)
     young = _young(p, input_text or "")
+    rating = narrator.rating_here(_bare_scene(p))
     if jobs is not None:
         await jobs.step_aside()
     context = _player_context(tenant, p, player_id)
     p = dataclasses.replace(p, player=viewer(p, player_id)[0])
     if kind == "write":
-        messages = _with_rule(assist_mod.write_messages(context, p.player, input_text or ""), young)
+        messages = _with_rule(assist_mod.write_messages(context, p.player, input_text or ""), young, rating)
         for _ in range(2):                         # one retry when the rules come back instead
             text = assist_mod.tidy_write(await _chat(model, messages, WRITE_TOKENS), p.player)
             if young and minors.crosses(text):
@@ -1795,7 +1801,7 @@ async def assist(tenant: Tenant, model: Model, campaign_id: str, kind: str, inpu
             if text and not assist_mod.echoes(text):
                 return {"kind": kind, "text": text}
         raise Refused(ASSIST_ECHO)
-    answer = await _chat(model, _with_rule(assist_mod.suggest_messages(context, p.player), young), 160)
+    answer = await _chat(model, _with_rule(assist_mod.suggest_messages(context, p.player), young, rating), 160)
     return {"kind": kind, "suggestions": [s for s in assist_mod.parse_suggestions(answer)
                                           if not (young and minors.crosses(s))]}
 
@@ -1824,11 +1830,12 @@ async def write_stream(tenant: Tenant, model: Model, p: Parts, input_text: str =
     except Refused as exc:
         yield {"error": str(exc)}
         return
+    rating = narrator.rating_here(_bare_scene(p))
     if jobs is not None:
         await jobs.step_aside()
     context = _player_context(tenant, p, player_id)
     p = dataclasses.replace(p, player=viewer(p, player_id)[0])
-    messages = _with_rule(assist_mod.write_messages(context, p.player, input_text or ""), young)
+    messages = _with_rule(assist_mod.write_messages(context, p.player, input_text or ""), young, rating)
     params = {**ASSIST_PARAMS, "max_tokens": WRITE_TOKENS}
     for attempt in range(2):
         if attempt:

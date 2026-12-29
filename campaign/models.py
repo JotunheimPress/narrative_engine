@@ -376,6 +376,7 @@ class EventMarkRequest(BaseModel):
     revision: Optional[int] = None
 
 
+CONTENT_RATINGS = ("g", "pg", "pg13", "r", "")          # strictest first; "" is no limit (campaign/ratings.py)
 STYLE_MAX = 1200
 
 
@@ -579,6 +580,7 @@ class Scenario(BaseModel):
     narrator_guidance: str = ""
     writing_style: str = ""              # as a world's; the story's own comes before its world's
     writing_style_off: bool = False
+    content_rating: str = ""             # the most that happens between adults: g, pg, pg13, r, "" no limit (ratings.py)
     leaves_out: List[str] = []           # what of its world this story does without: ids of cast, lore and events (D-7)
     opening: List[OpeningLine] = []
     initial_state: Dict[str, Any] = {}   # WorldState fields to start from (checked at campaign start)
@@ -592,6 +594,12 @@ class Scenario(BaseModel):
     _people = field_validator("people", mode="before")(classmethod(lambda cls, v: _people(v)))
     _style = field_validator("writing_style", mode="before")(classmethod(lambda cls, v: _style(v)))
     _day = field_validator("starts_on", mode="before")(classmethod(lambda cls, v: calendar.iso(v)))
+
+    @field_validator("content_rating", mode="before")
+    @classmethod
+    def _known_rating(cls, v: Any) -> str:
+        v = str(v or "").strip().lower().replace("-", "")
+        return v if v in CONTENT_RATINGS else ""
 
     @field_validator("leaves_out", mode="before")
     @classmethod

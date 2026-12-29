@@ -388,7 +388,7 @@ def build_router(deps: CampaignDeps) -> APIRouter:
                    newer=("kind", "builds_on", "starts", "ends", "timeline", "writing_style", "writing_style_off"), check=layers.check)
     catalog_routes("/scenarios", "scenario", Scenario, "scenarios", keep=("pack",),
                    newer=("rules", "narrator_guidance", "leaves_out", "story", "starts_on", "timeline",
-                          "writing_style", "writing_style_off"))
+                          "writing_style", "writing_style_off", "content_rating"))
 
     # --- campaigns ----------------------------------------------------------------
     @r.get("/campaigns", response_model=Page, operation_id="list_campaigns")

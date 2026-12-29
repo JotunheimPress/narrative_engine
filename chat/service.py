@@ -11,7 +11,7 @@ from typing import AsyncIterator, Callable, List, Optional
 
 from muninn import context, episodic
 
-from campaign import minors, narrator
+from campaign import minors, narrator, ratings
 from campaign.guard import remove_sentences
 from campaign.models import OpeningLine, PlayerCharacter, Template
 from campaign.narrator import clean_piece, split_ooc
@@ -47,10 +47,10 @@ def load(t: Tenant, chat_id: str) -> Chat:
     return chat
 
 
-def view(chat: Chat, intimacy: bool = False, minor: bool = False) -> dict:
+def view(chat: Chat, intimacy: bool = False, minor: bool = False, rating: str = "") -> dict:
     d = chat.model_dump()
     if chat.relationship is not None:                    # a scenario chat: its own relationship
-        d["relationship_summary"] = bond.summary(chat.relationship, intimacy, minor)
+        d["relationship_summary"] = bond.summary(bond.capped(chat.relationship, rating), intimacy, minor)
     return d
 
 
@@ -60,9 +60,17 @@ def has_minor(t: Tenant, template_id: str, player_id: str) -> bool:
     return (template is not None and minors.template(template)) or (player is not None and minors.player(player))
 
 
+def rating_of(t: Tenant, template_id: str, scenario_id: str = "") -> str:
+    """The content rating in force (campaign/ratings.py): the stricter of the character's and the scenario's."""
+    template = t.catalog.templates.get(template_id)
+    sc = t.catalog.scenarios.get(scenario_id) if scenario_id else None
+    return ratings.strictest(ratings.of(template) if template else "", sc.content_rating if sc else "")
+
+
 def shown(t: Tenant, chat: Chat) -> dict:
     """`view`, as this project and these two may see it."""
-    return view(chat, settings(t).intimacy, has_minor(t, chat.template_id, chat.player_id))
+    return view(chat, settings(t).intimacy, has_minor(t, chat.template_id, chat.player_id),
+                rating_of(t, chat.template_id, chat.scenario_id))
 
 
 LAST_CHARS = 200          # of the newest message, in a chat's list row (WHIMSY_FRONTEND_PLAN.md D-7)
@@ -118,7 +126,8 @@ def pairing_view(t: Tenant, template_id: str, player_id: str) -> dict:
     p = t.chats.pairing(template_id, player_id)
     rel = p.relationship
     power, social = bond.context(rel, template)
-    return {**bond.summary(rel, settings(t).intimacy, has_minor(t, template_id, player_id)), "power_dynamic": power, "social_acceptance": social,
+    return {**bond.summary(bond.capped(rel, ratings.of(template)), settings(t).intimacy, has_minor(t, template_id, player_id)),
+            "power_dynamic": power, "social_acceptance": social,
             "context_overridden": rel.power_dynamic is not None or rel.social_acceptance is not None,
             "milestones": list(rel.milestones), "memory": p.memory.model_dump(),
             "default": p.default.model_dump() if p.default else None, "revision": p.revision}
@@ -580,7 +589,8 @@ async def turn(t: Tenant, model: Model, chat_id: str, req: ChatTurn, context_tok
         if minors.unsuited(chat.pending_milestone):
             chat.pending_milestone = ""
     power, social = bond.context(rel, template)
-    rel_note, boundary = bond.notes(rel, card.name, player.name, power, social, bond.pronouns(template), intimacy, minor)
+    rel_note, boundary = bond.notes(bond.capped(rel, card.rating), card.name, player.name, power, social, bond.pronouns(template),
+                                  intimacy, minor)
     if not req.regenerate and chat.pending_milestone:
         rel_note += " MILESTONE MOMENT — " + chat.pending_milestone
         chat.pending_milestone = ""
@@ -680,7 +690,7 @@ async def turn(t: Tenant, model: Model, chat_id: str, req: ChatTurn, context_tok
             feel = "neutral"
         bond.move_mood(chat.mood, feel)
         before = episodic.axes(rel)
-        fired = await bond.advance(model, rel, feel, reply, power, social, intimacy, minor)
+        fired = await bond.advance(model, rel, feel, reply, power, social, intimacy, minor, card.rating)
         for m in fired:
             toasts.append(bond.fill(m["toast"], card.name, player.name))
             beat = bond.fill(m["beat"], card.name, player.name)
@@ -706,7 +716,7 @@ async def turn(t: Tenant, model: Model, chat_id: str, req: ChatTurn, context_tok
     if jobs is not None:                    # the summary runs after `done`, never holding it (S-8)
         memory.spawn(jobs, t, model, chat.id, context_tokens)
     done = {"message_id": msg.id, "mood": saved.mood.mood, "valence": saved.mood.valence,
-            "relationship": bond.summary(rel, intimacy, minor), "revision": saved.revision}
+            "relationship": bond.summary(bond.capped(rel, card.rating), intimacy, minor), "revision": saved.revision}
     if toasts:
         done["milestones"] = toasts
     if reply != acc.strip():                # the client swaps the streamed text for what was saved

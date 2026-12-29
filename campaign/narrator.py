@@ -28,7 +28,7 @@ from typing import Dict, List, Optional
 
 from muninn import context
 
-from campaign import calendar, guard, layers, minors, recall, scene_habits, scene_limits
+from campaign import calendar, guard, layers, minors, ratings, recall, scene_habits, scene_limits
 from campaign import cast as cast_mod
 from campaign import knowledge, memory
 from campaign import timeline as timeline_mod
@@ -360,13 +360,21 @@ def template_of(scene: CampaignScene, member: CastMember) -> Optional[Template]:
 def minors_here(scene: CampaignScene) -> List[str]:
     """The names of those in this prompt who are, or look, under 18: the players' characters, and whoever is in
     view (minors.py). Read from the sheet as written, not as cleaned."""
-    out = [pc.name or "User" for pc in pcs(scene) if minors.player(pc)]
+    return ([pc.name or "User" for pc in pcs(scene) if minors.player(pc)]
+            + [m.display_name for m in _members_here(scene) if member_minor(m, scene.templates)])
+
+
+def _members_here(scene: CampaignScene) -> List[CastMember]:
+    """Who is in this prompt beside the players' characters: in view, or named in what the player sent."""
     named = cast_mod.mentioned(scene.state, "\n".join([scene.player_input, scene.direction]))
-    for mid in dict.fromkeys([*in_view(scene), *named]):         # a core character is named without being in view
-        m = scene.state.cast[mid]
-        if m.role != "player" and m.status == "active" and member_minor(m, scene.templates):
-            out.append(m.display_name)
-    return out
+    found = [scene.state.cast[mid] for mid in dict.fromkeys([*in_view(scene), *named])]    # a core one is named, not in view
+    return [m for m in found if m.role != "player" and m.status == "active"]
+
+
+def rating_here(scene: CampaignScene) -> str:
+    """The strictest content rating in play: the campaign's, and those of the characters here (ratings.py)."""
+    return ratings.strictest(scene.scenario.content_rating if scene.scenario else "",
+                             *(ratings.of(t) for m in _members_here(scene) if (t := scene.templates.get(m.template_id))))
 
 
 def member_minor(m: CastMember, templates: Dict[str, Template]) -> bool:
@@ -375,9 +383,11 @@ def member_minor(m: CastMember, templates: Dict[str, Template]) -> bool:
 
 
 def _minors_last(focus: str, scene: CampaignScene) -> str:
-    """The closing note with the rule for minors as its last line, when there are any."""
-    rule = minors.rule(minors_here(scene))
-    return f"{focus}\n[{_data(rule)}]" if rule else focus
+    """The closing note with the content rating, then the rule for minors as its last line, when there are any."""
+    young = minors_here(scene)
+    for rule in (ratings.rule(rating_here(scene), bool(young)), minors.rule(young)):
+        focus = f"{focus}\n[{_data(rule)}]" if rule else focus
+    return focus
 
 
 def member_templates(scene: CampaignScene) -> Dict[str, Template]:

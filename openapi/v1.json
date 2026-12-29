@@ -1991,6 +1991,11 @@
             "title": "Cast",
             "type": "array"
           },
+          "content_rating": {
+            "default": "",
+            "title": "Content Rating",
+            "type": "string"
+          },
           "created_at": {
             "title": "Created At",
             "type": "string"

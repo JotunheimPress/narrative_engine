@@ -222,7 +222,7 @@ def scenario_out(sc: Scenario, cast: List[str], members: List[str], player_id: s
             "start_date": sc.start_date, "start_location": sc.start_location, "cast": cast, "members": members,
             "initial_state": state, "seed_id": "", **_story_out(sc),
             **_days_out(sc, "starts_on", "timeline", "rules", "narrator_guidance", "leaves_out",
-                        "writing_style")}
+                        "writing_style", "content_rating")}
 
 
 def template_in(d: dict) -> Template:

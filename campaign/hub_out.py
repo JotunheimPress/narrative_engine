@@ -26,7 +26,7 @@ _CARD = {"name", "description", "personality", "mes_example", "first_mes", "pron
          *convert.CARD_KEPT}
 _CARD_ALSO = {"appearance": str, "power_dynamic": (int, float), "social_acceptance": (int, float)}
 _SETTINGS = {"people", "writing", "scene_beats", "starters", "look", "appearance", "pronouns", "aliases", "role",
-             "speech_style", "goals", "secret_ids", "groups", "agency", "relationships"}
+             "speech_style", "goals", "secret_ids", "groups", "agency", "relationships", "content_rating"}
 _NOT_TEXT = {"id", "kind", "access", "depends_on", "visibility", "after", "position", "secret_ids", "character_id",
              "basis", "rating", "published_at", "relationship_mode"}
 
