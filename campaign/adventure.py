@@ -180,21 +180,23 @@ def world_in(d: dict) -> World:
     # A pack's world stands alone: it can't be a setting, or name one that happens to be here.
     w = {k: v for k, v in d.items() if k in World.model_fields and k not in _TIMES
          and k not in ("lore", "project_id", "kind", "builds_on")}
-    return World.model_validate({**w, "lore": _lore_in(d.get("lore"))})
+    return layers.unread(World.model_validate({**w, "lore": _lore_in(d.get("lore"))}))
 
 
 def world_out(w: World, cast: List[str]) -> dict:
     return {"id": w.id, "seed_id": "", "name": w.name, "description": w.description, "rules": w.rules,
             "narrator_guidance": w.narrator_guidance, "lore": _lore_out(w.lore), "cast": cast,
-            "relationship_mode": w.relationship_mode, "extra": {}, **_days_out(w, "starts", "ends", "timeline")}
+            "relationship_mode": w.relationship_mode, "extra": {},
+            **_days_out(w, "starts", "ends", "timeline", "writing_style")}
 
 
 def scenario_in(d: dict) -> Scenario:
     s = {k: v for k, v in d.items() if k in Scenario.model_fields and k not in _TIMES
          and k not in ("lore", "project_id", "player_id", "extra", "pack")}
     preset = {k: d[k] for k in PRESET_ONLY if k in d}
-    return Scenario.model_validate({**s, "player_id": d.get("persona_id") or "", "lore": _lore_in(d.get("lore")),
-                                    "extra": {"preset": preset} if preset else {}})
+    return layers.unread(Scenario.model_validate({
+        **s, "player_id": d.get("persona_id") or "", "lore": _lore_in(d.get("lore")),
+        "extra": {"preset": preset} if preset else {}}))
 
 
 def _story_out(sc: Scenario) -> dict:
@@ -219,7 +221,8 @@ def scenario_out(sc: Scenario, cast: List[str], members: List[str], player_id: s
             "scene_beats": list(sc.scene_beats), "people": people, "world_id": sc.world_id,
             "start_date": sc.start_date, "start_location": sc.start_location, "cast": cast, "members": members,
             "initial_state": state, "seed_id": "", **_story_out(sc),
-            **_days_out(sc, "starts_on", "timeline", "rules", "narrator_guidance", "leaves_out")}
+            **_days_out(sc, "starts_on", "timeline", "rules", "narrator_guidance", "leaves_out",
+                        "writing_style")}
 
 
 def template_in(d: dict) -> Template:

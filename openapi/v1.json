@@ -2139,6 +2139,16 @@
             "default": "",
             "title": "World Id",
             "type": "string"
+          },
+          "writing_style": {
+            "default": "",
+            "title": "Writing Style",
+            "type": "string"
+          },
+          "writing_style_off": {
+            "default": false,
+            "title": "Writing Style Off",
+            "type": "boolean"
           }
         },
         "title": "Scenario",
@@ -2826,6 +2836,16 @@
           "updated_at": {
             "title": "Updated At",
             "type": "string"
+          },
+          "writing_style": {
+            "default": "",
+            "title": "Writing Style",
+            "type": "string"
+          },
+          "writing_style_off": {
+            "default": false,
+            "title": "Writing Style Off",
+            "type": "boolean"
           }
         },
         "title": "World",

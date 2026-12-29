@@ -385,9 +385,10 @@ def build_router(deps: CampaignDeps) -> APIRouter:
     catalog_routes("/players", "player", PlayerCharacter, "players", service.delete_player,
                    newer=("template_id",))
     catalog_routes("/worlds", "world", World, "worlds", service.delete_world,
-                   newer=("kind", "builds_on", "starts", "ends", "timeline"), check=layers.check)
+                   newer=("kind", "builds_on", "starts", "ends", "timeline", "writing_style", "writing_style_off"), check=layers.check)
     catalog_routes("/scenarios", "scenario", Scenario, "scenarios", keep=("pack",),
-                   newer=("rules", "narrator_guidance", "leaves_out", "story", "starts_on", "timeline"))
+                   newer=("rules", "narrator_guidance", "leaves_out", "story", "starts_on", "timeline",
+                          "writing_style", "writing_style_off"))
 
     # --- campaigns ----------------------------------------------------------------
     @r.get("/campaigns", response_model=Page, operation_id="list_campaigns")

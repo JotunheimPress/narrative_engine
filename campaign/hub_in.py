@@ -33,10 +33,12 @@ from campaign.ports import NotFound, Refused, Tenant
 
 log = logging.getLogger("campaign.hub")
 MARK = "mythwarden"                      # HubMark.key: `extra.mythwarden.owner` is whose an item is
-WORLD_FIELDS = ("name", "description", "rules", "narrator_guidance", "relationship_mode", "starts", "ends")
+WORLD_FIELDS = ("name", "description", "rules", "narrator_guidance", "writing_style", "relationship_mode", "starts",
+                "ends")
 ERA = "era"                              # in `into`: the era being added
 # Not the author's words, or changed here without anyone editing them.
-_NOT_EDITS = {"id", "project_id", "seed_id", "created_at", "updated_at", "extra", "image", "cast", "builds_on"}
+_NOT_EDITS = {"id", "project_id", "seed_id", "created_at", "updated_at", "extra", "image", "cast", "builds_on",
+              "writing_style_off"}
 
 _CARD_EMPTY = {"appearance": "", "power_dynamic": 0, "social_acceptance": 50}     # npc_maker's card when nobody set them
 
@@ -342,6 +344,8 @@ def update(tenant: Tenant, hub: Hub, body: HubUpdateRequest) -> Dict[str, Any]:
         others = [w for w in cat.worlds.list() if _marked(w, mark) and w.id != old.id]
         new, waiting = _world(tenant, _fetch(hub, x), x, ids, mark, others, people)
         new.cast, new.builds_on = old.cast, old.builds_on
+        if new.writing_style == old.writing_style:                 # read already
+            new.writing_style_off = old.writing_style_off
     else:
         pick = HubCharacterPick(id=x.manifest.id, name_taken="replace")
         new = _template(tenant, _fetch(hub, x), _Character(pick, x, old, "id"), old.id, ids, templates, mark)
@@ -493,7 +497,7 @@ def _world(tenant: Tenant, item: Item, x: Listed, ids: Dict[str, str], mark: Opt
         return World.model_validate({**{k: c[k] for k in WORLD_FIELDS if k in c}, "project_id": tenant.project_id,
                                      "kind": "setting" if setting else "world", "timeline": events,
                                      "lore": adventure._lore_in(c.get("lore"))})
-    w = _checked(x.manifest.name, make)
+    w = layers.unread(_checked(x.manifest.name, make))
     w.name = adventure._free_name(w.name, {o.name for o in worlds})
     waiting = {"lore": _known(w.lore, ids), "timeline": _known(w.timeline, ids)}
     w.extra = _extra(w, x, mark, waiting)

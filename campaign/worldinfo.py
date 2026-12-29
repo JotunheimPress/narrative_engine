@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Tuple
 
+from campaign import layers
 from campaign.convert import lore_from_card_entry
 from campaign.models import LoreEntry, Template, World
 
@@ -99,6 +100,7 @@ def export_world(world: World, templates: Dict[str, Template]) -> Dict[str, Any]
     return {"name": world.name, "entries": entries,
             "extensions": {"whimsy": {"spec": SPEC, "spec_version": SPEC_VERSION,
                                       **{k: getattr(world, k) for k in _WORLD_FIELDS},
+                                      **({"writing_style": world.writing_style} if world.writing_style else {}),
                                       **({"timeline": timeline} if timeline else {}),
                                       "cast": _names(world.cast, templates)}}}
 
@@ -188,7 +190,7 @@ def parse(data: Any, templates: Dict[str, Template], name: str = "") -> Tuple[Wo
         if e.id in seen:
             e.id = LoreEntry().id
         seen.add(e.id)
-    fields = {k: meta[k] for k in _WORLD_FIELDS if k in meta}
+    fields = {k: meta[k] for k in (*_WORLD_FIELDS, "writing_style") if k in meta}
     fields["name"] = (name or fields.get("name") or data.get("name") or book.get("name") or "Imported world")[:120]
     if not meta:
         known = {"entries", "name", "extensions", "data", "character_book", "spec", "spec_version"}
@@ -199,6 +201,7 @@ def parse(data: Any, templates: Dict[str, Template], name: str = "") -> Tuple[Wo
                   cast=to_ids(meta.get("cast") or [], "cast"))
     for ev in world.timeline:
         ev.access = to_ids(ev.access, f"event {ev.name or ev.id}")
+    layers.unread(world)
     dropped = len(lore) - len(world.lore)
     if dropped:
         warnings.append(f"{dropped} empty note{'s' if dropped != 1 else ''} left out")
