@@ -2,7 +2,7 @@
 Whimsy's services/world_io.py (companion `5ecfd6c`).
 
     <pack>/
-      world.json            {id, name, description, rules, narrator_guidance,
+      world.json            {id, name, description, rules, narrator_guidance, writing_style,
                              relationship_mode, cast: [character ids], lore: [...],
                              starts, ends, timeline: [{id, name, on, until, what, access,
                              after, depends_on}]}                                      (required)
@@ -12,7 +12,7 @@ Whimsy's services/world_io.py (companion `5ecfd6c`).
       lore/*.json           one entry, a list, or {"entries": [...]}
       scenarios/*.json      {id, name, premise, world_id, start_date, start_location,
                              cast, people, initial_state, opening, scene_beats, starts_on,
-                             timeline, rules, narrator_guidance, leaves_out}
+                             timeline, rules, narrator_guidance, writing_style, leaves_out}
       assets/portraits/<id>.png   portraits, by seed id
 
 Every file is untrusted data. The pack is parsed and checked as a whole before anything is
@@ -143,7 +143,7 @@ def read_pack(pack_dir: Path) -> Pack:
     if nfile.is_file() and not nfile.is_symlink() and nfile.stat().st_size <= MAX_TEXT:
         guidance = "\n\n".join(t for t in (guidance, nfile.read_text(encoding="utf-8").strip()) if t)
     known = {"schema_version", "id", "name", "description", "rules", "narrator_guidance", "relationship_mode",
-             "cast", "lore", "starts", "ends", "timeline"}
+             "writing_style", "writing_style_off", "cast", "lore", "starts", "ends", "timeline"}
     try:
         days = {k: calendar.iso(wd.get(k)) for k in ("starts", "ends")}
     except ValueError as exc:
@@ -151,9 +151,10 @@ def read_pack(pack_dir: Path) -> Pack:
     world = World(**days, seed_id=seed, name=text(wd.get("name")).strip()[:120] or seed,
                   description=text(wd.get("description")).strip(),
                   rules=_rules(wd.get("rules")),
+                  writing_style=text(wd.get("writing_style")),
                   narrator_guidance=guidance, relationship_mode=wd.get("relationship_mode") or "qualitative",
                   extra={k: v for k, v in wd.items() if k not in known})
-    pack = Pack(world=world)
+    pack = Pack(world=layers.unread(world))
     if isinstance(wd.get("cast"), list):
         pack.world_cast = _ids(wd["cast"])
 
@@ -243,13 +244,14 @@ def read_pack(pack_dir: Path) -> Pack:
                           opening=[OpeningLine(**o) for o in opening or [] if isinstance(o, dict)],
                           starts_on=d.get("starts_on") or "", rules=_rules(d.get("rules")),
                           narrator_guidance=text(d.get("narrator_guidance")).strip(),
+                          writing_style=text(d.get("writing_style")),
                           leaves_out=_ids(d.get("leaves_out")))
             sc.timeline = _timeline(pack, d.get("timeline"), f"scenarios/{p.name}")
         except (ValueError, ValidationError) as exc:
             pack.skipped.append(f"scenarios/{p.name}: {exc}")
             continue
         state = d.get("initial_state") if isinstance(d.get("initial_state"), dict) else {}
-        pack.scenarios[sid] = sc
+        pack.scenarios[sid] = layers.unread(sc)
         pack.scenario_refs[sid] = {"world_id": clean_id(d.get("world_id") or state.get("world_id") or seed),
                                    "cast": d.get("cast") or d.get("initial_cast") or [],
                                    "members": d.get("members") or [],

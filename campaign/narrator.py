@@ -28,7 +28,7 @@ from typing import Dict, List, Optional
 
 from muninn import context
 
-from campaign import calendar, guard, recall, scene_habits, scene_limits
+from campaign import calendar, guard, layers, recall, scene_habits, scene_limits
 from campaign import cast as cast_mod
 from campaign import knowledge, memory
 from campaign import timeline as timeline_mod
@@ -175,6 +175,11 @@ CAMPAIGN_RULES = (
     "or an AI."
 )
 
+# How a story's writing style (layers.style) is put to a writer. Measured: a style makes models drop the tags.
+STYLE_RULE = ("Your prose style, in every paragraph: {style} This is only about how your sentences read. Every other "
+              "rule here still holds, and every paragraph in which a character speaks still starts with their name "
+              "in square brackets.")
+
 # The same rules for a campaign with several player characters (#6, SEVERAL_PLAYERS_PLAN.md S-3): {users} is
 # "Ana, Bo and Cy", {any} "Ana, Bo or Cy". A one-player campaign's prompt is CAMPAIGN_RULES, unchanged (D-17).
 SEVERAL_RULES = (
@@ -213,6 +218,16 @@ SEVERAL_RULES = (
 )
 
 _HEADING = re.compile(r"^\s*={3,}", re.M)
+
+
+def _styled(rules: str, world: World) -> str:
+    """The rules with the world's writing style just before the last one, which says how long and in what person
+    (WRITING_STYLE_PLAN.md). Without a style they are unchanged, to the letter."""
+    style = layers.style(world)
+    if not style:
+        return rules
+    head, _, last = rules.rpartition("\n- ")
+    return f"{head}\n- {STYLE_RULE.replace('{style}', style.replace('===', '= ='))}\n- {last}"
 
 
 def _data(text: str) -> str:
@@ -838,9 +853,9 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
     lore_by_id = {e.id: e for e in all_lore(scene)}
     budget = context_tokens - context.reply_reserve(reply_tokens)
 
-    rules = Layer("rules", head=(CAMPAIGN_RULES.replace("{user}", user) if not several(scene) else
-                                 SEVERAL_RULES.replace("{users}", user).replace(
-                                     "{any}", _joined([pc.name or "User" for pc in pcs(scene)], "or"))))
+    rules = Layer("rules", head=_styled(CAMPAIGN_RULES.replace("{user}", user) if not several(scene) else
+                                        SEVERAL_RULES.replace("{users}", user).replace(
+                                            "{any}", _joined([pc.name or "User" for pc in pcs(scene)], "or")), world))
 
     w = []
     if world.rules:
@@ -1655,6 +1670,7 @@ def compile_core(scene: CampaignScene, member: CastMember, context_tokens: int,
                       .replace("{users}", user).replace("{user}", _joined([pc.name or "User" for pc in pcs(scene)], "or")))
     else:
         rules = Layer("rules", head=CORE_RULES.replace("{name}", name).replace("{user}", user))
+    rules.head = _styled(rules.head, scene.world)
     view = in_view(scene)
     shown = set(view)
     moving: Optional[List[str]] = [] if order == "stable_first" else None

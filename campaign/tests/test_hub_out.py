@@ -218,7 +218,8 @@ class HubOut(ApiBase):
         from campaign.models import LoreEntry, TimelineEvent, World
         self.assertEqual(set(World.model_fields), {
             "name", "description", "rules", "narrator_guidance", "relationship_mode", "lore", "starts", "ends", "timeline",
-            "kind", "schema_version", "id", "project_id", "seed_id", "builds_on", "cast", "extra", "created_at", "updated_at"})
+            "writing_style",
+            "writing_style_off", "kind", "schema_version", "id", "project_id", "seed_id", "builds_on", "cast", "extra", "created_at", "updated_at"})
         self.assertEqual(set(Template.model_fields), {
             "name", "pronouns", "description", "personality", "speech_style", "example_dialogue", "goals", "secret_ids",
             "groups", "aliases", "role", "agency", "relationships", "people", "lore", "first_line", "image",

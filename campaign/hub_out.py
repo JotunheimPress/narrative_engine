@@ -141,6 +141,8 @@ def _world(out: _Out, w: World) -> Tuple[str, Dict[str, Any], Tuple[Person, ...]
     content: Dict[str, Any] = {"name": w.name, "description": w.description, "rules": w.rules,
                                "narrator_guidance": w.narrator_guidance, "relationship_mode": w.relationship_mode,
                                "lore": out.lore(w.lore, "lore", holders)}
+    if w.writing_style:
+        content["writing_style"] = w.writing_style       # whoever adds it reads it before it is used (layers.unread)
     if kind == "era":
         content.update(starts=w.starts, ends=w.ends, timeline=[
             {**e.model_dump(), "access": out.people(e.access, f"timeline, {e.name or e.on}")} for e in w.timeline])
