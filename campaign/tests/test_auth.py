@@ -123,7 +123,7 @@ class Walk(unittest.TestCase):
         self.assertEqual({access.RULES[op] for op in access.PLAYER}, {"player"})
         for op in ("list_campaign_members", "set_campaign_member", "remove_campaign_member", "change_scene",
                    "change_cast", "preview_turn", "list_checkpoints", "rollback_campaign", "branch_campaign",
-                   "export_campaign", "delete_campaign", "get_campaign"):
+                   "export_campaign", "delete_campaign", "get_campaign", "offer_moves"):
             self.assertEqual(access.RULES[op], "gm", op)
 
     def test_the_caller_is_kept_for_the_request(self):
@@ -210,7 +210,7 @@ class Members(unittest.TestCase):
 
     def test_the_table_for_a_campaigns_routes(self):
         gm_only = [("GET", ""), ("GET", "/members"), ("GET", "/checkpoints"), ("GET", "/debug"),
-                   ("GET", "/export"), ("POST", "/scene")]
+                   ("GET", "/export"), ("POST", "/scene"), ("POST", "/moves")]
         for method, path in gm_only:
             for who, status in (("gm", None), ("ana", 404), ("owner", 404), ("editor", 404), ("viewer", 404)):
                 with self.subTest(route=path, who=who):

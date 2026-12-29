@@ -48,7 +48,7 @@ from campaign import layers, narrator, service
 from campaign.jobs import MemoryJobs
 from campaign.adventure import KEY as PACK_TAG
 from campaign.hub_out import KEY as HUB_TAG
-from campaign.models import (AssistRequest, WriteRequest, BranchRequest, CampaignCreate, CampaignPlayerAdd, MemberPut, CastChange, CheckpointRequest, DraftApproval, DriftRequest, EventMarkRequest, GmNarration, HubAddRequest, HubItemRequest, HubMark, HubUpdateRequest, MoveRequest, PlayerCharacter,
+from campaign.models import (AssistRequest, WriteRequest, BranchRequest, CampaignCreate, CampaignPlayerAdd, MemberPut, CastChange, CheckpointRequest, DraftApproval, DriftRequest, EventMarkRequest, GmNarration, HubAddRequest, HubItemRequest, HubMark, HubUpdateRequest, MoveRequest, MovesRequest, PlayerCharacter,
                              PackRequest, RebuildRequest, RollbackRequest, CampaignOptionsRequest, Scenario, SummaryRestoreRequest, SceneChange, Template, TurnAction, TurnRequest, World)
 from campaign.ports import (DRAFT_OPEN, CampaignError, Model, NoPlayer, NotFound, Refused, RevisionClash, StoreUnavailable,
                             SummaryMoved, Tenant)
@@ -620,6 +620,17 @@ def build_router(deps: CampaignDeps) -> APIRouter:
                                    player_id=auth.own_player(player_id))
 
     # --- drafts (#34) ----------------------------------------------------------------
+    @r.post("/campaigns/{campaign_id}/moves", operation_id="offer_moves")
+    async def offer_moves(project_id: str, campaign_id: str, body: MovesRequest):
+        """Three one-line things that could happen next, for the GM only: `{moves: [{id, text, refused, doubt}],
+        checked, revision}`. A `refused` one can't be used and says why. The picked one's text is the `direction` of
+        a draft turn. Nothing is stored; refused while a turn is being written or a draft is open."""
+        t = deps.tenant(project_id)
+        if deps.before_turn is not None:
+            await deps.before_turn()
+        return await service.offer_moves(t, deps.model(), campaign_id, body.input, body.direction,
+                                         await context_for(deps, project_id), jobs=deps.jobs)
+
     @r.get("/campaigns/{campaign_id}/drafts", operation_id="list_drafts")
     async def list_drafts(project_id: str, campaign_id: str):
         """The campaign's open draft, if any (there is at most one)."""

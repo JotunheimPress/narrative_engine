@@ -35,7 +35,7 @@ None.
 
 ## Steps
 
-### [ ] S-1: The engine offers three moves, and rules refuse the bad ones
+### [x] S-1: The engine offers three moves, and rules refuse the bad ones
 - Files: new `campaign/moves.py`, `campaign/service.py`, `campaign/models.py`, `campaign/api.py`, `campaign/access.py`
   (GM only), `openapi/v1.json`, new `campaign/tests/test_moves.py`
 - Interfaces: `POST …/campaigns/{id}/moves` `{input, direction}` (operation `offer_moves`) →
@@ -49,6 +49,8 @@ None.
   revision made, a player's token refused, a model that answers with prose or nothing.
 - Needs: nothing
 - Ticket: #83
+- Done 2026-12-29: `test_moves` → 12 passed, also with `NE_REQUIRE_CALLER=1`; the whole suite → 2337 ran, one stale route count
+  put right and run again; 9 deliberate breakages, all caught. Not tried with the model: that is S-3.
 
 ### [ ] S-2: Fortuna marks doubtful moves, and the choice is kept
 - Files: `campaign/moves.py`, `campaign/service.py`, `campaign/models.py`, `openapi/v1.json`, `campaign/tests/test_moves.py`
@@ -100,3 +102,9 @@ None.
 - Several players' actions in one turn (`actions`): one action, as MythWarden sends today.
 
 ## Decided while building
+
+- **D-7: A move that crosses the line about minors isn't shown at all,** not shown as refused: nobody needs to read it.
+  Cost if wrong: the GM sees two moves and not why. (Claude, S-1)
+- **D-8: When the storyteller wants something to happen this turn, the question says so.** A picked move is a direction,
+  and a turn with one leaves the storyteller's push out, so the moves carry it instead. (Claude, S-1)
+- **D-9: No usable line is asked for once more,** then it is an error. (Claude, S-1)

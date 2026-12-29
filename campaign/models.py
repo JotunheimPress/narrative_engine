@@ -1106,6 +1106,13 @@ class AssistRequest(BaseModel):
     player_id: str = ""                  # whose help, with several players (#6, D-12)
 
 
+class MovesRequest(BaseModel):
+    """What could happen next, for the GM (GM_MOVES_PLAN.md): after the player's `input`, or on its own, and
+    with the GM's `direction`, as on a turn. Nothing is stored."""
+    input: str = ""
+    direction: str = ""
+
+
 class DraftSegment(BaseModel):
     speaker: str = ""
     member_id: str = ""

@@ -1406,6 +1406,23 @@
         "title": "MovedTemplate",
         "type": "object"
       },
+      "MovesRequest": {
+        "description": "What could happen next, for the GM (GM_MOVES_PLAN.md): after the player's `input`, or on its own, and\nwith the GM's `direction`, as on a turn. Nothing is stored.",
+        "properties": {
+          "direction": {
+            "default": "",
+            "title": "Direction",
+            "type": "string"
+          },
+          "input": {
+            "default": "",
+            "title": "Input",
+            "type": "string"
+          }
+        },
+        "title": "MovesRequest",
+        "type": "object"
+      },
       "OpeningLine": {
         "description": "One line of a scenario's opening scene.\n\nnarrator   a narration\nchar       a character speaks (written as narration with its tag)\nnote_user  a note only the player sees\nnote_ai    setup only the narrator sees",
         "properties": {
@@ -4132,6 +4149,66 @@
           }
         },
         "summary": "Move Campaign",
+        "tags": [
+          "campaigns"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/campaigns/{campaign_id}/moves": {
+      "post": {
+        "description": "Three one-line things that could happen next, for the GM only: `{moves: [{id, text, refused, doubt}],\nchecked, revision}`. A `refused` one can't be used and says why. The picked one's text is the `direction` of\na draft turn. Nothing is stored; refused while a turn is being written or a draft is open.",
+        "operationId": "offer_moves",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "campaign_id",
+            "required": true,
+            "schema": {
+              "title": "Campaign Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MovesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Offer Moves",
         "tags": [
           "campaigns"
         ]

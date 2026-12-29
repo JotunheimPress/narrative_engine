@@ -22,6 +22,7 @@ from campaign import assist as assist_mod
 from campaign import cast as cast_mod
 from campaign import calendar, guard, knowledge, layers, minors, narrator
 from campaign import memory as memory_mod
+from campaign import moves as moves_mod
 from campaign import recall as recall_mod
 from campaign import scene_habits, scene_limits
 from campaign import state as state_mod
@@ -1798,6 +1799,40 @@ async def assist(tenant: Tenant, model: Model, campaign_id: str, kind: str, inpu
     answer = await _chat(model, _with_rule(assist_mod.suggest_messages(context, p.player), young), 160)
     return {"kind": kind, "suggestions": [s for s in assist_mod.parse_suggestions(answer)
                                           if not (young and minors.crosses(s))]}
+
+
+NO_MOVES = "the model offered nothing usable: try again"
+
+
+async def offer_moves(tenant: Tenant, model: Model, campaign_id: str, input_text: str = "", direction: str = "",
+                      context_tokens: int = 8192, jobs=None) -> dict:
+    """Three things that could happen after the player's action, for the GM to pick one as a draft's `direction`
+    (GM_MOVES_PLAN.md). Read from the campaign as the last turn left it; nothing is stored."""
+    await settle(tenant, campaign_id)
+    p = load(tenant, campaign_id)
+    if writing(tenant, campaign_id):
+        raise Refused(ASSIST_BUSY)
+    if open_draft(tenant, campaign_id) is not None:
+        raise Refused(DRAFT_OPEN)
+    scene = scene_for(p, tenant, input_text, direction)
+    _young(p, f"{scene.player_input}\n{scene.direction}")
+    if jobs is not None:
+        await jobs.step_aside()
+    scene.recalled = await asyncio.to_thread(recall_mod.search, tenant.campaigns, campaign_id, p.state, scene.events,
+                                             None, scene.player_input, scene.direction)
+    messages = moves_mod.messages(_compile(scene, None, context_tokens), scene)
+    for _ in range(2):                             # one retry when no line of it is a move
+        try:
+            answer = await _chat(model, messages, moves_mod.MOVE_TOKENS)
+        except Refused:
+            raise
+        except Exception as exc:
+            log.warning("campaign %s: no moves: %s", campaign_id, exc)
+            raise Refused("the model couldn't be asked: try again") from exc
+        found = moves_mod.offer(answer, scene)
+        if found:
+            return {"moves": found, "checked": False, "revision": p.state.state_revision}
+    raise Refused(NO_MOVES)
 
 
 def assist_parts(tenant: Tenant, campaign_id: str, kind: str = "write", player_id: str = "") -> Parts:
