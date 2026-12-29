@@ -147,6 +147,14 @@ None.
   and to the end for both, and how often the check was wrong either way. If it misses, stop and report.
 - Needs: S-1 to S-5
 - Ticket: #73
+- Run 2026-12-29, **missed, so not ticked**: 40 replies each. Given away in front of the father: new 9 of 40 (1 states it, 8
+  hint), old 9 of 40. The cover contradicted: new 2, old 0. Median first words 30 s against 4 s, end 58 s against 25 s.
+  All 9 came from the daughter's writer, who knows the secret (in 2 it wrote the father's lines for him); the father's own
+  writer, who isn't shown it, gave away nothing. The check passed all 9 as "NONE", one of them a plain statement. It
+  stepped in on 16 of 40, by the marker's reading about 6 of them for nothing. 77 replies were marked blind; the last 3
+  (old) were not. Waits for Q-S6.
+- **Q-S6 (the owner's):** should those who know the secret also be written without it on a guarded turn, from the cover alone as
+  if it were true? It changes D-4 to D-7's design, so nothing is built until the owner agrees.
 
 ### [ ] S-7: Live, and the player's campaign put right (changes a running service and data: ask first)
 - What: tag a rollback image, back up the database, rebuild. Then, with the owner's yes: record the secret and its cover
