@@ -9,8 +9,9 @@ from __future__ import annotations
 import asyncio
 from typing import AsyncIterator, Callable, List, Optional
 
-from muninn import episodic
+from muninn import context, episodic
 
+from campaign import narrator
 from campaign.guard import remove_sentences
 from campaign.models import OpeningLine, PlayerCharacter, Template
 from campaign.narrator import clean_piece, split_ooc
@@ -391,6 +392,8 @@ def swipe(t: Tenant, chat_id: str, index: int) -> Chat:
 def set_options(t: Tenant, chat_id: str, patch: ChatOptionsPatch) -> Chat:
     if patch.style is not None and patch.style not in prompt.STYLES:
         raise Refused(f"style must be one of {', '.join(prompt.STYLES)}")
+    if patch.reply_length is not None and patch.reply_length not in prompt.REPLY_LENGTHS:
+        raise Refused(f"reply_length must be empty or one of {', '.join(k for k in prompt.REPLY_LENGTHS if k)}")
 
     def fn(c: Chat):
         c.options = c.options.model_copy(update=patch.model_dump(exclude_none=True))
@@ -504,10 +507,33 @@ def remembered(pairing: Optional[Pairing], char: str, user: str, hits: List[dict
     return "\n\n".join(p for p in (longterm, note) if p)
 
 
+CAP_SHARE = 0.7             # a reply this near its token cap may have been cut off by it (tokens are estimated)
+
+
+def clean_reply(raw: str, char: str, max_tokens: int) -> str:
+    """The reply without what isn't the character's: another turn the model went on to write, and a leading
+    "Mira:". One the token cap cut off ends at its last whole sentence; a shorter one is left as it ends,
+    since a chat line may well end in "~" or an emoji."""
+    text = clean_piece(narrator.cut_next_turn(raw), list(dict.fromkeys([char, *char.split()[:1]])))
+    if context.message_tokens({"content": text}) >= CAP_SHARE * max_tokens:
+        # Closed even when it ends in "...": the cap can fall there with a quote still open.
+        text = narrator._close(narrator.drop_unfinished(text))
+    return text
+
+
+def earlier_lines(chat: Chat) -> List[str]:
+    """The turns the prompt shows, but for the message being answered (quoting it back isn't copying)."""
+    turns = [m for m in chat.messages[chat.memory.last_summarized_index:] if m.role != "system"]
+    if turns and turns[-1].role == "user":
+        turns = turns[:-1]
+    return [prompt.shown(m) for m in turns]
+
+
 async def turn(t: Tenant, model: Model, chat_id: str, req: ChatTurn, context_tokens: int,
                jobs=None, note: str = "") -> AsyncIterator[dict]:
     """One reply, streamed as {"token"} items, then {"done"} or {"error"}. `req` comes from `prepare`;
-    `note` is the (( note )) it took off, echoed in `done`. Nothing is saved until the reply is whole, so
+    `note` is the (( note )) it took off, echoed in `done`. {"retry"} means the text so far is dropped and the
+    reply starts again. Nothing is saved until the reply is whole, so
     a client that leaves mid-stream cancels the turn unsaved. Once the reply is whole, mood, the relationship
     and its moments move, never on Another take (S-6); recall and long-term memory are S-9 and S-10's."""
     chat = load(t, chat_id)
@@ -565,23 +591,49 @@ async def turn(t: Tenant, model: Model, chat_id: str, req: ChatTurn, context_tok
     if cut:
         print(f"[context] system block of chat {chat.id[:8]} too big for {context_tokens} tokens; left out: "
               f"{', '.join(cut)}", flush=True)
-    params = prompt.kobold_params(chat, card)
+    params = prompt.kobold_params(chat, card, messages, [player.name, card.name, *(p["name"] for p in card.people)])
     # Stop if the model starts writing the player's turn.
     params["stop"] = list(params.get("stop") or []) + [f"\n{player.name}:", f"\n{player.name} —"]
 
-    acc = ""
-    try:
-        async for tok in model.chat_generate_stream(messages, params):
-            acc += tok
-            yield {"token": tok}
-    except Exception as exc:  # noqa: BLE001 — the backend's failure goes to the client
-        yield {"error": str(exc)}
-        return
-
-    reply = acc.strip()
-    if not reply:
-        yield {"error": "the model wrote nothing; try again"}
-        return
+    # A reply that comes up empty or plays an earlier one again is written once more, as a campaign's turn is
+    # (campaign.service.generate; D-31). A copied line or two is only cut.
+    earlier = earlier_lines(chat)
+    prompted, retried, copied_before = messages, False, False
+    while True:
+        acc = ""
+        try:
+            async for tok in model.chat_generate_stream(prompted, params):
+                acc += tok
+                yield {"token": tok}
+        except Exception as exc:  # noqa: BLE001 — the backend's failure goes to the client
+            yield {"error": str(exc)}
+            return
+        reply = clean_reply(acc, card.name, params["max_tokens"])
+        if not reply:
+            if retried:
+                yield {"error": "the model wrote nothing; try again"}
+                return
+            retried = True
+            print(f"[chat] the reply in chat {chat.id[:8]} came up empty, writing it once more", flush=True)
+            yield {"retry": {"empty": True}}
+            continue
+        run = narrator.copied_run(reply, earlier)
+        if not run:
+            break
+        # With a speaker on the segment, cut_copies never reads the campaign's state.
+        copies = narrator.cut_copies([{"speaker": card.name, "text": reply}], earlier, None)
+        rest = copies.segments[0]["text"].strip() if copies.segments else ""
+        if rest and not copies.replay:
+            reply = rest
+            break
+        if copied_before:                   # the second take copies too: keep it, don't loop
+            if rest and len(rest.split()) * 2 >= len(reply.split()):
+                reply = rest
+            break
+        retried = copied_before = True
+        print(f"[chat] the reply in chat {chat.id[:8]} copies an earlier one, writing it once more", flush=True)
+        yield {"retry": {"copied": run}}
+        prompted = narrator.retry_note(messages, run, player.name)
     # Guard the player's character: the option read fresh, so a box ticked mid-reply counts.
     tidied = False
     live = t.chats.load(chat.id)
@@ -632,8 +684,10 @@ async def turn(t: Tenant, model: Model, chat_id: str, req: ChatTurn, context_tok
             "relationship": bond.summary(rel, intimacy), "revision": saved.revision}
     if toasts:
         done["milestones"] = toasts
-    if tidied:                              # the client swaps the streamed text for what was saved
-        done["content"], done["tidied"] = reply, True
+    if reply != acc.strip():                # the client swaps the streamed text for what was saved
+        done["content"] = reply
+    if tidied:
+        done["tidied"] = True
     if note:
         done["note"] = note
     yield done
@@ -693,7 +747,7 @@ async def narrate(t: Tenant, model: Model, chat_id: str, req: SceneRequest, jobs
     except Exception as exc:  # noqa: BLE001
         yield {"error": str(exc)}
         return
-    text = prompt.trim_narration(clean_piece(acc[0], NARRATOR_NAMES), card.name, player.name)
+    text = prompt.trim_narration(clean_piece(narrator.cut_next_turn(acc[0]), NARRATOR_NAMES), card.name, player.name)
     live = t.chats.load(chat.id)
     if live is not None and not live.options.allow_side_characters:
         text = prompt.strip_dialogue(text)
@@ -732,7 +786,7 @@ async def draft(t: Tenant, model: Model, chat_id: str, req: SceneRequest, jobs=N
     except Exception as exc:  # noqa: BLE001
         yield {"error": str(exc)}
         return
-    yield {"text": clean_piece(acc[0], [player.name])}
+    yield {"text": clean_piece(narrator.cut_next_turn(acc[0]), [player.name])}
 
 
 async def suggest(t: Tenant, model: Model, chat_id: str, jobs=None) -> dict:

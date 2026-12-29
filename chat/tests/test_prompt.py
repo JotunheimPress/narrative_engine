@@ -9,6 +9,7 @@ from muninn import context
 
 from campaign.models import LoreEntry, Person, PlayerCharacter, PlayerControl, Scenario, Template
 from chat import prompt as pb
+from chat.tests import told
 from chat.models import Chat, ChatMessage, ChatOptions, GenerationConfig
 
 
@@ -42,7 +43,7 @@ def tokens(msgs) -> int:
 
 
 class Layers(unittest.TestCase):
-    def test_the_twelve_layers_come_in_companions_order(self):
+    def test_the_twelve_layers_come_in_order_the_per_turn_ones_last(self):
         t = tpl(description="DESC", personality="PERS", example_dialogue="EX",
                 card={"scenario": "PREMISE"},
                 people=[Person(name="Ron Weasley", relation="friend")],
@@ -51,25 +52,26 @@ class Layers(unittest.TestCase):
         s = chat("Hello.", "hi")
         s.memory.pinned, s.memory.summary = ["PIN"], "SUMMARY"
         p = PlayerCharacter(name="Eli", title="Pilot", control=PlayerControl(actions=True))
-        system = build(view(t), p, s, relationship_note="REL", longterm_note="LONG")[0]["content"]
-        marks = ["You are Mira", "About Eli: Pilot", "Eli's player allows this", "REL", "BEFORE", "DESC",
-                 "Mira's personality: PERS", "Opening premise", "People in Mira's life", "AFTER",
-                 "Example dialogue:\nEX", "Important facts:\n- PIN", "LONG", "Story so far"]
+        system = told(build(view(t), p, s, relationship_note="REL", longterm_note="LONG"))
+        marks = ["You are Mira", "About Eli: Pilot", "Eli's player allows this", "DESC",
+                 "Mira's personality: PERS", "Opening premise", "People in Mira's life",
+                 "Example dialogue:\nEX", "Important facts:\n- PIN", "Story so far",
+                 pb.PER_TURN_HEAD, "REL", "BEFORE", "AFTER", "LONG"]
         at = [system.index(m) for m in marks]
         self.assertEqual(at, sorted(at))
         self.assertEqual(len(pb.LAYERS), 12)
 
     def test_a_cards_own_system_prompt_replaces_the_default_and_story_style_has_its_own(self):
         own = view(tpl(card={"system_prompt": "Be {{char}} for {{user}}."}))
-        self.assertTrue(build(own)[0]["content"].startswith("Be Mira for Eli."))
-        self.assertTrue(build(s=chat("Hello.", "Hi.", style="story"))[0]["content"].startswith(
+        self.assertTrue(told(build(own)).startswith("Be Mira for Eli."))
+        self.assertTrue(told(build(s=chat("Hello.", "Hi.", style="story"))).startswith(
             "You are the author of an immersive"))
 
     def test_a_card_imported_before_d28_reads_with_the_defaults(self):
         c = pb.card_view(Template(name="Old"))
         self.assertEqual((c.system_prompt, c.writing, c.scenario), ("", {"reply_length": "", "start_style": "chat"}, ""))
         self.assertEqual(pb.kobold_params(chat("a", "b"), c)["max_tokens"], 220)
-        self.assertTrue(build(c)[0]["content"].startswith("You are Old in an immersive"))
+        self.assertTrue(told(build(c)).startswith("You are Old in an immersive"))
 
     def test_history_skips_system_notes_labels_narration_and_shows_the_chosen_take(self):
         s = chat(("char", "Hello."), ("system", "NOTE ONLY YOU SEE"), ("narrator", "Rain starts."), ("user", "Hi."))
@@ -91,7 +93,83 @@ class Layers(unittest.TestCase):
         msgs = build(view(tpl(card={"post_history_instructions": "UJB for {{user}}"})), boundary_note="BOUNDARY")
         self.assertEqual(msgs[-2], {"role": "system", "content": "UJB for Eli"})
         self.assertIn("BOUNDARY", msgs[-1]["content"])
-        self.assertTrue(msgs[-1]["content"].endswith("Write Mira's next beat only."))
+        self.assertTrue(msgs[-1]["content"].endswith("Write Mira's next reply only: about 120 words."))
+
+
+class PromptOrder(unittest.TestCase):
+    """D-31: what changes every turn comes after the history, so KoboldCPP can reuse all before it."""
+
+    def test_two_turns_share_everything_up_to_the_newest_message(self):
+        lore = [LoreEntry(keys=["dock"], content="LORE")]
+        one = build(view(tpl(lore=lore)), s=chat("Hello.", "Hi.", "Tea?", "To the dock."), relationship_note="REL 1",
+                    longterm_note="LONG 1")
+        two = build(view(tpl(lore=lore)), s=chat("Hello.", "Hi.", "Tea?", "To the dock.", "Gladly.", "Let us go."),
+                    relationship_note="REL 2", longterm_note="LONG 2")
+        self.assertEqual(one[:4], two[:4])                        # the system message, Hello, Hi, Tea?
+        self.assertEqual([m["role"] for m in one[4:]], ["system", "user", "system"])
+        for x in ("REL 1", "LORE", "LONG 1"):
+            self.assertIn(x, one[4]["content"])
+            self.assertNotIn(x, one[0]["content"])
+        self.assertEqual(one[5]["content"], "To the dock.")
+
+    def test_with_no_message_to_answer_the_background_follows_the_history(self):
+        msgs = build(s=chat("Hello.", "Hi.", "Tea?"), relationship_note="REL")
+        self.assertEqual([m["role"] for m in msgs], ["system", "assistant", "user", "assistant", "system", "system"])
+        self.assertIn("REL", msgs[4]["content"])
+
+    def test_with_nothing_per_turn_there_is_no_message_for_it(self):
+        self.assertNotIn(pb.PER_TURN_HEAD, str(build()))
+
+
+class ChatLength(unittest.TestCase):
+    """D-31: a chat's own reply length, over its card's."""
+
+    def test_the_chats_length_wins_over_the_cards_and_empty_keeps_it(self):
+        c = view(tpl(length="passage"))
+        for picked, tokens_, words in (("short", 110, "about 60 words"), ("", 600, "about 400 words")):
+            s = chat("Hello.", "Hi.", reply_length=picked)
+            self.assertEqual(pb.kobold_params(s, c)["max_tokens"], tokens_)
+            self.assertIn(words, build(c, s=s)[-1]["content"])
+
+    def test_with_no_length_set_a_chat_reply_is_asked_for_120_words_and_a_passage_isnt(self):
+        self.assertTrue(build()[-1]["content"].endswith("Write Mira's next reply only: about 120 words."))
+        self.assertIn("[Length] Keep Mira's reply to about 120 words.", build()[-1]["content"])
+        self.assertEqual(pb.kobold_params(chat("Hello.", "Hi."), view())["max_tokens"], 220)
+        self.assertNotIn("120 words", build(s=chat("Hello.", "Hi.", style="story"))[-1]["content"])
+
+    def test_it_never_caps_a_narration_or_a_draft(self):
+        self.assertEqual(pb.scene_params(chat("Hello.", reply_length="short"), 200, [])["max_tokens"], 200)
+
+
+class OpeningNote(unittest.TestCase):
+    """D-31: with names out of the penalties' reach, the prompt keeps replies from all opening on one."""
+
+    def note(self, *replies, char="Mira Vane"):
+        return pb.opening_note(list(replies), char)
+
+    def test_a_name_in_either_of_the_last_two_replies_asks_for_another_opening(self):
+        for r in ('*Mira\'s eyes narrow.* "No."', "Mira nods.", "**Vane turns.**"):
+            self.assertIn("began with Mira Vane's name", self.note(r))
+            self.assertIn("began with Mira Vane's name", self.note(r, '"Go on."'))
+            self.assertEqual(self.note(r, '"Go on."', "The door creaks."), "")
+
+    def test_the_same_word_twice_does_too_and_speech_never_does(self):
+        self.assertIn('the word "She"', self.note("*She nods.*", "She turns."))
+        self.assertEqual(self.note("She nods."), "")
+        self.assertEqual(self.note("She nods.", "He turns."), "")
+        self.assertEqual(self.note('"Mira," he says.', '"Mira!"'), "")
+        self.assertEqual(self.note(), "")
+
+    def test_the_article_of_a_title_is_not_a_name(self):
+        self.assertEqual(self.note("The door creaks.", char="The Captain"), "")
+        self.assertIn("name", self.note("Captain or not, she waits.", char="The Captain"))
+
+    def test_it_sits_before_the_closing_line_and_reads_the_take_on_screen(self):
+        s = chat("Mira nods.", "Hi.")
+        tail = build(s=s)[-1]["content"]
+        self.assertLess(tail.index("[Opening]"), tail.index("[Now]"))
+        s.messages[0].swipes, s.messages[0].swipe_index = ["Mira nods.", '"Well?"'], 1
+        self.assertNotIn("[Opening]", build(s=s)[-1]["content"])
 
 
 class TrailingNote(unittest.TestCase):
@@ -126,7 +204,7 @@ class TrailingNote(unittest.TestCase):
         narr = build(s=chat(("char", "Hello."), ("user", "Hi."), ("narrator", "The door bangs open.")))[-1]["content"]
         self.assertIn('Something just happened in the scene (narration, not Eli\'s words): "The door bangs open."', narr)
         cont = build(s=chat(("char", "Hello."), ("user", "Hi."), ("char", "Well?")))[-1]["content"]
-        self.assertIn("Eli has not spoken yet — Mira carries the scene on. Take it one beat further", cont)
+        self.assertIn("Eli has not spoken yet — Mira carries the scene on. Take it further", cont)
         sized = build(view(tpl(length="short")), s=chat(("char", "Hello."), ("user", "Hi."), ("char", "Well?")))
         self.assertIn("Take it further", sized[-1]["content"])
 
@@ -135,13 +213,23 @@ class Repetition(unittest.TestCase):
     """companion tests/test_repetition_guards.py."""
 
     def test_dry_is_on_by_default_and_reaches_the_backend(self):
-        params = pb.kobold_params(Chat())
+        params = pb.kobold_params(Chat(), names=["Eli Vane"])
         self.assertEqual((params["dry_multiplier"], params["dry_allowed_length"], params["rep_pen"],
-                          params["dry_penalty_last_n"], params["stop"]), (0.8, 2, 1.1, 0, None))
-        old = Chat.model_validate({"generation": {"max_tokens": 220}})
-        self.assertEqual(pb.kobold_params(old)["dry_multiplier"], 0.8)
+                          params["dry_penalty_last_n"], params["stop"]), (0.8, 3, 1.0, 2048, None))
+        self.assertEqual(params["dry_sequence_breakers"][-2:], ["Eli", "Vane"])
+        # A chat saved with companion's penalties plays with the campaign's (D-31).
+        old = pb.kobold_params(Chat.model_validate({"generation": {"max_tokens": 220, "rep_pen": 1.1,
+                                                                   "dry_allowed_length": 2, "dry_penalty_last_n": 0}}))
+        self.assertEqual((old["dry_multiplier"], old["rep_pen"], old["dry_allowed_length"], old["dry_penalty_last_n"]),
+                         (0.8, 1.0, 3, 2048))
         off = Chat(generation=GenerationConfig(dry_multiplier=0.0))
         self.assertEqual(pb.kobold_params(off)["dry_multiplier"], 0.0)
+
+    def test_dry_reaches_past_what_follows_the_newest_reply(self):
+        msgs = build(s=chat("Hello.", "Hi.", "Tea?", "Yes."), longterm_note="LONG " * 400)
+        after = [m for m in msgs[msgs.index({"role": "assistant", "content": "Tea?"}) + 1:]]
+        self.assertGreater(tokens(after), 300)
+        self.assertEqual(pb.kobold_params(Chat(), messages=msgs)["dry_penalty_last_n"], 2048 + tokens(after))
 
     def test_another_take_quotes_the_take_it_replaces_and_focus_stays_last(self):
         s = chat("Hello.", "Tea?")
@@ -150,7 +238,7 @@ class Repetition(unittest.TestCase):
         self.assertNotIn("another take", first)
         self.assertIn("another take", retake)
         self.assertIn("Mira laughs and pours the tea.", retake)
-        self.assertTrue(retake.endswith(pb.focus_note("Tea?", "Mira", "Eli")))
+        self.assertTrue(retake.endswith(pb.focus_note("Tea?", "Mira", "Eli", sized=pb.CHAT_WORDS)))
 
     def test_retake_note_quotes_at_most_two_trimmed_takes(self):
         note = pb.retake_note(["a " * 400, "second", "third"], "Iris", "Eli")
@@ -189,11 +277,6 @@ class Lengths(unittest.TestCase):
         big = Chat(options=ChatOptions(style="story"), generation=GenerationConfig(max_tokens=900))
         self.assertEqual(pb.reply_max_tokens(big, view()), 900)
 
-    def test_no_length_keeps_the_old_prompt(self):
-        tail = build()[-1]["content"]
-        self.assertNotIn("[Length]", tail)
-        self.assertTrue(tail.endswith("Write Mira's next beat only."))
-
     def test_a_length_in_chat_style(self):
         tail = build(view(tpl(length="paragraph")))[-1]["content"]
         self.assertIn("[Length] Keep Mira's reply to about 120 words.", tail)
@@ -205,7 +288,7 @@ class Player(unittest.TestCase):
 
     def test_pronouns_and_appearance_reach_her_prompt_once(self):
         p = PlayerCharacter(name="Eli", pronouns="they/them", title="Pilot", appearance="tall, rain-soaked greatcoat.")
-        system = build(p=p)[0]["content"]
+        system = told(build(p=p))
         self.assertEqual(system.count("About Eli (pronouns: they/them): Pilot. Appearance: tall, rain-soaked greatcoat"), 1)
 
     def test_secrets_never_reach_her_prompt(self):
@@ -215,7 +298,7 @@ class Player(unittest.TestCase):
 
     def test_macros_use_the_names(self):
         t = tpl(description="{{char}} owes {{USER}} money.")
-        self.assertIn("Mira owes Eli money.", build(view(t))[0]["content"])
+        self.assertIn("Mira owes Eli money.", told(build(view(t))))
 
 
 class People(unittest.TestCase):
@@ -235,19 +318,19 @@ class People(unittest.TestCase):
     def test_the_roster_is_in_her_prompt(self):
         roster = ("People in Hermione's life (they can appear in the story; play them as described):\n"
                   "- Ron Weasley: close friend\n- Captain Rusk: rival")
-        self.assertIn(roster, build(self.card())[0]["content"])
-        self.assertNotIn("People in", build()[0]["content"])
+        self.assertIn(roster, told(build(self.card())))
+        self.assertNotIn("People in", told(build()))
 
     def test_the_roster_has_a_budget(self):
         big = view(tpl(name="A", people=[{"name": f"Person {i:02d}x", "relation": "r" * 90} for i in range(20)]))
         self.assertLessEqual(len(pb.people_roster(big, "A", "U")), pb.PEOPLE_ROSTER_CHARS)
 
     def test_details_come_in_when_mentioned(self):
-        mentioned = build(self.card(), s=chat("Hello.", "How is Ron these days?"))[0]["content"]
+        mentioned = told(build(self.card(), s=chat("Hello.", "How is Ron these days?")))
         self.assertIn("Ron Weasley (close friend): Hopeless with paperwork.", mentioned)
-        quiet = build(self.card(), s=chat("Hello.", "Nice weather."))[0]["content"]
+        quiet = told(build(self.card(), s=chat("Hello.", "Nice weather.")))
         self.assertNotIn("Hopeless with paperwork", quiet)
-        rusk = build(self.card(), s=chat("Hello.", "Is Rusk here?"))[0]["content"]
+        rusk = told(build(self.card(), s=chat("Hello.", "Is Rusk here?")))
         self.assertNotIn("Captain Rusk (rival):", rusk)          # nothing written about him: no entry
 
     def test_lore_keys_for_people(self):
@@ -260,7 +343,7 @@ class People(unittest.TestCase):
         sc = Scenario(name="Heist", people=[
             {"name": "Mags", "relation": "tavern keeper", "about": "Pours strong rum, hears everything."},
             {"name": "Ron Weasley", "relation": "her partner on this job", "about": "Nervous about the plan."}])
-        text = build(self.card(sc), s=chat("Hello.", "Is Mags around? And Ron?"))[0]["content"]
+        text = told(build(self.card(sc), s=chat("Hello.", "Is Mags around? And Ron?")))
         roster = text.split("People in Hermione's life")[1].split("\n\n")[0]
         self.assertIn("- Mags: tavern keeper", roster)
         self.assertIn("- Ron Weasley: her partner on this job", roster)
@@ -293,7 +376,7 @@ class Lore(unittest.TestCase):
         self.assertEqual(before, ["CARD: Tomas is Mira's brother.", "SCEN: The dock is watched at night.",
                                   "SCEN-ALWAYS: It is 1890s Lisbon."])
         plain = view(tpl(lore=self.CARD))
-        self.assertNotIn("SCEN", build(plain, s=chat("Hi.", "Meet me at the dock, brother."))[0]["content"])
+        self.assertNotIn("SCEN", told(build(plain, s=chat("Hi.", "Meet me at the dock, brother."))))
 
     def test_lore_case_is_per_entry(self):
         entries = [LoreEntry(keys=["Tomas"], case_sensitive=True, content="A"), LoreEntry(keys=["Dock"], content="B")]
@@ -312,14 +395,14 @@ class Lore(unittest.TestCase):
         gated = [LoreEntry(constant=True, content="CLOSE ONLY", extensions={"min_stage": "Close"})]
         self.assertEqual(pb.select_lorebook(gated, "", stage_rank=2)[0], [])
         self.assertEqual(pb.select_lorebook(gated, "", stage_rank=3)[0], ["CLOSE ONLY"])
-        self.assertNotIn("CLOSE ONLY", build(view(tpl(lore=gated)), stage_rank=0)[0]["content"])
+        self.assertNotIn("CLOSE ONLY", told(build(view(tpl(lore=gated)), stage_rank=0)))
 
     def test_only_the_last_four_messages_are_scanned(self):
         c = view(tpl(lore=self.CARD))
         s = chat("my brother", "a", "b", "c", "d")
-        self.assertNotIn("CARD:", build(c, s=s)[0]["content"])
+        self.assertNotIn("CARD:", told(build(c, s=s)))
         s.messages.append(ChatMessage(role="char", content="brother?"))
-        self.assertIn("CARD:", build(c, s=s)[0]["content"])
+        self.assertIn("CARD:", told(build(c, s=s)))
 
 
 class Window(unittest.TestCase):
@@ -337,7 +420,7 @@ class Window(unittest.TestCase):
         trimmed: list = []
         msgs = build(s=s, boundary_note="BOUNDARY", context_tokens=8192, trimmed=trimmed)
         self.assertGreater(trimmed[0], 0)
-        self.assertIn("Mira", msgs[0]["content"])
+        self.assertIn("Mira", told(msgs))
         self.assertIn("BOUNDARY", msgs[-1]["content"])
         turns = [m for m in msgs if m["role"] in ("user", "assistant")]
         self.assertTrue(turns[-1]["content"].startswith("turn 40 "))
@@ -381,7 +464,7 @@ class Window(unittest.TestCase):
         c, s = self.big_card(), self.rich()
         cut: list = []
         msgs = build(c, s=s, relationship_note="REL", boundary_note="BOUNDARY", context_tokens=4096, cut=cut)
-        system = msgs[0]["content"]
+        system = told(msgs)
         self.assertEqual(cut[0], "example dialogue")
         self.assertNotIn("EXAMPLE", system)
         self.assertRegex(cut[1], r"lore entr(y|ies)$")
@@ -400,7 +483,7 @@ class Window(unittest.TestCase):
         cut: list = []
         msgs = build(c, s=s, relationship_note="REL", longterm_note="LONGTERM " + "t" * 3000,
                      context_tokens=4096, cut=cut)
-        system = msgs[0]["content"]
+        system = told(msgs)
         self.assertEqual(cut[:5], ["example dialogue", "2 lore entries", "the story so far",
                                    "the long-term memory block", "2 pinned facts"])
         self.assertEqual(cut[5], "the end of the character definition")
@@ -415,8 +498,8 @@ class Window(unittest.TestCase):
         cut: list = []
         msgs = build(c, s=s, context_tokens=4096, cut=cut)
         self.assertEqual(cut, ["1 pinned fact"])
-        self.assertIn("PIN-NEW", msgs[0]["content"])
-        self.assertNotIn("PIN-OLD", msgs[0]["content"])
+        self.assertIn("PIN-NEW", told(msgs))
+        self.assertNotIn("PIN-OLD", told(msgs))
 
     def test_the_roster_goes_after_lore_and_before_the_summary(self):
         c = view(tpl(people=[{"name": f"Person {i}", "relation": "r" * 80} for i in range(10)],

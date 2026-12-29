@@ -17,6 +17,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from muninn import context
 
+from campaign import narrator
 from campaign.models import LoreEntry, PlayerCharacter, Scenario, Template
 from campaign.player import about_user, control_note
 from chat.models import Chat
@@ -287,19 +288,34 @@ def default_system_for(story: bool = False) -> str:
     return DEFAULT_STORY if story else DEFAULT_ROLEPLAY
 
 
+def _length(chat: Chat, c: Optional[Card]) -> Optional[tuple]:
+    """(token cap, words) of the length picked for this chat, else the card's, else None. Without a card
+    (a narration, a draft) there is none: those have lengths of their own."""
+    if c is None:
+        return None
+    return REPLY_LENGTHS.get(chat.options.reply_length) or REPLY_LENGTHS[c.writing["reply_length"]]
+
+
 def reply_max_tokens(chat: Chat, c: Optional[Card] = None) -> int:
-    """The card's reply length when it has one (a cap, so the length holds), else the chat's own,
-    raised for a story passage."""
-    length = REPLY_LENGTHS[c.writing["reply_length"]] if c is not None else None
+    """The reply length's cap when the chat or its card has one, else the chat's own, raised for a
+    story passage."""
+    length = _length(chat, c)
     if length:
         return length[0]
     n = chat.generation.max_tokens
     return max(n, STORY_MAX_TOKENS) if is_story(chat) else n
 
 
-def length_words(c: Optional[Card]) -> str:
-    length = REPLY_LENGTHS[c.writing["reply_length"]] if c is not None else None
-    return length[1] if length else ""
+# What a chat-style reply is asked for when neither the chat nor its card sets a length: without it 6 of 10
+# replies ran into the token cap once the token penalty was gone (measured 2026-12-28, D-31).
+CHAT_WORDS = "about 120 words"
+
+
+def length_words(chat: Chat, c: Optional[Card]) -> str:
+    length = _length(chat, c)
+    if length:
+        return length[1]
+    return "" if is_story(chat) else CHAT_WORDS
 
 
 # --- the trailing note --------------------------------------------------------------------------
@@ -316,6 +332,35 @@ def story_note(char: str, user: str, side_characters: bool = True, words: str = 
             f"of prose about {char} and the world, with dialogue in quotation "
             f"marks. {people} Never write what {user} says, does, thinks or feels; stop "
             f"where {user} would respond.")
+
+
+OPENING_LOOKBACK = 2       # replies whose first words are looked at
+_FIRST_WORD = re.compile(r"[\s*_(]*([^\W\d_]+)")
+
+
+def _opens_with(text: str, char: str) -> str:
+    """How a reply begins: "name" for the character's own, else its first word; "" when it is speech."""
+    m = _FIRST_WORD.match(text or "")
+    if not m:
+        return ""
+    word = m.group(1).lower()
+    return "name" if word in set(re.findall(r"[^\W\d_]{2,}", char.lower())) - {"the", "an"} else word
+
+
+def opening_note(replies: List[str], char: str) -> str:
+    """Ask for another opening when a recent reply began with the character's name, or the last two with
+    the same word. The penalties leave names alone (narrator.DRY_BREAKERS), so nothing else does: without
+    this 20 of 20 replies opened '*Vivienne's …' (measured 2026-12-28, D-31)."""
+    recent = [_opens_with(r, char) for r in replies[-OPENING_LOOKBACK:]]
+    if "name" in recent:
+        how = f"{char}'s name"
+    elif len(recent) == OPENING_LOOKBACK and recent[0] and len(set(recent)) == 1:
+        how = f"the word \"{recent[0].capitalize()}\""
+    else:
+        return ""
+    return (f"[Opening] A recent reply began with {how}. Begin this one another way: with {char}'s spoken "
+            f"words, or already in the middle of what is happening. Do not begin with {how}, or with a line "
+            f"about {char}'s expression or eyes.")
 
 
 def retake_note(takes: List[str], char: str, user: str) -> str:
@@ -395,6 +440,11 @@ _LABELS = {"examples": "example dialogue", "roster": "the people list",
 # The twelve layers, in prompt order.
 LAYERS = ("rules", "persona", "control", "relationship", "lore_before", "character", "roster",
           "lore_after", "examples", "pinned", "longterm", "summary")
+# The layers that change from turn to turn go after the history, just before the newest message, as a
+# campaign's do (campaign.narrator PROMPT_ORDERS, stable_first): with them in the first message KoboldCPP
+# had to read the whole chat again every turn (D-31).
+PER_TURN = ("relationship", "lore_before", "lore_after", "longterm")
+PER_TURN_HEAD = "[Background for this reply; not something happening or said in the scene]"
 
 
 class SystemParts:
@@ -416,8 +466,17 @@ class SystemParts:
             return "\n".join(c for _, c in value)
         return str(value)
 
-    def text(self) -> str:
-        return "\n\n".join(t for k, v in self.parts.items() if v and (t := self._render(k, v)).strip())
+    def text(self, only=LAYERS) -> str:
+        return "\n\n".join(t for k, v in self.parts.items()
+                           if k in only and v and (t := self._render(k, v)).strip())
+
+    def stable(self) -> str:
+        return self.text([k for k in LAYERS if k not in PER_TURN])
+
+    def per_turn(self) -> List[Dict]:
+        """The layers that change every turn, as one system message; none when there are none."""
+        text = self.text(PER_TURN)
+        return [{"role": "system", "content": f"{PER_TURN_HEAD}\n{text}"}] if text else []
 
     def tokens(self) -> int:
         return context.message_tokens({"content": self.text()})
@@ -490,8 +549,9 @@ def build_messages(c: Card, player: PlayerCharacter, chat: Chat, relationship_no
                    context_tokens: int = 0, trimmed: Optional[list] = None,
                    retake_of: Optional[List[str]] = None, direction: str = "",
                    cut: Optional[list] = None) -> List[Dict]:
-    """The chat prompt: one system message (LAYERS), the history the summary doesn't cover, the card's
-    post-history instructions, and one trailing note ending in the focus line.
+    """The chat prompt: a system message with the layers that hold still, the history the summary doesn't
+    cover with the PER_TURN layers before its newest message from the player, the card's post-history
+    instructions, and one trailing note ending in the focus line.
 
     With `context_tokens`, the system block's least needed parts go first if it can't fit beside the
     tail, the newest turn and the reply (described in `cut`), then the oldest turns until the whole
@@ -523,7 +583,6 @@ def build_messages(c: Card, player: PlayerCharacter, chat: Chat, relationship_no
     if mem.summary:
         sp.add("summary", "Story so far (already happened — never retell it; the messages below "
                           "continue from where it leaves off):\n" + sub(mem.summary))
-    messages: List[Dict] = [{"role": "system", "content": sp.text()}]
 
     history: List[Dict] = []
     for m in chat.messages[mem.last_summarized_index:]:
@@ -546,11 +605,12 @@ def build_messages(c: Card, player: PlayerCharacter, chat: Chat, relationship_no
     tail: List[str] = []
     if retake_of:
         tail.append(retake_note(retake_of, char, user))
-    words = length_words(c)
+    words = length_words(chat, c)
     if story:
         tail.append(story_note(char, user, chat.options.allow_side_characters, words or "two to four paragraphs"))
     elif words:
         tail.append(length_note(char, words))
+    tail.append(opening_note([sub(shown(m)) for m in chat.messages if m.role == "char"], char))
     if direction and direction.strip():
         tail.append(direction_note(sub(direction), char, user, retake=bool(retake_of)))
     if boundary_note:
@@ -568,24 +628,30 @@ def build_messages(c: Card, player: PlayerCharacter, chat: Chat, relationship_no
         reserve = context.reply_reserve(reply_max_tokens(chat, c))
         room = (context_tokens - reserve - sum(context.message_tokens(m) for m in after)
                 - (context.message_tokens(history[-1]) if history else 0))
-        what = fit_system(sp, room)
-        if what:
-            messages = [{"role": "system", "content": sp.text()}]
-            if cut is not None:
-                cut.extend(what)
-        history, dropped = context.fit_history(messages + after, history, context_tokens, reserve)
+        what = fit_system(sp, room - context.message_tokens({"content": PER_TURN_HEAD}))
+        if what and cut is not None:
+            cut.extend(what)
+        fixed = [{"role": "system", "content": sp.stable()}] + sp.per_turn() + after
+        history, dropped = context.fit_history(fixed, history, context_tokens, reserve)
         if trimmed is not None:
             trimmed.append(dropped)
-    return messages + history + after
+    newest = len(history) - (1 if history and history[-1]["role"] == "user" else 0)
+    return ([{"role": "system", "content": sp.stable()}] + history[:newest] + sp.per_turn()
+            + history[newest:] + after)
 
 
-def kobold_params(chat: Chat, c: Optional[Card] = None) -> dict:
-    """Companion's samplers (D-9): rep_pen and DRY over the whole context, no DRY breakers."""
+def kobold_params(chat: Chat, c: Optional[Card] = None, messages: Iterable[Dict] = (),
+                  names: Iterable[str] = ()) -> dict:
+    """The chat's samplers with the campaign's repetition penalties (D-31): no token penalty, and DRY only
+    over recent turns (`messages` is the prompt), on longer repeats, never through one of `names`. Companion's
+    wore the articles out of long stories (campaign.narrator, TURN_REP_PEN)."""
     g = chat.generation
     return {"max_tokens": reply_max_tokens(chat, c), "temperature": g.temperature, "top_p": g.top_p,
-            "top_k": g.top_k, "rep_pen": g.rep_pen, "min_p": g.min_p,
+            "top_k": g.top_k, "rep_pen": narrator.TURN_REP_PEN, "min_p": g.min_p,
             "dry_multiplier": g.dry_multiplier, "dry_base": g.dry_base,
-            "dry_allowed_length": g.dry_allowed_length, "dry_penalty_last_n": g.dry_penalty_last_n,
+            "dry_allowed_length": narrator.TURN_DRY_ALLOWED_LENGTH,
+            "dry_penalty_last_n": narrator.dry_window(list(messages)),
+            "dry_sequence_breakers": narrator.dry_breakers(names),
             "stop": g.stop_sequences or None}
 
 

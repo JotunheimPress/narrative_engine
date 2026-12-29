@@ -9,6 +9,7 @@ import unittest
 from campaign import api
 from campaign.jobs import YieldingModel
 from campaign.tests.test_api import events
+from chat.tests import told
 from chat import prompt, service
 from chat.models import ChatMessage, ChatTurn
 from chat.tests.test_api import ChatApiBase, reads, with_reads
@@ -95,9 +96,10 @@ class Turn(TurnBase):
         self.turn(text="Tea?")
         messages, params = self.model.prompts[0]
         self.assertEqual(messages[-2], {"role": "user", "content": "Tea?"})
-        self.assertTrue(self.tail().endswith(prompt.focus_note("Tea?", "Mira", "Eli")))
+        self.assertTrue(self.tail().endswith(prompt.focus_note("Tea?", "Mira", "Eli", sized=prompt.CHAT_WORDS)))
         self.assertEqual(params["stop"], ["\nEli:", "\nEli —"])
-        self.assertEqual((params["max_tokens"], params["dry_multiplier"], params["rep_pen"]), (220, 0.8, 1.1))
+        self.assertEqual((params["max_tokens"], params["dry_multiplier"], params["rep_pen"]), (220, 0.8, 1.0))
+        self.assertTrue({"Eli", "Mira"} <= set(params["dry_sequence_breakers"]))
 
     def test_an_empty_message_is_refused_and_an_unknown_chat_is_404(self):
         self.turn(400, text="   ")
@@ -119,7 +121,7 @@ class Turn(TurnBase):
                        201).json()
         self.id = self.chat(template_id=self.mira["id"], player_id=self.eli["id"], scenario_id=sc["id"])["id"]
         self.turn(text="Meet me at the dock.")
-        self.assertIn("SCEN: the dock is watched.", self.model.prompts[0][0][0]["content"])
+        self.assertIn("SCEN: the dock is watched.", told(self.model.prompts[0][0]))
 
 
 class Notes(TurnBase):
@@ -158,7 +160,7 @@ class TakesAndContinue(TurnBase):
         self.assertNotIn("another take", first)
         self.assertIn("another take", retake)
         self.assertIn("Mira laughs and pours the tea.", retake)
-        self.assertTrue(retake.endswith(prompt.focus_note("Tea?", "Mira", "Eli")))
+        self.assertTrue(retake.endswith(prompt.focus_note("Tea?", "Mira", "Eli", sized=prompt.CHAT_WORDS)))
         self.assertNotIn("Mira laughs", str(self.model.prompts[1][0][:-1]))   # the old take left the history
         last = self.saved().messages[-1]
         self.assertEqual((last.content, last.swipes, last.swipe_index),
@@ -183,6 +185,69 @@ class TakesAndContinue(TurnBase):
         store.save(chat, chat.revision)
         self.turn(continue_turn=True)
         self.assertIn("Something just happened in the scene", self.tail())
+
+
+class CleanReply(TurnBase):
+    """D-31: a chat reply gets a campaign turn's clean-up and its one retry."""
+    LONG = "The lantern swings once over the black water and nobody on the pier says a word about it."
+
+    def kept(self):
+        return self.saved().messages[-1].content
+
+    def names(self, evs):
+        return [e for e, _ in evs if e != "text"]
+
+    def test_a_turn_the_model_writes_for_the_player_is_cut(self):
+        self.model.tokens = ["Mira: *Mira nods.*", "\n### Instruction:\nI smile back."]
+        done = self.turn(text="hi")[-1][1]
+        self.assertEqual((self.kept(), done["content"]), ("*Mira nods.*", "*Mira nods.*"))
+        self.assertNotIn("tidied", done)                       # nothing written for the player was judged
+
+    def test_only_a_reply_near_its_cap_is_ended_at_a_sentence(self):
+        self.model.tokens = ["See you~ "]
+        self.turn(text="hi")
+        self.assertEqual(self.kept(), "See you~")
+        self.opt(reply_length="short")
+        self.model.tokens = ["She talks on and on about the sea. " * 12 + "And then the"]
+        self.turn(text="go on")
+        self.assertTrue(self.kept().endswith("about the sea."))
+        self.model.tokens = ["The gulls wheel over the harbour wall again. " * 11 + '"Our family has a history of attracting...']
+        self.turn(text="and then?")
+        self.assertTrue(self.kept().endswith('a history of attracting..."'))
+
+    def test_an_empty_reply_is_written_once_more(self):
+        self.model.takes = [[" "], ["Here."]]
+        self.assertEqual(self.names(self.turn(text="hi")), ["retry", "done"])
+        self.assertEqual(self.kept(), "Here.")
+        self.model.takes = [[" "], [" "], ["never asked"]]
+        self.assertEqual(self.names(self.turn(text="again")), ["retry", "error"])
+        self.assertEqual(self.kept(), "Here.")
+
+    def test_a_replayed_reply_is_written_once_more_and_told_why(self):
+        self.seed("Look.", self.LONG)
+        self.model.takes = [[self.LONG], ["She lowers the lantern."]]
+        self.assertEqual(self.names(self.turn(text="And now?")), ["retry", "done"])
+        self.assertEqual(self.kept(), "She lowers the lantern.")
+        self.assertIn("Your last reply repeated an earlier turn", self.tail())
+        self.assertEqual(self.model.prompts[-1][0][:-1], self.model.prompts[-2][0][:-1])   # the prompt before is reused
+
+    def test_a_second_copy_is_kept_not_looped(self):
+        self.seed("Look.", self.LONG)
+        self.model.takes = [[self.LONG], [self.LONG], ["never asked"]]
+        self.assertEqual(self.names(self.turn(text="And now?")), ["retry", "done"])
+        self.assertEqual(self.kept(), self.LONG)
+
+    def test_a_worn_line_is_cut_without_a_retry(self):
+        self.seed("Look.", self.LONG)
+        new = " ".join(f"Then she names boat number {i}, its owner, and what {i} crates of salt cost him." for i in range(9))
+        self.model.tokens = [self.LONG + " " + new]
+        evs = self.turn(text="And now?")
+        self.assertEqual(self.names(evs), ["done"])
+        self.assertEqual((self.kept(), evs[-1][1]["content"]), (new, new))
+
+    def test_quoting_the_message_being_answered_is_not_copying(self):
+        self.model.tokens = [f'"{self.LONG}" she repeats.']
+        self.assertEqual(self.names(self.turn(text=self.LONG)), ["done"])
 
 
 class Guard(TurnBase):
