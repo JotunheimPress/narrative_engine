@@ -153,8 +153,23 @@ None.
   writer, who isn't shown it, gave away nothing. The check passed all 9 as "NONE", one of them a plain statement. It
   stepped in on 16 of 40, by the marker's reading about 6 of them for nothing. 77 replies were marked blind; the last 3
   (old) were not. Waits for Q-S6.
-- **Q-S6 (the owner's):** should those who know the secret also be written without it on a guarded turn, from the cover alone as
-  if it were true? It changes D-4 to D-7's design, so nothing is built until the owner agrees.
+- Run again 2026-12-29 after S-12, **missed narrowly, so not ticked**: 40 replies, new code only, so not marked blind. Stated 0,
+  hinted 2 (limit 1), the cover contradicted 2, one of them slight (limit 0). Median first words 5 s, end 37 s (34 s when
+  nothing was written again, 55 s when something was). Waits for Q-S6b.
+- **Q-S6b (the owner's):** build these and run it once more? (1) An exchange between two that are left out goes too: "you are
+  real" came from one. (2) The net of D-27 goes: of the 9 drafts it sent back, a person found a hint in 1. (3) Fortuna says whom
+  the player speaks to: in the 10 runs of "I wanted your council on this, dad" the daughter answered first, mostly as if she
+  had been asked. (4) The cover says she never knew her mother, and where the mother was from.
+- Q-S6, whether those who know the secret should be written without it too: yes, and Fortuna where it fits (the owner,
+  2026-12-29). See S-12 and D-24 to D-28; this step is run again after it.
+
+### [ ] S-12: Nobody who writes a guarded turn is shown the secret, and Fortuna decides
+- Files: `campaign/secrets_check.py` (rewritten), `campaign/narrator.py`, `campaign/service.py`, `campaign/knowledge.py`, tests
+- Check: `campaign.tests.test_guarded_turns`; the whole suite and Postgres; `test_prompt_golden` unchanged; then S-6 again,
+  40 replies on the new code, by the same measure.
+- Needs: S-6's first run
+- Built 2026-12-29, not ticked until S-6 passes: `test_guarded_turns` → 48 passed; the whole suite → 2389 passed before the
+  last two tests were added; `NE_PG_LIVE=1` → 629 passed; the deliberate breakages all caught, two only after those tests.
 
 ### [ ] S-7: Live, and the player's campaign put right (changes a running service and data: ask first)
 - What: tag a rollback image, back up the database, rebuild. Then, with the owner's yes: record the secret and its cover
@@ -251,5 +266,20 @@ Each is its own change, after Part A, and none waits for another.
   the words, '"Evening," she says to Old Tom' was taken for Old Tom's, and lost.
 - **D-23: Everyone present who didn't know learns it when the player plainly tells it,** and may answer in that same turn.
   `writing` events go where `text` does, so not to a player's view that has no live text.
+- **D-24: On a guarded turn those who know the secret are written without it too,** and given the cover as what is true
+  (user). Replaces D-6, which now holds only when the player has just raised the secret with them unheard (a whisper).
+  Cost: they can't think of the truth in such a scene.
+- **D-25: Earlier turns and summary lines about the secret are left out of a guarded turn,** when somebody here who doesn't
+  know it wasn't there for them; the player's action goes with the turn it led to. Fortuna picks them, each once per run of
+  the engine; one with the secret's `keys` goes in any case. Cost: planning the cover together seems forgotten meanwhile.
+- **D-26: Text streams by the sentence** (replaces D-8). Not sent, and not kept: a sentence with one of the `keys` from
+  somebody who knows or from the narrator, unless the cover or the player's open words hold it too; and what a lone writer
+  has somebody else say.
+- **D-27: Fortuna judges, not the text model** (user: where it fits). Measured on this campaign: whether the player told it, 18
+  of 18 right; which earlier turns are about it, every planning turn found and no ordinary one; whether a whole part gives it
+  away, 8 of 18 found and 2 of 34 wrongly. The last is a net after the part is shown: a hit is written again once and
+  replaces it. Asked sentence by sentence it flagged all 30 clean replies and took 8 s a part, so it isn't used so. Replaces D-7.
+- **D-28: Without Fortuna the `keys` alone decide,** and the text model answers whether the player told it. The secret isn't in
+  any prompt then either, so a miss costs less than cutting good text would.
 - Not covered by S-8: a sheet that gives only a school year or a birth date isn't recognised, and text the player or GM edits
   into a stored turn isn't checked.

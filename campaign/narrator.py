@@ -22,6 +22,7 @@ describe as information only, and a heading line inside them is defused.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 import os
 from typing import Dict, List, Optional
@@ -312,6 +313,8 @@ class CampaignScene:
     reached: List[str] = field(default_factory=list)      # members away whom the turn calls or brings in
     alone: List[str] = field(default_factory=list)        # names written on their own this turn (guarded turns)
     so_far: str = ""                      # what other writers wrote before this one, this turn
+    raised: List[str] = field(default_factory=list)       # shared secrets the player's action raises, unheard
+    unsaid: Dict[str, set] = field(default_factory=dict)  # by secret: ids of earlier turns, and lines, about it
     coming: str = ""                      # what the timeline told the narrator is to come, for a debug view to hide
 
 
@@ -339,12 +342,26 @@ def guarded_here(scene: CampaignScene) -> List[knowledge.Guarded]:
 
 
 def hidden_from(scene: CampaignScene, member: Optional[CastMember]) -> List[LoreEntry]:
-    """The shared secrets this writer is never shown: a character's, the ones they don't know, in any turn; the
-    narrator's (None), the ones in force (SHARED_SECRETS_PLAN.md D-5)."""
+    """The shared secrets this writer isn't shown: the ones in force, whether they know them or not, since a writer
+    who is shown one lets it slip (SHARED_SECRETS_PLAN.md D-24); and a character's, the ones they don't know, in any
+    turn. A character who knows one the player has just raised with them is shown it."""
+    force = {g.entry.id: g.entry for g in guarded_here(scene)}
     if member is None:
-        return [g.entry for g in guarded_here(scene)]
-    templates = member_templates(scene)
-    return [e for e in shared_secrets(scene) if member.id not in knowledge.knowers(e, scene.state, templates)]
+        return list(force.values())
+    templates, out = member_templates(scene), []
+    for e in shared_secrets(scene):
+        if member.id not in knowledge.knowers(e, scene.state, templates) or (e.id in force and e.id not in scene.raised):
+            out.append(e)
+    return out
+
+
+def _left_unsaid(scene: CampaignScene, hidden: List[LoreEntry]) -> set:
+    return set().union(*(scene.unsaid.get(e.id, ()) for e in hidden))
+
+
+def _lines_left(text: str, unsaid: set) -> str:
+    """`text` without the lines that are about a hidden secret (service._earlier)."""
+    return "\n".join(x for x in text.split("\n") if x not in unsaid) if unsaid else text
 
 
 def _hide(layers: List["Layer"], hidden: List[LoreEntry]) -> None:
@@ -357,11 +374,20 @@ def _hide(layers: List["Layer"], hidden: List[LoreEntry]) -> None:
 
 
 def _guarding(scene: CampaignScene, member: CastMember) -> str:
-    """What a character who shares a secret is told, beside the newest message: who here must not learn of it, and
-    what to say instead (SHARED_SECRETS_PLAN.md D-6)."""
+    """What a character who shares a secret is told, beside the newest message (SHARED_SECRETS_PLAN.md D-24): the
+    cover, as what is true. Only when the player has just raised the secret with them, the secret itself, who here
+    must not learn of it, and what to say instead (D-6)."""
     names, name, out = names_of(scene), member.display_name, []
     for g in guarded_here(scene):
         if member.id not in g.knows:
+            continue
+        if g.entry.id not in scene.raised:
+            title = " ".join(g.entry.name.split())
+            if g.entry.cover:
+                out.append(f"[True, and known to {name}: {_data(' '.join(g.entry.cover.split()))} If it comes up, {name} says it "
+                           f"as plainly as anything else.]")
+            elif title and not knowledge.holds(title, [g.entry]):
+                out.append(f"[If the talk comes to \u201c{_data(title)}\u201d, {name} speaks of something else.]")
             continue
         who = _joined([names.get(i, "") for i in g.unaware])
         content, cover = " ".join(g.entry.content.split()), g.entry.cover
@@ -434,6 +460,22 @@ def _minors_last(focus: str, scene: CampaignScene) -> str:
     """The closing note with the rule for minors as its last line, when there are any."""
     rule = minors.rule(minors_here(scene))
     return f"{focus}\n[{_data(rule)}]" if rule else focus
+
+
+_SAYS = (r"(?:says|said|asks|asked|repeats|repeated|replies|replied|answers|answered|adds|added|continues|continued|"
+         r"murmurs|murmured|whispers|whispered|mutters|muttered|agrees|agreed|admits|admitted|observes|observed)")
+
+
+def speech_of(names: List[str]) -> Optional[re.Pattern]:
+    """Finds where one of these people is given a line: '"Aye," Tom says', 'Tom asks, "Who?"', "Tom's laugh rumbles.
+    "Aye"'. A lone writer doesn't speak for others (SHARED_SECRETS_PLAN.md D-26)."""
+    plain = lambda x: "".join(c for c in unicodedata.normalize("NFKD", x) if not unicodedata.combining(c))
+    who = {w for n in names if n for w in (n, plain(n))}
+    if not who:
+        return None
+    n = "(?:" + "|".join(re.escape(w) for w in sorted(who, key=len, reverse=True)) + ")"
+    return re.compile(rf"[\"\u201d]\s+{n}\s+(?:\w+ly\s+)?{_SAYS}\b|(?<!\w){n}\s+(?:\w+ly\s+)?{_SAYS}\b[^\"\u201c.!?\n]{{0,40}}[,:]\s*[\"\u201c]"
+                      rf"|(?<!\w){n}['\u2019]s\s+(?:voice|laugh|laughter|chuckle|reply|answer)\b[^\"\u201c\n]{{0,100}}[\"\u201c]")
 
 
 def member_templates(scene: CampaignScene) -> Dict[str, Template]:
@@ -942,6 +984,7 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
     user = everyone(scene)                 # "Wren", or "Ana, Bo and Cy" (#6)
     names = names_of(scene)
     hidden = hidden_from(scene, None)
+    unsaid = _left_unsaid(scene, hidden)
     unseen = {e.id for e in hidden}
     lore_by_id = {e.id: e for e in all_lore(scene) if e.id not in unseen}
     budget = context_tokens - context.reply_reserve(reply_tokens)
@@ -1019,7 +1062,7 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
     setup = [event_text(e) for e in scene.events if e.type == "setup"]
     mem = []
     if state.session_summary:
-        mem.append(f"Story so far:\n{state.session_summary}")
+        mem.append(f"Story so far:\n{_lines_left(state.session_summary, unsaid)}")
     if setup:
         mem.append("Setup (never state it outright):\n" + "\n".join(f"- {s}" for s in setup))
     memory_l = Layer("memory", "STORY SO FAR", head=_data("\n\n".join(mem)), items=_recall_items(scene))
@@ -1058,6 +1101,7 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
     # Turns the summary covers are in the memory layer; only the ones after it stay verbatim.
     turns = [e for e in scene.events if e.type in ("player_action", "narration") and event_text(e)
              and e.seq > state.summary_through]
+    turns = [e for e in turns if e.id not in unsaid]
     history = []
     for e in turns:
         actor = e.payload.get("actor") if e.type == "player_action" else ""
@@ -1763,6 +1807,7 @@ def compile_core(scene: CampaignScene, member: CastMember, context_tokens: int,
     # What they know: triggered lore whose knowers include them (public lore included), and
     # their own secrets whether triggered or not.
     hidden = hidden_from(scene, member)
+    unsaid, unseen = _left_unsaid(scene, hidden), {e.id for e in hidden}
     lore_by_id = {e.id: e for e in all_lore(scene)}
     mine = [lore_by_id[s] for s in t.secret_ids if s in lore_by_id]
     known, seen_ids = [], set()
@@ -1775,7 +1820,7 @@ def compile_core(scene: CampaignScene, member: CastMember, context_tokens: int,
                 and e.id not in state.undiscovered_secret_ids) or member.id in who:
             known.append(e)
     near = timeline_mod.shown(scene.world.timeline, state, templates, member.id)
-    known = [e for e in known if e.id not in near.past_ids]
+    known = [e for e in known if e.id not in near.past_ids and e.id not in unseen]
 
     if several(scene):                     # #6: "Humans play Ana and Bo", "never … what Ana or Bo says"
         user = everyone(scene)
@@ -1804,8 +1849,8 @@ def compile_core(scene: CampaignScene, member: CastMember, context_tokens: int,
     also = tuple(k for k, v in state.merged.items() if v == member.id)
     whole = state.session_summary and memory.saw_everything(state, scene.events, member.id, also)
     # Anyone who wasn't there for all of it gets the finished scenes they were in (oldest dropped first).
-    memory_l = Layer("memory", "STORY SO FAR", head=_data(f"Story so far:\n{state.session_summary}") if whole else "",
-                     items=([] if whole else [(k, _data(t)) for k, t in
+    memory_l = Layer("memory", "STORY SO FAR", head=_data(f"Story so far:\n{_lines_left(state.session_summary, unsaid)}") if whole else "",
+                     items=([] if whole else [(k, _data(_lines_left(t, unsaid))) for k, t in
                                               memory.scenes_seen(state, scene.events, member.id, also)])
                      + _recall_items(scene))
     fixed = [self_l, *player_ls, scene_l, lore_l, memory_l]
@@ -1834,7 +1879,7 @@ def compile_core(scene: CampaignScene, member: CastMember, context_tokens: int,
     turns = [e for e in scene.events if e.type in ("player_action", "narration") and event_text(e)
              and e.seq > state.summary_through]
     seen = set(memory.witnessed(turns, member.id, name, also, named=False))
-    history = core_history([e for i, e in enumerate(turns) if i in seen], member.id, also,
+    history = core_history([e for i, e in enumerate(turns) if i in seen and e.id not in unsaid], member.id, also,
                            {mid: m.display_name for mid, m in state.cast.items()})
     latest = _data(scene.player_input[:PLAYER_INPUT_CHARS]) or f"({user} waits for {name}.)"
     focus = (f"[Write {name}'s response, starting with [{name}]. Only {name}: no one else's words or "

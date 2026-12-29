@@ -1,83 +1,96 @@
-"""Whether what is written gives a shared secret away (SHARED_SECRETS_PLAN.md D-7, D-9).
+"""The yes/no questions a guarded turn asks about a shared secret (SHARED_SECRETS_PLAN.md D-24 to D-28).
 
-`hints` reads one writer's part before it is shown, `states` the player's own action. Both are one short model
-call, and both fall to the safe side: a part that can't be judged counts as giving it away, and an action that
-can't be judged tells nobody anything.
+Fortuna answers them, as the chats' reads (chat/fortuna.py): a probability over yes and no, about 0.3 s each. Each
+threshold was measured on 2026-12-29 on a real campaign and 80 replies read by a person. Without Fortuna the secret's
+own words (`keys`) decide, and the text model for what the player says aloud.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
-from typing import Dict, List, Set
+from collections import OrderedDict
+from typing import Dict, List, Optional
 
-from campaign import guard
-from campaign.knowledge import Guarded
+from campaign.knowledge import Guarded, holds
 from campaign.ports import Model
+from chat import fortuna
 
 log = logging.getLogger(__name__)
-PARAMS = {"max_length": 32, "temperature": 0.1, "top_p": 0.9, "rep_pen": 1.0}
-REWRITE = ("Your last version gave something away that must stay hidden, or hinted there was something to hide: "
-           "{lines} Write it again without that. No hints, no loaded pauses, no talk of secrets, truths left unsaid or "
-           "agreed stories.")
+PARAMS = {"max_length": 8, "temperature": 0.1, "top_p": 0.9, "rep_pen": 1.0}
+TOLD = 0.65          # plainly said aloud: 0.84-0.94; anything else, 0.45 at most
+TOUCHES = 0.6        # an earlier exchange about the secret; the ordinary ones reached 0.53
+TOUCHES_LINE = 0.4   # one line of the summary: short, so less sure of itself
+ASIDE = 0.75         # whispered or only thought: 0.91 and 0.95; shown openly, 0.65
+GIVES_AWAY = 0.3     # a whole part: 8 of 18 found, 2 of 34 clean ones too. A net under the others, no more
+TEXT_CHARS = 6000
+_seen: "OrderedDict[str, float]" = OrderedDict()       # earlier turns don't change: each is asked about once
+SEEN_MAX = 5000
 
 
-def sentences(segments: List[dict]) -> List[str]:
-    """Every sentence of a part, in order; a number in `hints`' answer is a place in it, from 1."""
-    return [x for s in segments for para in guard.split_sentences(s["text"]) for x in para]
-
-
-def _named(ids: List[str], names: Dict[str, str]) -> str:
+def named(ids: List[str], names: Dict[str, str]) -> str:
     out = [names.get(i, "") for i in ids if names.get(i)]
     return out[0] if len(out) == 1 else ", ".join(out[:-1]) + " and " + out[-1] if out else "the others"
 
 
-def hint_prompt(segments: List[dict], g: Guarded, writer: str, names: Dict[str, str]) -> str:
-    lines = "\n".join(f"[{i}] {x}" for i, x in enumerate(sentences(segments), 1))
-    cover = f"What those who know it say instead: {g.entry.cover}\n" if g.entry.cover else ""
-    return (f"Some people in a story keep a secret. {_named(g.unaware, names)} must not learn it, or suspect there is "
-            f"anything to learn.\nThe secret: {' '.join(g.entry.content.split())}\n{cover}\n"
-            f"The next passage of the story, about {writer or 'the scene'}, one sentence per line:\n{lines}\n\n"
-            f"Which lines tell any part of the secret, hint at it, or suggest that something is being hidden, left "
-            f"unsaid or agreed on beforehand? Saying the other version as plain fact is not a hint, and neither is "
-            f"anything unrelated. Answer with only the numbers of those lines, or NONE.")
+def _about(g: Guarded, who: str) -> str:
+    cover = f"\nWhat {who} is told, and believes: {' '.join(g.entry.cover.split())}" if g.entry.cover else ""
+    return f"A secret in a story: {' '.join(g.entry.content.split())}\n{who} doesn't know it.{cover}\n\n"
 
 
-def parse_hints(answer: str, count: int) -> Set[int]:
-    """The lines named; every line when the answer can't be read."""
-    text = (answer or "").strip()
-    if re.match(r"\W*none\b", text, re.I):
-        return set()
-    found = {int(n) for n in re.findall(r"\d+", text)}
-    return found if found and all(1 <= n <= count for n in found) else set(range(1, count + 1))
+async def _ask(state: str, question: str, yes: str, no: str) -> Optional[float]:
+    """P(yes), or None when Fortuna is off or can't answer."""
+    client = fortuna.client()
+    if not client.available():
+        return None
+    try:
+        return (await client.noul(state, {"q": (question, {"true": yes, "false": no})}))["q"]
+    except fortuna.FortunaError as exc:
+        log.warning("Fortuna couldn't answer about a shared secret: %s", exc)
+        return None
 
 
-async def hints(model: Model, segments: List[dict], guarded: List[Guarded], writer: str, names: Dict[str, str]) -> Set[int]:
-    """The sentences of this part that tell or hint at one of the secrets, by number."""
-    count, out = len(sentences(segments)), set()
-    for g in guarded if count else []:
-        try:
-            answer = await model.generate_answer(hint_prompt(segments, g, writer, names), dict(PARAMS))
-        except Exception as exc:                     # noqa: BLE001 - not checked is not shown
-            log.warning("a part couldn't be checked for a shared secret: %s", exc)
-            answer = ""
-        out |= parse_hints(answer, count)
-    return out
+async def touches(text: str, g: Guarded, who: str, least: float = TOUCHES) -> bool:
+    """Whether something from earlier, that `who` wasn't there for, is about the secret."""
+    if holds(text, [g.entry]):
+        return True
+    state = _about(g, who) + f"Something from earlier in the story, when {who} was not there:\n{text[:TEXT_CHARS]}"
+    key = hashlib.sha1(state.encode("utf-8")).hexdigest()
+    p = _seen.get(key)
+    if p is None:
+        title = f" ({' '.join(g.entry.name.split())})" if g.entry.name.strip() else ""
+        p = await _ask(state, f"Does this touch on the secret{title}: what it really is, or that any of what others are told "
+                       "was made up?", "it says or shows any of it, or plans, rehearses or discusses what to tell people about it",
+                       "it is about other things, or only says what others believe anyway")
+        if p is None:
+            return False
+        _seen[key] = p
+        while len(_seen) > SEEN_MAX:
+            _seen.popitem(last=False)
+    return p >= least
 
 
-def cut(segments: List[dict], drop: Set[int]) -> List[dict]:
-    """The part without those sentences; a paragraph left with nothing goes."""
-    out, at = [], 0
-    for s in segments:
-        n = len(sentences([s]))
-        text = guard.remove_sentences(s["text"], {i - at for i in drop if at < i <= at + n})
-        at += n
-        if text.strip():
-            out.append({**s, "text": text})
-    return out
+async def aside(action: str, g: Guarded, player: str, who: str) -> bool:
+    """Whether the player's action, which holds the secret's words, raises it where `who` can't hear."""
+    if not holds(action, [g.entry]):
+        return False
+    p = await _ask(_about(g, who) + f"{who} is here. What {player} does, says or thinks now:\n{action.strip()[:TEXT_CHARS]}",
+                   f"Does this hold any of the secret in a way {who} can't hear or see?",
+                   f"{player} thinks it, whispers it to someone else, or keeps it back from {who}",
+                   f"nothing of the secret is in it, or {who} hears and sees all of it")
+    return p is None or p >= ASIDE
 
 
-def state_prompt(action: str, g: Guarded, player: str, hearers: List[str], names: Dict[str, str]) -> str:
-    who = _named(hearers, names)
+async def gives_away(text: str, g: Guarded, who: str) -> float:
+    """How likely a part just written shows `who` there is a secret; 0.0 when nobody can say."""
+    return await _ask(_about(g, who) + f"A passage of the story, with {who} present:\n{text[:TEXT_CHARS]}",
+                      f"Would {who}, hearing what is said aloud here, realise that they are being told a made-up story?",
+                      "someone says aloud that it is a story they made, prepared or must sell, or says something that only "
+                      "fits the secret",
+                      f"what is said aloud fits what {who} believes, whatever anyone thinks privately") or 0.0
+
+
+def state_prompt(action: str, g: Guarded, player: str, who: str) -> str:
     return (f"A secret in a story, which {who} must not learn unless {player} tells it: "
             f"{' '.join(g.entry.content.split())}\n\nWhat {player} does and says now:\n{action.strip()}\n\n"
             f"Does {player} plainly tell this secret, out loud, so that {who} can hear it? Hinting at it, thinking it, "
@@ -89,8 +102,17 @@ async def states(model: Model, action: str, g: Guarded, player: str, hearers: Li
     """Whether the player's own action plainly tells the secret. Unsure is no."""
     if not action.strip() or not hearers:
         return False
+    who = named(hearers, names)
+    p = await _ask(f"A secret in a story: {' '.join(g.entry.content.split())}\n{who} doesn't know it. {who} is here, and hears "
+                   f"what is said aloud. {player} is the player's character.\n\nWhat {player} does and says now:\n{action.strip()}",
+                   f"Does {player} plainly tell {who} the secret, out loud, in this action?",
+                   f"{player} says it aloud to {who} as a fact, or the action says that they tell {who} the truth of it",
+                   f"{player} only thinks it, hints at it, almost says it, whispers it to someone else, promises it for later, "
+                   f"gives the other version, or talks about something else")
+    if p is not None:
+        return p >= TOLD
     try:
-        answer = await model.generate_answer(state_prompt(action, g, player, hearers, names), dict(PARAMS))
+        answer = await model.generate_answer(state_prompt(action, g, player, who), dict(PARAMS))
     except Exception as exc:                         # noqa: BLE001
         log.warning("an action couldn't be checked for a shared secret: %s", exc)
         return False

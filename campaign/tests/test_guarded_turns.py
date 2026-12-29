@@ -1,21 +1,43 @@
-"""Turns with someone in the scene who must not learn a shared secret (SHARED_SECRETS_PLAN.md S-2 to S-5).
+"""Turns with someone in the scene who must not learn a shared secret (SHARED_SECRETS_PLAN.md S-2 to S-5, S-12).
 
 Mara and the player's character Wren share where Mara is from; Old Tom doesn't know."""
 from __future__ import annotations
 
 import asyncio
 import unittest
+from unittest import mock
 
-from campaign import knowledge, narrator, secrets_check, service
+from campaign import knowledge, narrator, service
 from campaign import state as state_mod
 from campaign.models import (CampaignOptionsRequest, CharacterKnowledge, Event, LoreEntry, MemberNote, RelationshipEdge, SceneChange, SceneRecord,
                              Scenario, Template)
 from campaign.tests.test_narrator import TurnsBase, run, scene
+from chat import fortuna
 
 KEY = "Moonwell"
 ORIGIN = LoreEntry(id="origin", name="Where she is from", keys=[KEY], content="Mara climbed out of the Moonwell.",
                    guarded=True, cover="She is a cousin from up the coast.", access=["mara"])
 HINT = "You know there is more to me."
+
+
+class Judge:
+    """Fortuna, answering by what is asked: `yes` maps the start of a question to what makes it a yes."""
+    def __init__(self, on=True):
+        self.on, self.asked, self.yes = on, [], {}
+
+    def available(self):
+        return self.on
+
+    async def noul(self, state, questions, timeout=None):
+        text = questions["q"][0]
+        self.asked.append((text, state))
+        for start, test in self.yes.items():
+            if text.startswith(start):
+                p = test(state.split("\n\n", 1)[1])
+                if isinstance(p, Exception):
+                    raise p
+                return {"q": float(p)}
+        return {"q": 0.0}
 
 
 class Without(unittest.TestCase):
@@ -94,10 +116,43 @@ class NeverShown(unittest.TestCase):
             self.assertIn("A lamplighter.", text)
             self.assertIn("They met.", text)
 
-    def test_one_who_knows_is(self):
-        text = self.core("mara")
-        self.assertIn(ORIGIN.content, text)
-        self.assertIn(f"A sailor. The {KEY} made her.", text)
+    def test_nor_is_one_who_knows_while_someone_here_does_not(self):
+        for order in ("stable_first", "classic"):
+            sc = marked()
+            text = said(narrator.compile_core(sc, sc.state.cast["mara"], 32768, order=order))
+            self.assertNotIn(ORIGIN.content, text)
+            self.assertNotIn(f"A sailor. The {KEY} made her.", text)
+            self.assertIn("A sailor.", text)
+
+    def test_the_entry_itself_is_hidden_whatever_its_words(self):
+        for who in ("mara", "tom"):
+            sc = marked()
+            sc.world.lore[0] = ORIGIN.model_copy(update={"content": "She was never born.", "constant": True})
+            self.assertNotIn("never born", self.core(who, sc))
+
+    def test_one_who_knows_is_shown_it_once_the_player_raises_it_or_all_know(self):
+        sc = marked()
+        sc.raised = ["origin"]
+        self.assertIn(ORIGIN.content, self.core("mara", sc))
+        self.assertNotIn(KEY, self.core("tom", sc))
+        sc = marked()
+        sc.state.cast["tom"].presence = "absent"
+        self.assertIn(ORIGIN.content, self.core("mara", sc))
+        self.assertIn(f"A sailor. The {KEY} made her.", self.core("mara", sc))
+
+    def test_earlier_turns_and_lines_about_it_are_left_out(self):
+        sc = marked()
+        sc.events.append(Event(type="narration", id="plan", seq=5, participants=["mara"],
+                               payload={"text": "Let us rehearse.", "present": ["mara"]}))
+        sc.state.session_summary = "They met.\nThey rehearsed."
+        for who in ("mara", None):
+            write = lambda: said(narrator.compile_core(sc, sc.state.cast[who], 32768) if who else narrator.compile_turn(sc, 32768))
+            sc.unsaid = {}
+            self.assertIn("Let us rehearse.", write())
+            sc.unsaid = {"origin": {"plan", "They rehearsed."}}
+            self.assertNotIn("rehearse", write())
+        sc.raised = ["origin"]
+        self.assertIn("Let us rehearse.", self.core("mara", sc))
 
     def test_the_narrator_is_when_everyone_here_knows(self):
         sc = marked()
@@ -114,24 +169,32 @@ class Guarding(unittest.TestCase):
     def last(self, sc, who="mara"):
         return narrator.compile_core(sc, sc.state.cast[who], 32768).messages[-1]["content"]
 
-    def test_who_knows_is_told_who_must_not_and_what_to_say(self):
+    def test_who_knows_is_told_the_cover_as_true(self):
         text = self.last(marked())
-        self.assertTrue(text.startswith("[Old Tom must not learn this, or suspect there is anything to learn: " + ORIGIN.content))
-        self.assertIn("Mara Vell gives only this version, as plain fact: " + ORIGIN.cover, text)
-        self.assertLess(text.index("must not learn"), text.index("Write Mara Vell's response"))
+        self.assertTrue(text.startswith("[True, and known to Mara Vell: " + ORIGIN.cover))
+        self.assertNotIn("must not learn", text)
 
     def test_without_a_cover_the_talk_turns_elsewhere(self):
         sc = marked()
         sc.world.lore[0] = ORIGIN.model_copy(update={"cover": ""})
-        self.assertIn("Mara Vell turns the talk elsewhere, naturally.", self.last(sc))
+        self.assertIn("[If the talk comes to \u201cWhere she is from\u201d, Mara Vell speaks of something else.]", self.last(sc))
+        sc.world.lore[0] = ORIGIN.model_copy(update={"cover": "", "name": "The Moonwell"})
+        self.assertNotIn("If the talk", self.last(sc))
+
+    def test_when_the_player_raises_it_they_are_told_who_must_not_learn(self):
+        sc = marked()
+        sc.raised = ["origin"]
+        text = self.last(sc)
+        self.assertTrue(text.startswith("[Old Tom must not learn this, or suspect there is anything to learn: " + ORIGIN.content))
+        self.assertIn("Mara Vell gives only this version, as plain fact: " + ORIGIN.cover, text)
 
     def test_not_said_to_one_who_does_not_know(self):
-        self.assertNotIn("must not learn", self.last(marked(), "tom"))
+        self.assertNotIn("True, and known", self.last(marked(), "tom"))
 
     def test_not_once_everyone_here_knows(self):
         sc = marked()
         sc.state.knowledge.append(CharacterKnowledge(character_id="tom", fact_id="origin"))
-        self.assertNotIn("must not learn", self.last(sc))
+        self.assertNotIn("True, and known", self.last(sc))
 
 
 class Turn(TurnsBase):
@@ -144,6 +207,10 @@ class Turn(TurnsBase):
         self.change(lambda st: st.knowledge.append(CharacterKnowledge(character_id=self.pid, fact_id="origin")))
         service.change_scene(self.t, self.cid, SceneChange(present=[self.mara.id, self.tom.id]))
         self.model.extract = "{}"
+        self.judge = Judge()
+        patch = mock.patch.object(fortuna, "client", lambda: self.judge)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def state(self):
         return self.t.campaigns.load_state(self.cid)
@@ -224,37 +291,109 @@ class Turn(TurnsBase):
         self.model.tokens = ["Fog. ", "More fog."]
         out = self.turn("I wait.")
         self.assertEqual(([x["token"] for x in out if "token" in x], self.writers(out)), (["Fog. ", "More fog."], []))
-        self.assertEqual(self.model.hint_prompts + self.model.state_prompts, [])
+        self.assertEqual(self.judge.asked + self.model.state_prompts, [])
         self.assertNotIn("guarded", self.last().provenance)
 
-    # --- S-4: the check
-    def test_a_hint_is_written_again_and_never_sent(self):
-        self.model.takes = [['She nods. ', HINT], ['She nods.']]
-        self.model.hint_answers = ["2"]
+    # --- S-12: what is shown while it is written, and the check after
+    def test_it_streams_by_the_sentence(self):
+        self.model.takes = [["The rain ", "falls. She ", "turns away", " from it."]]
         out = self.turn("I wait.", to=self.mara.id)
-        self.assertEqual(self.text(out), "[Mara Vell] She nods.")
-        self.assertIn(HINT, self.model.prompts[1][0][-1]["content"])
-        self.assertEqual([(h["member"], h["outcome"]) for h in self.last().provenance["hints"]], [(self.mara.id, "rewritten")])
+        self.assertEqual([x["token"] for x in out if "token" in x], ["[Mara Vell] The rain falls.", " She turns away from it."])
 
-    def test_a_second_hint_is_cut(self):
-        self.model.tokens = [f"She waits. {HINT} She sits."]
-        self.model.hint_answers = ["2", "2"]
+    def test_a_sentence_with_its_words_is_never_sent(self):
+        self.model.takes = [["She waits. The Moon", "well made me. She sits."]]
         out = self.turn("I wait.", to=self.mara.id)
-        self.assertEqual(self.text(out), "[Mara Vell] She waits. She sits.")
-        self.assertEqual([h["outcome"] for h in self.last().provenance["hints"]], ["rewritten", "cut"])
+        self.assertNotIn("made me", self.text(out))
+        self.assertEqual(out[-1]["text"], "[Mara Vell] She waits. She sits.")
+        self.assertEqual([(h["member"], h["outcome"]) for h in self.last().provenance["hints"]], [(self.mara.id, "cut")])
 
-    def test_an_answer_that_cannot_be_read_lets_nothing_through(self):
-        for bad in ("", "Perhaps line 9", "all of them"):
-            self.model.takes, self.model.hint_answers = [["One waits."], ["Two waits."], ["Three waits."]], [bad, bad]
-            out = self.turn("I wait.")
-            self.assertTrue(self.text(out).endswith("] Three waits."), (bad, self.text(out)))
-            self.assertEqual(self.text(out).count("waits"), 1)
+    def test_what_everyone_hears_anyway_is_no_slip(self):
+        self.model.takes = [["She looks at the Moonwell."]]
+        out = self.turn("I point at the Moonwell.", to=self.mara.id)           # said openly: Fortuna says it is no aside
+        self.assertEqual(self.text(out), "[Mara Vell] She looks at the Moonwell.")
+        self.model.takes = [["He looks at the Moonwell."]]                      # and who doesn't know can't give it away
+        self.assertIn("Moonwell", self.text(self.turn("I wait.", to=self.tom.id)))
+
+    def test_a_lone_writer_speaks_for_nobody_else(self):
+        self.model.takes = [["She nods.\n\n\"And how much do I need to know?\" Old Tom asks. \"Tell me.\"\n\nShe sits.\n\n"
+                             "Old Tom's laugh rumbles out. \"Aye.\"\n\n[Old Tom] \"Well?\"\n\n\"Evening,\" she says to Old Tom."]]
+        out = self.turn("I wait.", to=self.mara.id)
+        want = "[Mara Vell] She nods.\n\nShe sits.\n\n\"Evening,\" she says to Old Tom."
+        self.assertEqual(self.text(out), want)
+        self.assertEqual(out[-1]["text"].replace("[Mara Vell] ", ""), want.replace("[Mara Vell] ", ""))
+
+    def test_a_part_that_gives_it_away_is_written_again_once(self):
+        self.model.takes = [["She winks."], ["She nods."]]
+        self.judge.yes["Would Old Tom, hearing"] = lambda s: 0.9 * ("winks" in s)
+        out = self.turn("I wait.", to=self.mara.id)
+        i = next(i for i, x in enumerate(out) if "retry" in x)
+        self.assertEqual("".join(x.get("token", "") for x in out[i:]), "[Mara Vell] She nods.")
+        self.assertEqual(out[-1]["text"], "[Mara Vell] She nods.")
+        self.assertEqual(self.last().provenance["hints"], [{"member": self.mara.id, "sentence": "", "outcome": "rewritten"}])
+        self.model.takes = [["She winks."], ["She winks twice."]]
+        self.assertEqual(self.turn("I wait.", to=self.mara.id)[-1]["text"], "[Mara Vell] She winks twice.")
+
+    def test_a_rewrite_shows_what_came_before_it_again(self):
+        self.spoken_to_narrator()
+        self.model.takes = [["He grunts."], ["She winks."], ["She nods."]]
+        self.judge.yes["Would Old Tom, hearing"] = lambda s: "winks" in s
+        out = self.turn("I turn to Old Tom.")
+        i = next(i for i, x in enumerate(out) if "retry" in x)
+        self.assertEqual("".join(x.get("token", "") for x in out[i:]), "[Old Tom] He grunts.\n\n[Mara Vell] She nods.")
+        self.assertEqual(out[-1]["text"], "[Old Tom] He grunts.\n\n[Mara Vell] She nods.")
+
+    def test_without_fortuna_the_words_alone_decide(self):
+        for judge in (Judge(on=False), Judge()):
+            judge.yes = {q: lambda s: fortuna.FortunaError("down") for q in ("Would", "Does")}
+            self.judge = judge
+            self.model.takes = [["She waits. From the Moonwell. She sits."]]
+            self.assertEqual(self.turn("I wait.", to=self.mara.id)[-1]["text"], "[Mara Vell] She waits. She sits.")
 
     def test_nothing_left_is_an_error_and_stores_nothing(self):
-        n, self.model.tokens, self.model.hint_answers = len(self.t.campaigns.read_timeline(self.cid)), [HINT], ["1", "1"]
+        n, self.model.tokens = len(self.t.campaigns.read_timeline(self.cid)), [f"The {KEY} made me."]
         out = self.turn("I wait.", to=self.mara.id)
         self.assertEqual((out[-1], self.text(out)), ({"error": service.EMPTY_NARRATION}, ""))
         self.assertEqual(len(self.t.campaigns.read_timeline(self.cid)), n)
+
+    # --- S-12: what they are given of earlier, and of the player's action
+    def test_a_private_turn_about_it_is_left_out_and_asked_about_once(self):
+        service.change_scene(self.t, self.cid, SceneChange(present=[self.mara.id]))
+        self.model.tokens = ["We rehearse it."]
+        self.turn("Let us practise.", to=self.mara.id)
+        self.model.tokens = ["Gulls cry."]
+        self.turn("What a day.", to=self.mara.id)
+        service.change_scene(self.t, self.cid, SceneChange(present=[self.mara.id, self.tom.id]))
+        self.judge.yes["Does this touch"] = lambda s: "rehearse" in s
+        for _ in range(2):
+            self.turn("I wait.", to=self.mara.id)
+            sent = str(self.model.prompts[-1][0])
+            self.assertNotIn("rehearse", sent)
+            self.assertNotIn("practise", sent)
+            self.assertIn("Gulls cry.", sent)
+        asked = [s for q, s in self.judge.asked if q.startswith("Does this touch") and "rehearse" in s]
+        self.assertEqual(len(asked), 1)
+
+    def test_without_fortuna_a_private_turn_with_its_words_is_left_out_whole(self):
+        self.judge.on = False
+        service.change_scene(self.t, self.cid, SceneChange(present=[self.mara.id]))
+        self.model.tokens = [f"She points at the {KEY}. Nobody else must hear."]
+        self.turn("Let us practise.", to=self.mara.id)
+        service.change_scene(self.t, self.cid, SceneChange(present=[self.mara.id, self.tom.id]))
+        self.model.tokens = ["She waits."]
+        self.turn("I wait.", to=self.mara.id)
+        self.assertNotIn("Nobody else must hear", str(self.model.prompts[-1][0]))
+
+    def test_what_is_whispered_reaches_only_who_knows(self):
+        self.spoken_to_narrator()
+        self.judge.yes["Does this hold"] = lambda s: "whisper" in s
+        action = f"I sit down. I whisper to Mara: the {KEY} must stay ours."
+        self.model.tokens = ['"Hm."']
+        self.turn(action)
+        by = {p[0][0]["content"].split(" in a long")[0]: str(p[0]) for p in self.model.prompts[-2:]}
+        self.assertIn("must stay ours", by["You are Mara Vell"])
+        self.assertIn("Old Tom must not learn this", by["You are Mara Vell"])
+        self.assertNotIn("must stay ours", by["You are Old Tom"])
+        self.assertIn("I sit down.", by["You are Old Tom"])
 
     def test_another_take_and_a_draft_go_the_same_way(self):
         self.model.tokens = ['"Hm."']
@@ -278,9 +417,8 @@ class Turn(TurnsBase):
 
     def test_the_checks_do_not_need_the_guard_option(self):
         service.set_options(self.t, self.cid, CampaignOptionsRequest(guard=False))
-        self.model.tokens = ['"Hm."']
-        self.turn("I wait.", to=self.tom.id)
-        self.assertEqual(len(self.model.hint_prompts), 1)
+        self.model.tokens = [f"She waits. The {KEY}."]
+        self.assertEqual(self.turn("I wait.", to=self.mara.id)[-1]["text"], "[Mara Vell] She waits.")
 
     # --- someone who isn't here yet
     def test_someone_called_counts_as_here(self):
@@ -288,7 +426,7 @@ class Turn(TurnsBase):
         self.model.takes = [["[Old Tom] \"Who calls?\""], ['"Us."']]
         out = self.turn("I trump Old Tom.")
         self.assertEqual(self.writers(out), ["", "Mara Vell"])
-        self.assertIn("Old Tom must not learn this", self.model.prompts[1][0][-1]["content"])
+        self.assertIn("True, and known to Mara Vell", self.model.prompts[1][0][-1]["content"])
 
     def test_someone_only_named_who_comes_in_anyway_is_written_again(self):
         service.change_scene(self.t, self.cid, SceneChange(present=[self.mara.id]))
@@ -305,7 +443,8 @@ class Turn(TurnsBase):
 
     # --- S-5: only the player lets it out
     def test_a_slip_teaches_nobody(self):
-        self.model.tokens = [f'"I came from the {KEY}," she says to Old Tom.']
+        self.judge.yes["Does this hold"] = lambda s: 1             # raised with her, so she is shown it
+        self.model.tokens = ['"I climbed out of a well," she says to Old Tom.']
         self.model.extract = ('{"told": [{"who": "Old Tom", "fact": "origin"}], "found_out": ["origin"]}')
         self.turn(f"I look for the {KEY}.", to=self.mara.id)
         self.assertFalse(self.knows(self.tom.id))
@@ -314,6 +453,7 @@ class Turn(TurnsBase):
         self.assertEqual(why, [state_mod.ONLY_THE_PLAYER] * 2)
 
     def test_the_players_plain_statement_does_and_the_same_turn_may_answer_it(self):
+        self.judge.on = False
         self.model.state_answer, self.model.tokens = "YES", ['"I never!"']
         out = self.turn(f"\"Tom, Mara climbed out of the {KEY}.\"")
         self.assertTrue(self.knows(self.tom.id))
@@ -324,17 +464,31 @@ class Turn(TurnsBase):
         self.assertEqual(self.writers(self.turn("I wait.")), [])
 
     def test_it_is_kept_when_the_changes_come_after(self):
+        self.judge.on = False
         self.model.state_answer, self.model.tokens = "YES", ['"I never!"']
         self.turn("\"She climbed out of it.\"", changes_after=True)
         self.assertTrue(self.knows(self.tom.id))
 
+    def test_fortuna_says_whether_it_was_told_else_the_model(self):
+        self.model.tokens = ['"Hm."']
+        self.model.state_answer = "YES"
+        self.judge.yes["Does Wren plainly tell"] = lambda s: 0.55
+        self.turn("There is something about her, Tom.")
+        self.assertFalse(self.knows(self.tom.id))
+        self.assertEqual(self.model.state_prompts, [])
+        self.judge.yes["Does Wren plainly tell"] = lambda s: 0.8
+        self.turn("She climbed out of it, Tom.")
+        self.assertTrue(self.knows(self.tom.id))
+
     def test_unsure_is_no(self):
+        self.judge.on = False
         for answer in ("NO", "", "Maybe", "Yes and no"):
             self.model.state_answer, self.model.tokens = answer, ['"Hm."']
             self.turn("There is something about her, Tom.")
             self.assertFalse(self.knows(self.tom.id), answer)
 
     def test_a_player_who_does_not_know_it_tells_nothing(self):
+        self.judge.on = False
         self.change(lambda st: st.knowledge.clear())
         self.model.state_answer, self.model.tokens = "YES", ['"Hm."']
         self.turn("She climbed out of the well!")
@@ -343,17 +497,6 @@ class Turn(TurnsBase):
 
     def test_the_debug_views_show_the_first_writers_prompt(self):
         self.assertEqual(service.preview(self.t, self.cid, "I turn to Old Tom.")["voice"], self.tom.id)
-
-
-class Check(unittest.TestCase):
-    def test_reading_the_answer(self):
-        for answer, want in (("NONE", set()), ("None.", set()), ("2", {2}), ("[1], [3]", {1, 3}), ("", {1, 2, 3}),
-                             ("0", {1, 2, 3}), ("2 and 7", {1, 2, 3})):
-            self.assertEqual(secrets_check.parse_hints(answer, 3), want, answer)
-
-    def test_cutting_counts_across_paragraphs(self):
-        segs = [{"speaker": "", "text": "One. Two."}, {"speaker": "A", "text": "Three."}, {"speaker": "B", "text": "Four. Five."}]
-        self.assertEqual([s["text"] for s in secrets_check.cut(segs, {2, 3, 5})], ["One.", "Four."])
 
 
 if __name__ == "__main__":

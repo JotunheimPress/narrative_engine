@@ -201,7 +201,6 @@ class SharedSecret(Fixture):
         self.assertEqual({p for p in SHARED if m(p) not in found}, set())
 
     def test_no_player_route_returns_a_marker(self):
-        self.model.hint_answers = ["1"] * 40
         reads = self.player_reads()
         leaks = {op: sorted(set(MARK.findall(text))) for op, text in reads.items() if MARK.search(text)}
         self.assertEqual(leaks, {})

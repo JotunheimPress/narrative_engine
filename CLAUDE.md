@@ -674,10 +674,11 @@ modes and touches neither.
 - **Knowledge visibility** (`campaign/knowledge.py`): who knows a lore entry comes from records,
   never from its label alone. A `guarded` entry is a secret some characters share, with the `cover` they give
   instead; `knowledge.guarded_from` says which are in force in a scene (SHARED_SECRETS_PLAN.md).
-  In such a turn (`service._write_guarded`) each character is written alone, whoever doesn't know the secret (and the
-  narrator) never gets a sentence with its `keys` (`knowledge.without`, applied to whole prompt layers, so a new layer
-  must go through `narrator._hide`), and each part is checked before it is sent (`secrets_check.py`). A `told` or
-  `found_out` never gives a guarded fact away: only the player's own words or `tell` do.
+  In such a turn (`service._write_guarded`) each character is written alone and nobody's prompt has the secret, not even
+  the prompt of who knows it: they get the `cover` as true (`narrator.hidden_from`, `_guarding`). Sentences with its `keys`
+  are cut from whole layers (`knowledge.without`; a new layer must go through `narrator._hide`), and private earlier turns
+  about it are left out (`scene.unsaid`). Fortuna decides which, and whether the player told it (`secrets_check.py`; off: the
+  `keys`). A `told` or `found_out` never gives a guarded fact away: only the player's own words or `tell` do.
 - **The cast in circles** (`campaign/cast.py`, phase 2): core / side / associate / ephemeral,
   with presence separate from tier and directed relationship edges. Plain functions over
   `WorldState`. Speaker names resolve by full name, alias, unshared given name (`cast.given_name`,

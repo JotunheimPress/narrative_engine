@@ -137,6 +137,12 @@ def _words_of(entries: Iterable[LoreEntry]) -> Optional[re.Pattern]:
     return re.compile(r"(?<!\w)(?:" + "|".join(re.escape(w).replace(r"\ ", r"\s+") for w in words) + ")", re.I)
 
 
+def holds(text: str, entries: Iterable[LoreEntry]) -> bool:
+    """Whether `text` has one of the secrets' `keys` in it."""
+    found = _words_of(entries) if text else None
+    return bool(found and found.search(text))
+
+
 def without(text: str, entries: Iterable[LoreEntry]) -> str:
     """`text` without each sentence that holds one of the secrets' `keys` (SHARED_SECRETS_PLAN.md D-5). A line that
     opens with a name or a label keeps it ("- Mara (lamplighter)"), unless that holds one too; a line left with
