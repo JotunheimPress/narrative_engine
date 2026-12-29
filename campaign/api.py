@@ -228,6 +228,9 @@ async def turn_stream(events: AsyncIterator[dict], keepalive: float = KEEPALIVE_
             if "token" in item:
                 if live_text:
                     yield sse("text", {"delta": item["token"]})
+            elif "writing" in item:
+                if live_text:
+                    yield sse("writing", item["writing"])
             elif "retry" in item:
                 if live_text:
                     yield sse("retry", {} if player else item["retry"])
@@ -502,7 +505,9 @@ def build_router(deps: CampaignDeps) -> APIRouter:
     @r.post("/campaigns/{campaign_id}/turn", operation_id="play_turn",
             responses={200: {"content": {"text/event-stream": {}},
                              "description": "SSE: `text` events ({delta}), then `done` or `error`; a "
-                                            "`retry` restarts the text; with `changes_after`, an "
+                                            "`retry` restarts the text; `writing` ({name}, "
+                                            "\"\" for the narrator) comes before each writer's part "
+                                            "of a turn a shared secret is guarded in; with `changes_after`, an "
                                             "`update` follows `done`"}})
     async def play_turn(project_id: str, campaign_id: str, body: TurnRequest):
         """One turn: the player's action, then the narration, streamed. With `draft`, the turn is

@@ -5159,7 +5159,7 @@
               },
               "text/event-stream": {}
             },
-            "description": "SSE: `text` events ({delta}), then `done` or `error`; a `retry` restarts the text; with `changes_after`, an `update` follows `done`"
+            "description": "SSE: `text` events ({delta}), then `done` or `error`; a `retry` restarts the text; `writing` ({name}, \"\" for the narrator) comes before each writer's part of a turn a shared secret is guarded in; with `changes_after`, an `update` follows `done`"
           },
           "422": {
             "content": {

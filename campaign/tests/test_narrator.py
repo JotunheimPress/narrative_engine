@@ -468,6 +468,8 @@ class StubModel:
         self.here_answer, self.here_prompts = "mentioned", []     # state.ask_here (#166)
         self.fold_answer, self.fold_prompts = "", []
         self.fail = None
+        self.hint_answers, self.hint_prompts = [], []             # secrets_check.hints, one each; then "NONE"
+        self.state_answer, self.state_prompts = "NO", []          # secrets_check.states
         self.takes = []                 # token lists for the next calls, one each; then `tokens`
 
     async def chat_generate_stream(self, messages, params):
@@ -487,6 +489,12 @@ class StubModel:
         if "will remember about" in prompt:
             self.fold_prompts.append(prompt)
             return self.fold_answer
+        if prompt.startswith("Some people in a story keep a secret."):
+            self.hint_prompts.append(prompt)
+            return self.hint_answers.pop(0) if self.hint_answers else "NONE"
+        if prompt.startswith("A secret in a story, which"):
+            self.state_prompts.append(prompt)
+            return self.state_answer
         self.guard_prompts.append(prompt)
         return self.guard_answer
 

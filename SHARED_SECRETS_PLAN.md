@@ -92,7 +92,7 @@ None.
 - Done 2026-12-29: `campaign.tests.test_shared_secrets` → 16 passed; `test_secrecy` with a guarded entry and its cover among
   the markers → passed; the whole suite → 2335 passed; `NE_PG_LIVE=1` → 626 passed. 16 deliberate breakages, all caught.
 
-### [ ] S-2: A writer who doesn't know it is never shown it
+### [x] S-2: A writer who doesn't know it is never shown it
 - Files: `campaign/narrator.py`, `campaign/knowledge.py`, `campaign/memory.py`, tests
 - Interfaces: `knowledge.without(text, guarded) -> str`, applied to every layer in D-5.
 - Check: a fixture campaign has the marker word in every place D-5 names. The prompt of a character who doesn't
@@ -100,8 +100,11 @@ None.
   guarded entry, `test_prompt_golden.py` is unchanged.
 - Needs: S-1
 - Ticket: #69
+- Done 2026-12-29: `campaign.tests.test_guarded_turns` → 38 passed (S-2 to S-5 together); `test_prompt_golden` unchanged. With the live
+  campaign's data and the secret added in memory only, the father's prompt holds neither half of it; what is left is a
+  line he said himself.
 
-### [ ] S-3: Those who know it guard it
+### [x] S-3: Those who know it guard it
 - Files: `campaign/narrator.py` (`compile_core`), tests
 - Values: the closing note, with one line per secret: "{unaware} must not learn this, or suspect there is anything to
   learn: {content} Asked about it, {name} gives only this version, as plain fact: {cover} No hints, no loaded
@@ -111,8 +114,9 @@ None.
   everyone present knows.
 - Needs: S-1
 - Ticket: #70
+- Done 2026-12-29: `campaign.tests.test_guarded_turns` → 38 passed (S-2 to S-5 together).
 
-### [ ] S-4: On a guarded turn each character is written alone and checked first
+### [x] S-4: On a guarded turn each character is written alone and checked first
 - Files: `campaign/service.py` (`generate`), new `campaign/secrets_check.py`, `campaign/api.py`,
   `openapi/v1.json`, tests
 - Interfaces: `secrets_check.hints(model, text, guarded, speaker) -> Optional[str]` (the sentence, or None);
@@ -123,13 +127,17 @@ None.
   Player routes never carry `hints` or `guarded`.
 - Needs: S-2, S-3
 - Ticket: #71
+- Done 2026-12-29: `campaign.tests.test_guarded_turns` → 38 passed (S-2 to S-5 together); `test_secrecy` with every turn guarded → passed; the
+  whole suite → 2381 passed; `NE_PG_LIVE=1` → 629 passed. 33 deliberate breakages of S-2 to S-5, all caught. Not tried
+  with the model: that is S-6.
 
-### [ ] S-5: Only the player lets it out
+### [x] S-5: Only the player lets it out
 - Files: `campaign/state.py`, `campaign/service.py`, tests
 - Check: a character's slip changes nobody's knowledge; the player's plain statement does; a vague one doesn't; after it,
   the same scene is no longer guarded for that character.
 - Needs: S-1, S-4
 - Ticket: #72
+- Done 2026-12-29: `campaign.tests.test_guarded_turns` → 38 passed (S-2 to S-5 together).
 
 ### [ ] S-6: Measured on the scene that failed (uses the GPU: ask first)
 - What: the scene copied to a scratch campaign, never the player's own, with the secret recorded. Four player
@@ -221,5 +229,19 @@ Each is its own change, after Part A, and none waits for another.
 - **D-15: The secret and its cover go through every file format** (SillyTavern World Info, cards and seed packs too, not
   only the hub and adventure files S-1 named). Otherwise a secret taken through one would come back unguarded.
 - **D-16: `guarded_from` also takes `players`,** every player character when there are several: each is judged alone.
+- **D-17: `hints` gives sentence numbers, not one sentence,** as the guard's judge does: several can be cut, and an answer
+  that names no line of the part can't be read, so the whole part counts as a hint.
+- **D-18: A character's own prompt never holds a secret they don't know, on any turn,** not only a guarded one.
+- **D-19: On a guarded turn the narrator doesn't see the secret's sentences in earlier turns either.** It was there for all
+  of them, and D-5 only spares the turns a character saw themselves. Cost: a private talk about it reads with gaps.
+- **D-20: Someone away counts as in the scene when the turn calls, greets or reaches them** ("I trump Gérard"). Only named,
+  they don't; the narrator's text is then held back until it is known they didn't come in, and written again as a guarded
+  turn if they did. Cost: those turns don't stream. Nearby counts as in the scene.
+- **D-21: When the scene moves or time passes, only the narrator and whoever was spoken to write,** since who comes along
+  isn't known yet. Characters not written that turn are not taken to have gone quiet.
+- **D-22: On a guarded turn another character's line in someone's part goes only if it was tagged as theirs.** Read from
+  the words, '"Evening," she says to Old Tom' was taken for Old Tom's, and lost.
+- **D-23: Everyone present who didn't know learns it when the player plainly tells it,** and may answer in that same turn.
+  `writing` events go where `text` does, so not to a player's view that has no live text.
 - Not covered by S-8: a sheet that gives only a school year or a birth date isn't recognised, and text the player or GM edits
   into a stored turn isn't checked.

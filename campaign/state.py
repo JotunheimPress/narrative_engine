@@ -100,6 +100,9 @@ async def where_when(model, state: WorldState, persona: PlayerCharacter, turn_li
 # --------------------------------------------------------------------------
 # The extraction prompt
 # --------------------------------------------------------------------------
+ONLY_THE_PLAYER = "a shared secret: only the player lets it out"
+
+
 def build_prompt(state: WorldState, persona: PlayerCharacter, turn_lines: List[str],
                  candidates: List[LoreEntry], promote: Optional[List[str]] = None) -> str:
     """The extraction prompt. `promote` is the names a promotion may be suggested for
@@ -459,6 +462,8 @@ def apply(state: WorldState, proposal: Optional[dict], *, persona: PlayerCharact
         e = _fact(fid, by_id)
         if e is None:
             r.no({"found_out": fid}, "not one of this turn's facts")
+        elif e.guarded:                       # a slip tells nobody (SHARED_SECRETS_PLAN.md D-9)
+            r.no({"found_out": fid}, ONLY_THE_PLAYER)
         elif all(knowledge.knows(e, state, x, member_templates, persona if x == pid else None) for x in finders):
             r.no({"found_out": fid}, "the player already knows it")
         elif not (_secret_evidence(e, turn_text) if e.visibility != "public" else _evidence(e, turn_text)):
@@ -486,6 +491,9 @@ def apply(state: WorldState, proposal: Optional[dict], *, persona: PlayerCharact
             continue
         if e is None:
             r.no(item, "not one of this turn's facts")
+            continue
+        if e.guarded:
+            r.no(item, ONLY_THE_PLAYER)
             continue
         if mid not in here:
             r.no(item, f"{state.cast[mid].display_name} wasn't in the scene")

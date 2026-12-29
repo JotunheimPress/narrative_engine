@@ -309,12 +309,68 @@ class CampaignScene:
     actors: List[str] = field(default_factory=list)                # who acted this turn, by member id (#6)
     story: str = ""                       # the storyteller's pressure for this turn (campaign/story.py); narrator only
     story_now: str = ""                   # and its closing line, when something should happen this turn
+    reached: List[str] = field(default_factory=list)      # members away whom the turn calls or brings in
+    alone: List[str] = field(default_factory=list)        # names written on their own this turn (guarded turns)
+    so_far: str = ""                      # what other writers wrote before this one, this turn
     coming: str = ""                      # what the timeline told the narrator is to come, for a debug view to hide
 
 
 def pcs(scene: CampaignScene) -> List[PlayerCharacter]:
     """Every player character in the scene's campaign, the first being `scene.player`."""
     return scene.players or [scene.player]
+
+
+def in_scene(scene: CampaignScene) -> List[str]:
+    """Who may hear what is said: everyone present or near by, and whoever is called or brought in this turn
+    (a telephone, a Trump) (SHARED_SECRETS_PLAN.md D-3)."""
+    return list(dict.fromkeys([*scene.state.present(include_nearby=True), *scene.reached]))
+
+
+def shared_secrets(scene: CampaignScene) -> List[LoreEntry]:
+    """Every secret the campaign has that some share, whoever's lore it is in."""
+    return list({e.id: e for e in all_lore(scene, whole_cast=True) if e.guarded}.values())
+
+
+def guarded_here(scene: CampaignScene) -> List[knowledge.Guarded]:
+    """The shared secrets in force this turn: someone here doesn't know one that another does."""
+    found = shared_secrets(scene)
+    return knowledge.guarded_from(found, scene.state, member_templates(scene), scene.player, in_scene(scene),
+                                  pcs(scene) if several(scene) else None) if found else []
+
+
+def hidden_from(scene: CampaignScene, member: Optional[CastMember]) -> List[LoreEntry]:
+    """The shared secrets this writer is never shown: a character's, the ones they don't know, in any turn; the
+    narrator's (None), the ones in force (SHARED_SECRETS_PLAN.md D-5)."""
+    if member is None:
+        return [g.entry for g in guarded_here(scene)]
+    templates = member_templates(scene)
+    return [e for e in shared_secrets(scene) if member.id not in knowledge.knowers(e, scene.state, templates)]
+
+
+def _hide(layers: List["Layer"], hidden: List[LoreEntry]) -> None:
+    """Those secrets' sentences out of every layer, before it is cut to size."""
+    if not hidden:
+        return
+    for layer in layers:
+        layer.head = knowledge.without(layer.head, hidden)
+        layer.items = [(k, x) for k, t in layer.items if (x := knowledge.without(t, hidden)).strip()]
+
+
+def _guarding(scene: CampaignScene, member: CastMember) -> str:
+    """What a character who shares a secret is told, beside the newest message: who here must not learn of it, and
+    what to say instead (SHARED_SECRETS_PLAN.md D-6)."""
+    names, name, out = names_of(scene), member.display_name, []
+    for g in guarded_here(scene):
+        if member.id not in g.knows:
+            continue
+        who = _joined([names.get(i, "") for i in g.unaware])
+        content, cover = " ".join(g.entry.content.split()), g.entry.cover
+        out.append(f"[{_data(who)} must not learn this, or suspect there is anything to learn: {_data(content)} "
+                   + (f"Asked about it, {name} gives only this version, as plain fact: {_data(cover)} No hints, no "
+                      f"loaded pauses, no mention of a secret or a story they agreed on.]" if cover else
+                      f"If it comes up, {name} turns the talk elsewhere, naturally. No hints, no loaded pauses, no "
+                      f"mention of a secret.]"))
+    return "\n".join(out)
 
 
 def several(scene: CampaignScene) -> bool:
@@ -885,7 +941,9 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
     player, state, world = scene.player, scene.state, scene.world
     user = everyone(scene)                 # "Wren", or "Ana, Bo and Cy" (#6)
     names = names_of(scene)
-    lore_by_id = {e.id: e for e in all_lore(scene)}
+    hidden = hidden_from(scene, None)
+    unseen = {e.id for e in hidden}
+    lore_by_id = {e.id: e for e in all_lore(scene) if e.id not in unseen}
     budget = context_tokens - context.reply_reserve(reply_tokens)
 
     rules = Layer("rules", head=_styled(CAMPAIGN_RULES.replace("{user}", user) if not several(scene) else
@@ -946,7 +1004,7 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
     scene_l = Layer("scene", "THE SCENE NOW", head=head, items=list(reversed(roster[1:])) + roster[:1])
 
     near = timeline_mod.shown(world.timeline, state, member_templates(scene))
-    chosen = [e for e in select_lore(scene) if e.id not in near.past_ids]      # those have their own layer
+    chosen = [e for e in select_lore(scene) if e.id not in near.past_ids and e.id not in unseen]      # those have their own layer
     notes, lore_out = [], []
     for e in chosen:
         note = knowledge.annotation(e, state, member_templates(scene), player, names,
@@ -967,11 +1025,14 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
     memory_l = Layer("memory", "STORY SO FAR", head=_data("\n\n".join(mem)), items=_recall_items(scene))
 
     fixed = [world_l, *player_ls, scene_l, lore_l, memory_l]
+    _hide(fixed, hidden)
+    scene.story, scene.story_now = (knowledge.without(x, hidden) for x in (scene.story, scene.story_now))
     _fit_all(fixed, budget, SHARES)
     story_l = Layer("story", "THE STORY UNDERNEATH (for you alone)", head=_data(scene.story),
                     cap=int(budget * STORY_SHARE))
-    scene.coming = timeline_mod.coming_text(near)
+    scene.coming = knowledge.without(timeline_mod.coming_text(near), hidden)
     time_l = Layer("timeline", "THE TIMES", head=_data(timeline_mod.layer(near))) if state.on else None
+    _hide([time_l] if time_l is not None else [], hidden)
     if time_l is not None:
         fixed.append(time_l)
     pressing = bool(scene.story) and story_l.tokens() <= story_l.cap
@@ -1000,7 +1061,9 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
     history = []
     for e in turns:
         actor = e.payload.get("actor") if e.type == "player_action" else ""
-        text = _data(event_text(e))
+        text = knowledge.without(_data(event_text(e)), hidden)       # the narrator was there for all of them
+        if not text.strip():
+            continue
         if actor:                                  # one of several players' actions (#6, D-6): named, one message
             text = f"{_data(state.cast[actor].display_name) if actor in state.cast else 'Player'}: {text}"
             if history and history[-1]["role"] == "user" and history[-1].get("actors"):
@@ -1010,7 +1073,7 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
                         **({"actors": True} if actor else {})})
     for h in history:
         h.pop("actors", None)
-    note = _data(scene.direction.strip()[:400])
+    note = knowledge.without(_data(scene.direction.strip()[:400]), hidden)
     latest = _data(scene.player_input[:PLAYER_INPUT_CHARS]) or f"({user} waits to see what happens.)"
     focus = (f"[Continue the story from {user}'s action above. Write what happens and what the "
              f"others say and do, tagging each speaker. Leave {user}'s words, choices and feelings "
@@ -1038,7 +1101,10 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
     held = held_names(state, shown)
     if held:
         focus += f"\n[Never write for {' or '.join(held)}: the GM voices them.]"
-    habits = scene_habits.prompt_line(scene.events, state, resting=scene.limits.rested if scene.limits else ())
+    if scene.alone:
+        focus += f"\n[Never write for {_joined([_data(n) for n in scene.alone], 'or')}: another writer plays them.]"
+    habits = knowledge.without(scene_habits.prompt_line(
+        scene.events, state, resting=scene.limits.rested if scene.limits else ()), hidden)
     if habits:
         focus = f"[{_data(habits)}]\n" + focus
     limit = scene_limits.prompt_line(scene.limits, state, user)
@@ -1047,6 +1113,7 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
     focus = _style_again(focus, world)
     if pressing and scene.story_now:         # last, where it is followed: before "continue from …" it was passed over
         focus += f"\n[{_data(scene.story_now)}]"
+    scene.retake = knowledge.without(scene.retake, hidden)
     if scene.retake:                         # its own line: joined to the note, it buried the note (D-27)
         focus = f"[{_data(scene.retake)}]\n" + focus
     if note and scene.player_input.strip():
@@ -1695,6 +1762,7 @@ def compile_core(scene: CampaignScene, member: CastMember, context_tokens: int,
 
     # What they know: triggered lore whose knowers include them (public lore included), and
     # their own secrets whether triggered or not.
+    hidden = hidden_from(scene, member)
     lore_by_id = {e.id: e for e in all_lore(scene)}
     mine = [lore_by_id[s] for s in t.secret_ids if s in lore_by_id]
     known, seen_ids = [], set()
@@ -1741,8 +1809,12 @@ def compile_core(scene: CampaignScene, member: CastMember, context_tokens: int,
                                               memory.scenes_seen(state, scene.events, member.id, also)])
                      + _recall_items(scene))
     fixed = [self_l, *player_ls, scene_l, lore_l, memory_l]
+    _hide(fixed, hidden)
+    if moving:
+        moving = [x for m in moving if (x := knowledge.without(m, hidden)).strip()]
     _fit_all(fixed, budget, CORE_SHARES)
     time_l = Layer("timeline", "THE TIMES", head=_data(timeline_mod.layer(near, name))) if state.on else None
+    _hide([time_l] if time_l is not None else [], hidden)
     if time_l is not None:
         fixed.append(time_l)
     lore_l.items.reverse()
@@ -1772,18 +1844,24 @@ def compile_core(scene: CampaignScene, member: CastMember, context_tokens: int,
         latest = _data(scene.player_input[:PLAYER_INPUT_CHARS]) or f"({user} wait for {name}.)"
         focus = (f"[Write {name}'s response, starting with [{name}]. Only {name}: no one else's words or "
                  f"actions, and nothing {anyone} says, does or decides.{length_line(scene.reply_length)}]")
+    if scene.so_far:                       # what the others did first, this turn
+        latest += f"\n\n(So far this turn)\n{_data(scene.so_far)}"
     focus = _style_again(focus, scene.world)
-    habits = scene_habits.prompt_line(scene.events, state, member.id)
+    habits = knowledge.without(scene_habits.prompt_line(scene.events, state, member.id), hidden)
     if habits:
         focus = f"[{_data(habits)}]\n" + focus
     limit = scene_limits.prompt_line(scene.limits, state, user, core=True)
     if limit:
         focus = f"[{limit}]\n" + focus
-    if scene.retake:
-        focus = f"[{_data(scene.retake)}]\n" + focus
-    if scene.direction.strip():
-        focus = (f"[The player's note for this turn, out of character: {_data(scene.direction.strip()[:400])}]\n"
-                 + focus)
+    retake = knowledge.without(scene.retake, hidden)
+    if retake:
+        focus = f"[{_data(retake)}]\n" + focus
+    direction = knowledge.without(scene.direction.strip()[:400], hidden)
+    if direction:
+        focus = f"[The player's note for this turn, out of character: {_data(direction)}]\n" + focus
+    guarding = _guarding(scene, member)
+    if guarding:
+        focus = f"{guarding}\n{focus}"
     focus = _minors_last(focus, scene)
     tail = [{"role": "user", "content": latest}, {"role": "system", "content": focus}]
     used = sum(context.message_tokens(m) for m in [{"role": "system", "content": system}] + ahead + tail)
