@@ -48,7 +48,7 @@ None.
 - Check: `.venv/bin/python -m unittest campaign.tests.test_moves campaign.tests.test_secrecy`: each rule, no event or
   revision made, a player's token refused, a model that answers with prose or nothing.
 - Needs: nothing
-- Ticket:
+- Ticket: #83
 
 ### [ ] S-2: Fortuna marks doubtful moves, and the choice is kept
 - Files: `campaign/moves.py`, `campaign/service.py`, `campaign/models.py`, `openapi/v1.json`, `campaign/tests/test_moves.py`
@@ -60,7 +60,7 @@ None.
 - Check: `test_moves` with a stand-in Fortuna: above and below each threshold, Fortuna off, slow and broken;
   `test_drafts` and `test_secrecy` pass with a marker in `plan`; the whole suite passes.
 - Needs: S-1
-- Ticket:
+- Ticket: #84
 
 ### [ ] S-3: Measured: is it worth a screen? (uses the GPU: ask first)
 - Files: new `eval/campaign/moves.py`, `eval/campaign/moves_cases.json`
@@ -70,7 +70,7 @@ None.
   said; at most 3 of 36 moves are marked wrongly; the moves take at most 15 s (median); the draft with a move is liked
   as much or better in at least 8 of 12. **If it misses, stop and report: MythWarden's part isn't built.**
 - Needs: S-2
-- Ticket:
+- Ticket: #85
 
 ### [ ] S-4: A move can't let out a shared secret
 - Files: `campaign/moves.py`, `campaign/tests/test_moves.py`
@@ -78,14 +78,14 @@ None.
   it. A move that holds a guarded secret's words (`knowledge.holds`) is refused by rule.
 - Check: `test_moves`: refused on a guarded turn, untouched on any other.
 - Needs: S-1, and `feature/shared-secrets-guarded` merged (`SHARED_SECRETS_PLAN.md`)
-- Ticket:
+- Ticket: #86
 
 ### [ ] S-5: Live (changes a running service: ask first)
 - What: tag the running image as a rollback, then `./run-podman.sh --rebuild` from a clean `master`. No migration. To
   undo: start the tagged image.
 - Check: health is ok, an ordinary Whimsy turn and an ordinary MythWarden draft still work, and `POST …/moves` answers.
 - Needs: S-3 passed, S-4
-- Ticket:
+- Ticket: #87
 
 ## Likely failures
 1. The three moves are one idea said three ways → the prompt asks for a different person or cause in each → S-3's reading.
