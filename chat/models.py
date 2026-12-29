@@ -137,8 +137,10 @@ class RelationshipDefault(BaseModel):
     social_acceptance: Optional[float] = Field(None, ge=0, le=100)     # None: the card's
 
     def relationship(self, template_id: str, player_id: str) -> Relationship:
-        """The relationship as it starts: these values, nothing reached yet."""
-        return Relationship(character_id=template_id, persona_id=player_id, **self.model_dump())
+        """The relationship as it starts: these values, and the milestones they are already past."""
+        from chat.relationship import begun                                # it imports this module
+
+        return begun(Relationship(character_id=template_id, persona_id=player_id, **self.model_dump()))
 
 
 class Pairing(BaseModel):

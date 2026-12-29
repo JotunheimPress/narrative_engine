@@ -377,7 +377,7 @@ class Defaults(RelBase):
                                                                "emotional_intimacy", "physical_willingness")},
                                           "power_dynamic": None, **{k: float(v) for k, v in self.FAMILY.items()}})
         rel = self.tenant().chats.pairing(self.mum["id"], self.eli["id"]).relationship
-        self.assertEqual((rel.character_id, rel.persona_id, rel.milestones), (self.mum["id"], self.eli["id"], []))
+        self.assertEqual((rel.character_id, rel.persona_id, rel.milestones), (self.mum["id"], self.eli["id"], ["friends", "close"]))
         chat = self.chat(template_id=self.mum["id"], player_id=self.eli["id"])
         self.id = chat["id"]
         self.turn(text="Hello, Mother.")
@@ -385,6 +385,27 @@ class Defaults(RelBase):
         rel = self.tenant().chats.pairing(self.mum["id"], self.eli["id"]).relationship
         self.assertGreaterEqual(rel.trust, 70.0)                            # the turn went on from the default
         self.assertEqual(rel.social_acceptance, 90.0)
+
+    COUPLE = {"affection": 90, "trust": 95, "attraction": 75, "emotional_intimacy": 90, "physical_willingness": 85}
+
+    def test_what_a_start_is_already_past_is_never_announced(self):
+        self.model.feel = "joy"
+        self.c.put(self.url(self.mum["id"]) + "/default", json=self.COUPLE)
+        self.id = self.chat(template_id=self.mum["id"], player_id=self.eli["id"])["id"]
+        self.assertNotIn("milestones", self.turn(text="Good morning, love.")[-1][1])
+        self.assertEqual(self.saved().pending_milestone, "")
+
+    def test_what_a_start_is_not_past_still_comes(self):
+        self.model.feel = "joy"
+        self.c.put(self.url(self.mum["id"]) + "/default", json={"affection": 63, "trust": 63})      # a Friend, nearly Close
+        self.id = self.chat(template_id=self.mum["id"], player_id=self.eli["id"])["id"]
+        self.assertEqual(self.turn(text="hi")[-1][1]["milestones"], ["You and Lady Halden have grown close."])
+
+    def test_a_scenario_chat_starts_past_them_too(self):
+        self.model.feel = "joy"
+        sc = self.scenario(**self.COUPLE)
+        self.id = self.chat(template_id=self.mum["id"], player_id=self.eli["id"], scenario_id=sc["id"])["id"]
+        self.assertNotIn("milestones", self.turn(text="Good morning, love.")[-1][1])
 
     def test_a_scenario_chat_is_no_history_of_the_pairing(self):
         sc = self.scenario(trust=10)

@@ -482,6 +482,13 @@ def newly_reached(rel: Relationship) -> list[dict]:
     return [m for m in MILESTONES if m["id"] not in rel.milestones and m["test"](rel)]
 
 
+def begun(rel: Relationship) -> Relationship:
+    """`rel` as a start: what these values are already past counts as reached, so a couple isn't told of a first
+    kiss, nor an old friend that they have just become friends."""
+    rel.milestones = [m["id"] for m in newly_reached(rel)]
+    return rel
+
+
 def summary(rel: Relationship) -> dict:
     idx, tier = physical_tier(rel)
     return {"affection": rel.affection, "trust": rel.trust, "attraction": rel.attraction,
