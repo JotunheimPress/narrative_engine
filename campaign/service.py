@@ -20,7 +20,7 @@ from pydantic import ValidationError
 
 from campaign import assist as assist_mod
 from campaign import cast as cast_mod
-from campaign import calendar, guard, knowledge, layers, narrator
+from campaign import calendar, guard, knowledge, layers, minors, narrator
 from campaign import memory as memory_mod
 from campaign import recall as recall_mod
 from campaign import scene_habits, scene_limits
@@ -1076,6 +1076,9 @@ async def generate(tenant: Tenant, model: Model, campaign_id: str, input_text: s
         mode = mode or "narrate"                           # a take needs no action
     if not scene.player_input and not scene.direction and not mode:
         raise Refused("say what you do, or leave a (( note ))")
+    young = bool(narrator.minors_here(scene))              # SHARED_SECRETS_PLAN.md S-8
+    if young and minors.crosses(f"{scene.player_input}\n{scene.direction}"):
+        raise Refused(minors.REFUSED)
     if jobs is not None:
         if again is not None:
             await jobs.stop(tenant, campaign_id)   # a fold of the take being replaced is moot (Whimsy #79)
@@ -1094,6 +1097,10 @@ async def generate(tenant: Tenant, model: Model, campaign_id: str, input_text: s
             async for tok in model.chat_generate_stream(messages, params):
                 if isinstance(tok, str) and tok:
                     raw += tok
+                    if young and minors.crosses(raw):          # stopped here, and nothing of it is stored
+                        log.warning("campaign %s: a turn with a minor in it was stopped", campaign_id)
+                        yield {"error": minors.REFUSED}
+                        return
                     yield {"token": tok}
         except Exception as exc:
             yield {"error": str(exc)}
@@ -1683,6 +1690,7 @@ async def _gm_narration(tenant: Tenant, model: Model, campaign_id: str, segments
     p = load(tenant, campaign_id)
     revision = p.state.state_revision
     segments = _gm_segments(p, segments)
+    _young(p, narrator.join_segments(segments))
     proposal, raw_proposal, lore_ids = None, "", []
     if extract:
         text = narrator.join_segments(segments)
@@ -1736,7 +1744,7 @@ async def _chat(model: Model, messages: List[dict], max_tokens: int) -> str:
 
 ASSIST_ECHO = "the model answered with its instructions instead: try again"
 # A turn's and Write for me's errors a player may read as they are (#35 D-8, #156); any other reason is the GM's.
-PLAYER_ERRORS = (EMPTY_NARRATION, TURN_UNSAVED, TURN_MOVED_ON, ASSIST_ECHO)
+PLAYER_ERRORS = (EMPTY_NARRATION, TURN_UNSAVED, TURN_MOVED_ON, ASSIST_ECHO, minors.REFUSED)
 
 
 def _player_context(tenant: Tenant, p: Parts, player_id: str = "") -> str:
@@ -1749,6 +1757,22 @@ def _player_context(tenant: Tenant, p: Parts, player_id: str = "") -> str:
                                      mid)
 
 
+def _young(p: Parts, text: str = "") -> List[str]:
+    """The minors in the scene, for help outside a turn; refused when what the player asks for crosses the line."""
+    names = narrator.minors_here(narrator.CampaignScene(world=p.world, player=p.player, state=p.state, templates=p.templates,
+                                                        events=[], player_input="", scenario=p.scenario,
+                                                        players=list(p.players.values())))
+    if names and minors.crosses(text):
+        raise Refused(minors.REFUSED)
+    return names
+
+
+def _with_rule(messages: List[dict], young: List[str]) -> List[dict]:
+    if not young:
+        return messages
+    return [*messages[:-1], {**messages[-1], "content": f"{messages[-1]['content']}\n[{minors.rule(young)}]"}]
+
+
 async def assist(tenant: Tenant, model: Model, campaign_id: str, kind: str, input_text: str = "",
                  jobs=None, player_id: str = "") -> dict:
     """"Write for me" (`write`: the player character's next move, within `control`, never sent) or
@@ -1757,19 +1781,23 @@ async def assist(tenant: Tenant, model: Model, campaign_id: str, kind: str, inpu
     if kind not in assist_mod.KINDS:
         raise Refused("kind is write or suggest")
     p = assist_parts(tenant, campaign_id, kind, player_id)
+    young = _young(p, input_text or "")
     if jobs is not None:
         await jobs.step_aside()
     context = _player_context(tenant, p, player_id)
     p = dataclasses.replace(p, player=viewer(p, player_id)[0])
     if kind == "write":
-        messages = assist_mod.write_messages(context, p.player, input_text or "")
+        messages = _with_rule(assist_mod.write_messages(context, p.player, input_text or ""), young)
         for _ in range(2):                         # one retry when the rules come back instead
             text = assist_mod.tidy_write(await _chat(model, messages, WRITE_TOKENS), p.player)
+            if young and minors.crosses(text):
+                raise Refused(minors.REFUSED)
             if text and not assist_mod.echoes(text):
                 return {"kind": kind, "text": text}
         raise Refused(ASSIST_ECHO)
-    answer = await _chat(model, assist_mod.suggest_messages(context, p.player), 160)
-    return {"kind": kind, "suggestions": assist_mod.parse_suggestions(answer)}
+    answer = await _chat(model, _with_rule(assist_mod.suggest_messages(context, p.player), young), 160)
+    return {"kind": kind, "suggestions": [s for s in assist_mod.parse_suggestions(answer)
+                                          if not (young and minors.crosses(s))]}
 
 
 def assist_parts(tenant: Tenant, campaign_id: str, kind: str = "write", player_id: str = "") -> Parts:
@@ -1791,11 +1819,16 @@ async def write_stream(tenant: Tenant, model: Model, p: Parts, input_text: str =
     """Write for me, streamed (WHIMSY_FRONTEND_PLAN.md D-4): `token` items as the model writes, then
     the tidied text, which the client keeps in place of what streamed. An answer that echoes the rules
     sends `retry` and is written once more; a second echo is an `error`. Nothing is stored."""
+    try:
+        young = _young(p, input_text or "")
+    except Refused as exc:
+        yield {"error": str(exc)}
+        return
     if jobs is not None:
         await jobs.step_aside()
     context = _player_context(tenant, p, player_id)
     p = dataclasses.replace(p, player=viewer(p, player_id)[0])
-    messages = assist_mod.write_messages(context, p.player, input_text or "")
+    messages = _with_rule(assist_mod.write_messages(context, p.player, input_text or ""), young)
     params = {**ASSIST_PARAMS, "max_tokens": WRITE_TOKENS}
     for attempt in range(2):
         if attempt:
@@ -1805,6 +1838,9 @@ async def write_stream(tenant: Tenant, model: Model, p: Parts, input_text: str =
             async for tok in model.chat_generate_stream(messages, params):
                 if isinstance(tok, str) and tok:
                     out += tok
+                    if young and minors.crosses(out):
+                        yield {"error": minors.REFUSED}
+                        return
                     yield {"token": tok}
         except Exception as exc:          # an error event, as a turn's model failure is (#156), not a broken stream
             yield {"error": str(exc)}

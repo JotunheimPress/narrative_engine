@@ -17,7 +17,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from muninn import context
 
-from campaign import narrator
+from campaign import minors, narrator
 from campaign.models import LoreEntry, PlayerCharacter, Scenario, Template
 from campaign.player import about_user, control_note
 from chat.models import Chat
@@ -190,12 +190,14 @@ class Card:
     people: List[dict] = field(default_factory=list)
     writing: dict = field(default_factory=lambda: {"reply_length": "", "start_style": "chat"})
     scan_depth: int = SCAN_DEPTH
+    minor: bool = False                 # under 18, or looks it (campaign/minors.py)
 
 
 def card_view(template: Template, scenario: Optional[Scenario] = None) -> Card:
     """The card for a chat's prompt. A scenario chat passes its scenario: its lore is scanned beside the
     card's and its people join the card's. A card imported before parity D-28 has no `extra["card"]`
     and reads with companion's defaults (plan, likely failure 3)."""
+    minor, template = minors.template(template), minors.clean(template)
     c = card(template)
     people = join_people(template.people, scenario.people if scenario else [])
     lore = list(template.lore) + [e for e in (scenario.lore if scenario else []) if e.content.strip()]
@@ -204,7 +206,14 @@ def card_view(template: Template, scenario: Optional[Scenario] = None) -> Card:
                 scenario=_text(c.get("scenario")), system_prompt=_text(c.get("system_prompt")),
                 post_history_instructions=_text(c.get("post_history_instructions")),
                 mes_example=template.example_dialogue, lore=lore + people_lore(people), people=people,
-                writing=card_writing(template))
+                writing=card_writing(template), minor=minor)
+
+
+def minors_rule(c: Card, player: PlayerCharacter) -> str:
+    """The rule for whoever here is under 18, or looks it: the character, the player's own, and the people on
+    the card (campaign/minors.py). It goes last in every prompt."""
+    return minors.rule(([c.name] if c.minor else []) + ([player.name or "User"] if minors.player(player) else [])
+                       + [p["name"] for p in c.people if minors.text(p["about"])])
 
 
 # --- lore ----------------------------------------------------------------------------------------
@@ -620,6 +629,9 @@ def build_messages(c: Card, player: PlayerCharacter, chat: Chat, relationship_no
         tail.append(roleplay_turn_note(latest, char, user, sub, story, words))
     elif last_user:
         tail.append(focus_note(sub(last_user), char, user, story, words))
+    rule = minors_rule(c, player)
+    if rule:
+        tail.append(f"[{rule}]")
     tail = [t for t in tail if t]
     if tail:
         after.append({"role": "system", "content": "\n\n".join(tail)})
@@ -796,7 +808,12 @@ def build_narrator_messages(c: Card, player: PlayerCharacter, chat: Chat, direct
         system = NARRATOR_SYSTEM_ALONE
     return [{"role": "system", "content": substitute_macros(system, char, user)},
             {"role": "user", "content": scene_context(c, player, chat, stage_rank, direction, secrets=True)
-             + f"\n\n[{ask}]"}]
+             + f"\n\n[{ask}]" + _last(c, player)}]
+
+
+def _last(c: Card, player: PlayerCharacter) -> str:
+    rule = minors_rule(c, player)
+    return f"\n[{rule}]" if rule else ""
 
 
 def writing_style(player: PlayerCharacter) -> str:
@@ -818,7 +835,8 @@ def build_draft_messages(c: Card, player: PlayerCharacter, chat: Chat, direction
         if re.search(r"\bfirst[- ]person\b", style, re.I):
             ask += f" So {user} is I and me throughout, never {user} or he, she or they."
     return [{"role": "system", "content": substitute_macros(system, char, user)},
-            {"role": "user", "content": scene_context(c, player, chat, stage_rank, direction) + f"\n\n[{ask}]"}]
+            {"role": "user", "content": scene_context(c, player, chat, stage_rank, direction) + f"\n\n[{ask}]"
+             + _last(c, player)}]
 
 
 def build_suggest_prompt(c: Card, player: PlayerCharacter, chat: Chat, stage_rank: int = 0) -> str:
@@ -831,7 +849,7 @@ def build_suggest_prompt(c: Card, player: PlayerCharacter, chat: Chat, stage_ran
             f"starting with I: four to ten words, like I duck behind the cart / I ask {char} "
             f"who sent her. Make one bold, one careful, and one where {user} says something to "
             f"{char}. Only what {user} does; never what {char} or anyone else does. One per "
-            f"line, plain text: no labels, numbers or formatting.]")
+            f"line, plain text: no labels, numbers or formatting.]" + _last(c, player))
 
 
 def trim_narration(text: str, char: str, user: str) -> str:

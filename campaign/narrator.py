@@ -28,7 +28,7 @@ from typing import Dict, List, Optional
 
 from muninn import context
 
-from campaign import calendar, guard, layers, recall, scene_habits, scene_limits
+from campaign import calendar, guard, layers, minors, recall, scene_habits, scene_limits
 from campaign import cast as cast_mod
 from campaign import knowledge, memory
 from campaign import timeline as timeline_mod
@@ -352,7 +352,32 @@ def names_of(scene: CampaignScene) -> Dict[str, str]:
 
 
 def template_of(scene: CampaignScene, member: CastMember) -> Optional[Template]:
-    return scene.templates.get(member.template_id) if member.template_id else None
+    """The member's sheet as prompts get it (a minor's without lines that say otherwise: minors.clean)."""
+    t = scene.templates.get(member.template_id) if member.template_id else None
+    return minors.clean(t) if t is not None else None
+
+
+def minors_here(scene: CampaignScene) -> List[str]:
+    """The names of those in this prompt who are, or look, under 18: the players' characters, and whoever is in
+    view (minors.py). Read from the sheet as written, not as cleaned."""
+    out = [pc.name or "User" for pc in pcs(scene) if minors.player(pc)]
+    named = cast_mod.mentioned(scene.state, "\n".join([scene.player_input, scene.direction]))
+    for mid in dict.fromkeys([*in_view(scene), *named]):         # a core character is named without being in view
+        m = scene.state.cast[mid]
+        if m.role != "player" and m.status == "active" and member_minor(m, scene.templates):
+            out.append(m.display_name)
+    return out
+
+
+def member_minor(m: CastMember, templates: Dict[str, Template]) -> bool:
+    t = templates.get(m.template_id) if m.template_id else None
+    return (t is not None and minors.template(t)) or minors.text(m.profile, m.notes)
+
+
+def _minors_last(focus: str, scene: CampaignScene) -> str:
+    """The closing note with the rule for minors as its last line, when there are any."""
+    rule = minors.rule(minors_here(scene))
+    return f"{focus}\n[{_data(rule)}]" if rule else focus
 
 
 def member_templates(scene: CampaignScene) -> Dict[str, Template]:
@@ -1026,6 +1051,7 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
         focus = f"[{_data(scene.retake)}]\n" + focus
     if note and scene.player_input.strip():
         focus = f"[The player's note for this turn, out of character: {note}]\n" + focus
+    focus = _minors_last(focus, scene)
     tail = [{"role": "user", "content": latest}, {"role": "system", "content": focus}]
 
     used = sum(context.message_tokens(m) for m in [{"role": "system", "content": system}] + ahead + tail)
@@ -1544,7 +1570,7 @@ def retry_note(messages: List[dict], run: str, pname: str) -> List[dict]:
             f"repeat earlier turns: write what happens next, in answer to {pname}'s latest action.")
     out = [dict(m) for m in messages]
     if out and out[-1].get("role") == "system":
-        out[-1]["content"] = out[-1]["content"].rstrip() + "\n\n" + note
+        out[-1]["content"] = minors.keep_last(out[-1]["content"], note)
     else:
         out.append({"role": "system", "content": note})
     return out
@@ -1758,6 +1784,7 @@ def compile_core(scene: CampaignScene, member: CastMember, context_tokens: int,
     if scene.direction.strip():
         focus = (f"[The player's note for this turn, out of character: {_data(scene.direction.strip()[:400])}]\n"
                  + focus)
+    focus = _minors_last(focus, scene)
     tail = [{"role": "user", "content": latest}, {"role": "system", "content": focus}]
     used = sum(context.message_tokens(m) for m in [{"role": "system", "content": system}] + ahead + tail)
     cap = max(budget - used, 0)

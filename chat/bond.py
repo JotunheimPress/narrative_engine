@@ -8,6 +8,10 @@ of them run. With `intimacy` off:
 - `physical_willingness` doesn't move, no intimacy read is made and no physical milestone fires;
 - summaries leave out the physical keys.
 The emotional axes, the stages, mood and moments work as with it on.
+
+With `minor` (the character or the player's is under 18, or looks it: campaign/minors.py), `intimacy` is off
+whatever the project says, and there is no attraction either: `plain` takes it out, so the romantic stages are
+never reached, and the notes don't mention it.
 """
 from __future__ import annotations
 
@@ -64,9 +68,20 @@ def _consent(pr: R.Pronouns) -> str:
             f"{pr.p} boundaries reflect {pr.p} real feelings, never obligation.")
 
 
+def plain(rel: Relationship) -> Relationship:
+    """A minor's relationship: no attraction and nothing physical, whatever was stored or preset."""
+    return rel.model_copy(update={"attraction": 0.0, "physical_willingness": 0.0})
+
+
 def notes(rel: Relationship, char: str, user: str, power: float, social: float, pr: R.Pronouns,
-          intimacy: bool) -> Tuple[str, str]:
+          intimacy: bool, minor: bool = False) -> Tuple[str, str]:
     """(the relationship descriptor for the system block, the boundary note after the history)."""
+    if minor:                                # no stigma or power line either: both are about intimacy
+        desc = notes(plain(rel), char, user, DEFAULT_POWER, DEFAULT_SOCIAL, pr, False)[0]
+        word = ", attraction minimal"
+        if word not in desc:
+            raise RuntimeError("relationship.descriptor no longer names attraction the way it did")
+        return desc.replace(word, "", 1), ""
     desc = R.descriptor(rel, char, user, power, social, pronouns=pr)
     if intimacy:
         return desc, R.boundary_note(rel, char, user, pronouns=pr)
@@ -76,9 +91,9 @@ def notes(rel: Relationship, char: str, user: str, power: float, social: float, 
     return desc.replace(physical, ".", 1), ""
 
 
-def summary(rel: Relationship, intimacy: bool) -> dict:
-    s = R.summary(rel)
-    if not intimacy:
+def summary(rel: Relationship, intimacy: bool, minor: bool = False) -> dict:
+    s = R.summary(plain(rel) if minor else rel)
+    if not intimacy or minor:
         for k in PHYSICAL_KEYS:
             s.pop(k, None)
     return s
@@ -102,11 +117,13 @@ def move_mood(mood: MoodState, feel: str) -> None:
 
 
 async def advance(model, rel: Relationship, feel: str, reply: str, power: float, social: float,
-                  intimacy: bool) -> List[dict]:
+                  intimacy: bool, minor: bool = False) -> List[dict]:
     """Move `rel` for one reply; the milestones it reached, recorded in `rel.milestones`."""
     willing = rel.physical_willingness
     R.update(rel, feel, power, social)
-    if not intimacy:
+    if minor:
+        intimacy, rel.attraction, rel.physical_willingness = False, 0.0, 0.0
+    elif not intimacy:
         rel.physical_willingness = willing
     elif R.physical_tier(rel)[0] >= 1 and emotion.valence_of(feel) >= 0:
         # Once physical intimacy has begun and the reply is warm, acts it depicts build willingness.

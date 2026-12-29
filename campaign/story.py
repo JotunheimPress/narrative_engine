@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Tuple
 
-from campaign import calendar, timeline as era
+from campaign import calendar, minors, timeline as era
 from campaign.models import Event, StoryBeat, StoryCircle, TimelineEvent, WorldState
 from campaign.ports import RevisionClash, Tenant
 
@@ -287,6 +287,15 @@ def _words_of(text: str) -> frozenset:
     return frozenset(re.sub(r"['\u2019]s$", "", w).lower() for w in re.findall(r"[\w'\u2019-]+", text))
 
 
+def _minors(p) -> str:
+    """The rule for everyone in the story who is under 18, or looks it, last in what plans it (minors.py)."""
+    from campaign import narrator
+    rule = minors.rule([pc.name for pc in p.players.values() if minors.player(pc)]
+                       + [m.display_name for m in p.state.cast.values()
+                          if m.role != "player" and m.status == "active" and narrator.member_minor(m, p.templates)])
+    return f"\n\n[{rule}]" if rule else ""
+
+
 async def _ask(model, prompt: str, first: int, names: List[str], known: frozenset, name: str,
                want: str = "", need: str = "", span: Tuple[int, int] = (1, 1), fixed: bool = False,
                dates: Optional[Dates] = None) -> Plan:
@@ -295,8 +304,9 @@ async def _ask(model, prompt: str, first: int, names: List[str], known: frozense
     from campaign.state import parse
     count, best, problems, usable = 9 - first, None, [], {}
     for attempt in range(1 + REPAIRS):
-        ask = prompt if not problems else (prompt + "\n\nYour last answer had these problems. Answer again, whole, "
-                                           "with them put right:\n" + "\n".join(f"- {x}" for x in problems))
+        ask = prompt if not problems else minors.keep_last(
+            prompt, "Your last answer had these problems. Answer again, whole, with them put right:\n"
+            + "\n".join(f"- {x}" for x in problems))
         text, _ = await model.generate_answer_full(ask, {"max_length": PLAN_MAX_TOKENS, "temperature": 0.8,
                                                          "top_p": 0.95, "rep_pen": 1.05})
         got = parse(text) or {}
@@ -352,7 +362,7 @@ async def plan(p, model, events: List[Event]) -> StoryCircle:
              + ('"event": 0, "event_beat": 0, ' if dates.coming else "") + '"beats": ["You …", "Need …", "Go …", "Search …", "Find …", "Take …", "Return …", "Change …"]}')
     prompt = PLAN_PROMPT.format(about=text, frame=frame, beats=_table(name), who=name, pc=name, shape=shape,
                                 span=SPAN["main"].format(pc=name))
-    got = await _ask(model, prompt, 1, _players(p), _words_of(text + " " + want + " " + need), name, want, need,
+    got = await _ask(model, prompt + _minors(p), 1, _players(p), _words_of(text + " " + want + " " + need), name, want, need,
                      (1, START_MAX) if under_way else (1, 1), dates=dates)
     last = max((e.seq for e in events), default=0)
     # Beats the story had passed before there was a plan are the model's reading of it, not checked: never shown.
@@ -378,7 +388,7 @@ async def replan(p, model, events: List[Event], circle: StoryCircle, why: str = 
     shape = "{" + ('"event": 0, "event_beat": 0, ' if dates.coming else "") + '"beats": [' + ", ".join(f'"{b.name} …"' for b in BEATS[n - 1:]) + "]}"
     prompt = PLAN_PROMPT.format(about=text, frame=frame, beats=_table(name), who=name, pc=who(p), shape=shape,
                                 span=SPAN["main" if circle.kind == "main" else "episode"].format(pc=who(p)))
-    got = await _ask(model, prompt, n, _players(p), _words_of(text + " " + frame), name, circle.want, circle.need,
+    got = await _ask(model, prompt + _minors(p), n, _players(p), _words_of(text + " " + frame), name, circle.want, circle.need,
                      fixed=True, dates=dates)
     new = circle.model_copy(deep=True)
     for b, x in zip(new.beats[n - 1:], got.beats):
@@ -788,7 +798,7 @@ async def open_episode(tenant: Tenant, campaign_id: str, p, model, events: List[
              + '", "'.join(f"{b.name} …" for b in BEATS) + '"]}')
     prompt = PLAN_PROMPT.format(about=text, frame=frame, beats=_table("the person whose trouble it is"),
                                 who="the person whose trouble it is", pc=name, shape=shape, span=SPAN["episode"])
-    got = await _ask(model, prompt, 1, _players(p), _words_of(text + " " + frame), "someone in this story")
+    got = await _ask(model, prompt + _minors(p), 1, _players(p), _words_of(text + " " + frame), "someone in this story")
     n = got.raw.get("choice")
     seed = found[n - 1] if isinstance(n, int) and 1 <= n <= len(found) else found[0]
     owner = p.state.cast[seed.owner].display_name

@@ -11,7 +11,7 @@ from typing import AsyncIterator, Callable, List, Optional
 
 from muninn import context, episodic
 
-from campaign import narrator
+from campaign import minors, narrator
 from campaign.guard import remove_sentences
 from campaign.models import OpeningLine, PlayerCharacter, Template
 from campaign.narrator import clean_piece, split_ooc
@@ -47,11 +47,22 @@ def load(t: Tenant, chat_id: str) -> Chat:
     return chat
 
 
-def view(chat: Chat, intimacy: bool = False) -> dict:
+def view(chat: Chat, intimacy: bool = False, minor: bool = False) -> dict:
     d = chat.model_dump()
     if chat.relationship is not None:                    # a scenario chat: its own relationship
-        d["relationship_summary"] = bond.summary(chat.relationship, intimacy)
+        d["relationship_summary"] = bond.summary(chat.relationship, intimacy, minor)
     return d
+
+
+def has_minor(t: Tenant, template_id: str, player_id: str) -> bool:
+    """Whether the character or the player's is under 18, or looks it (campaign/minors.py)."""
+    template, player = t.catalog.templates.get(template_id), t.catalog.players.get(player_id)
+    return (template is not None and minors.template(template)) or (player is not None and minors.player(player))
+
+
+def shown(t: Tenant, chat: Chat) -> dict:
+    """`view`, as this project and these two may see it."""
+    return view(chat, settings(t).intimacy, has_minor(t, chat.template_id, chat.player_id))
 
 
 LAST_CHARS = 200          # of the newest message, in a chat's list row (WHIMSY_FRONTEND_PLAN.md D-7)
@@ -107,7 +118,7 @@ def pairing_view(t: Tenant, template_id: str, player_id: str) -> dict:
     p = t.chats.pairing(template_id, player_id)
     rel = p.relationship
     power, social = bond.context(rel, template)
-    return {**bond.summary(rel, settings(t).intimacy), "power_dynamic": power, "social_acceptance": social,
+    return {**bond.summary(rel, settings(t).intimacy, has_minor(t, template_id, player_id)), "power_dynamic": power, "social_acceptance": social,
             "context_overridden": rel.power_dynamic is not None or rel.social_acceptance is not None,
             "milestones": list(rel.milestones), "memory": p.memory.model_dump(),
             "default": p.default.model_dump() if p.default else None, "revision": p.revision}
@@ -242,6 +253,7 @@ def create(t: Tenant, body: ChatCreate) -> Chat:
     if template is None:
         raise NotFound("template not found")
     player = _player(t, body.player_id)
+    template = minors.clean(template)
     chat = Chat(project_id=t.project_id, title=template.name, template_id=template.id, player_id=player.id)
     chat.options.style = prompt.card_writing(template)["start_style"]
     chat.options.guard_user = bool(player.guard)
@@ -408,7 +420,9 @@ def prepare(t: Tenant, chat_id: str, req: ChatTurn) -> tuple:
     """(the request as the turn plays it, the note taken off), checked before the stream starts (404,
     400): a last line `(( note ))` is taken off the text and joins the direction; a message that is only
     a note is a Continue."""
-    load(t, chat_id)
+    chat = load(t, chat_id)
+    if minors.crosses(f"{req.text}\n{req.direction}") and has_minor(t, chat.template_id, chat.player_id):
+        raise Refused(minors.REFUSED)
     req, note = req.model_copy(), ""
     if not req.regenerate and not req.continue_turn:
         text, note = split_ooc(req.text)
@@ -429,10 +443,10 @@ def scene_card(t: Tenant, chat: Chat, template: Template) -> prompt.Card:
 
 
 def relationship_of(t: Tenant, chat: Chat) -> Relationship:
-    """A scenario chat's own relationship, else the pairing's."""
-    if chat.relationship is not None:
-        return chat.relationship
-    return t.chats.pairing(chat.template_id, chat.player_id).relationship
+    """A scenario chat's own relationship, else the pairing's; without attraction when one of them is a minor."""
+    rel = chat.relationship if chat.relationship is not None else \
+        t.chats.pairing(chat.template_id, chat.player_id).relationship
+    return bond.plain(rel) if has_minor(t, chat.template_id, chat.player_id) else rel
 
 
 def save_bond(t: Tenant, chat: Chat, rel: Relationship, had: List[episodic.Moment],
@@ -556,12 +570,17 @@ async def turn(t: Tenant, model: Model, chat_id: str, req: ChatTurn, context_tok
     # What this reply answers, for the guard; Continue and a narration answer nobody's message.
     player_said = chat.messages[-1].content if chat.messages and chat.messages[-1].role == "user" else ""
 
-    intimacy = settings(t).intimacy
+    minor = card.minor or minors.player(player)              # SHARED_SECRETS_PLAN.md S-8
+    intimacy = settings(t).intimacy and not minor
     scenario = chat.relationship is not None
     pairing = None if scenario else t.chats.pairing(chat.template_id, chat.player_id)
     rel = chat.relationship if scenario else pairing.relationship
+    if minor:
+        rel = bond.plain(rel)
+        if minors.unsuited(chat.pending_milestone):
+            chat.pending_milestone = ""
     power, social = bond.context(rel, template)
-    rel_note, boundary = bond.notes(rel, card.name, player.name, power, social, bond.pronouns(template), intimacy)
+    rel_note, boundary = bond.notes(rel, card.name, player.name, power, social, bond.pronouns(template), intimacy, minor)
     if not req.regenerate and chat.pending_milestone:
         rel_note += " MILESTONE MOMENT — " + chat.pending_milestone
         chat.pending_milestone = ""
@@ -604,6 +623,10 @@ async def turn(t: Tenant, model: Model, chat_id: str, req: ChatTurn, context_tok
         try:
             async for tok in model.chat_generate_stream(prompted, params):
                 acc += tok
+                if minor and minors.crosses(acc):          # stopped here, and nothing of it is saved
+                    print(f"[chat] a reply in chat {chat.id[:8]} with a minor in it was stopped", flush=True)
+                    yield {"error": minors.REFUSED}
+                    return
                 yield {"token": tok}
         except Exception as exc:  # noqa: BLE001 — the backend's failure goes to the client
             yield {"error": str(exc)}
@@ -653,9 +676,11 @@ async def turn(t: Tenant, model: Model, chat_id: str, req: ChatTurn, context_tok
     held: Optional[List[episodic.Moment]] = None
     if not req.regenerate:
         feel = await bond.feel_of(model, reply)
+        if minor and feel == "desire":
+            feel = "neutral"
         bond.move_mood(chat.mood, feel)
         before = episodic.axes(rel)
-        fired = await bond.advance(model, rel, feel, reply, power, social, intimacy)
+        fired = await bond.advance(model, rel, feel, reply, power, social, intimacy, minor)
         for m in fired:
             toasts.append(bond.fill(m["toast"], card.name, player.name))
             beat = bond.fill(m["beat"], card.name, player.name)
@@ -681,7 +706,7 @@ async def turn(t: Tenant, model: Model, chat_id: str, req: ChatTurn, context_tok
     if jobs is not None:                    # the summary runs after `done`, never holding it (S-8)
         memory.spawn(jobs, t, model, chat.id, context_tokens)
     done = {"message_id": msg.id, "mood": saved.mood.mood, "valence": saved.mood.valence,
-            "relationship": bond.summary(rel, intimacy), "revision": saved.revision}
+            "relationship": bond.summary(rel, intimacy, minor), "revision": saved.revision}
     if toasts:
         done["milestones"] = toasts
     if reply != acc.strip():                # the client swaps the streamed text for what was saved
@@ -712,15 +737,20 @@ async def with_lore(t: Tenant, chat: Chat, card: prompt.Card, stage: int, extra:
         recall.find_lore, t.chats, chat_owner(chat.id), card.lore, chat.messages, stage, extra))
 
 
-def scene_parts(t: Tenant, chat_id: str):
+def scene_parts(t: Tenant, chat_id: str, direction: str = ""):
     """Checked before a stream starts: 404, 400."""
-    return _scene(t, chat_id)
+    parts = _scene(t, chat_id)
+    if minors.crosses(direction) and (parts[1].minor or minors.player(parts[2])):
+        raise Refused(minors.REFUSED)
+    return parts
 
 
-async def _stream(model: Model, messages: list, params: dict, acc: list) -> AsyncIterator[dict]:
+async def _stream(model: Model, messages: list, params: dict, acc: list, minor: bool = False) -> AsyncIterator[dict]:
     acc.append("")
     async for tok in model.chat_generate_stream(messages, params):
         acc[0] += tok
+        if minor and minors.crosses(acc[0]):
+            raise Refused(minors.REFUSED)
         yield {"token": tok}
 
 
@@ -742,7 +772,7 @@ async def narrate(t: Tenant, model: Model, chat_id: str, req: SceneRequest, jobs
     params = prompt.scene_params(chat, 220, [f"\n{card.name}:", f"\n{player.name}:"])
     acc: list = []
     try:
-        async for item in _stream(model, messages, params, acc):
+        async for item in _stream(model, messages, params, acc, card.minor or minors.player(player)):
             yield item
     except Exception as exc:  # noqa: BLE001
         yield {"error": str(exc)}
@@ -781,7 +811,7 @@ async def draft(t: Tenant, model: Model, chat_id: str, req: SceneRequest, jobs=N
     params = prompt.scene_params(chat, 200, [f"\n{card.name}:", "\nNarrator:", "\n\n"])
     acc: list = []
     try:
-        async for item in _stream(model, messages, params, acc):
+        async for item in _stream(model, messages, params, acc, card.minor or minors.player(player)):
             yield item
     except Exception as exc:  # noqa: BLE001
         yield {"error": str(exc)}
@@ -804,5 +834,7 @@ async def suggest(t: Tenant, model: Model, chat_id: str, jobs=None) -> dict:
                                           {"max_length": 80, "temperature": 0.8, "top_p": 0.95, "rep_pen": 1.05})
     except Exception:  # noqa: BLE001
         return {"actions": []}
-    return {"actions": prompt.parse_suggestions(out, card.name, player.name)}
+    minor = card.minor or minors.player(player)
+    return {"actions": [a for a in prompt.parse_suggestions(out, card.name, player.name)
+                        if not (minor and minors.crosses(a))]}
 
