@@ -89,7 +89,7 @@ None.
   the player routes `test_secrecy.py` reads unless the player's character knows it.
 - Needs: nothing
 - Ticket: #68
-- Done 2026-12-29: `campaign.tests.test_shared_secrets` → 17 passed; `test_secrecy` with a guarded entry and its cover among
+- Done 2026-12-29: `campaign.tests.test_shared_secrets` → 16 passed; `test_secrecy` with a guarded entry and its cover among
   the markers → passed; the whole suite → 2335 passed; `NE_PG_LIVE=1` → 626 passed. 16 deliberate breakages, all caught.
 
 ### [ ] S-2: A writer who doesn't know it is never shown it
