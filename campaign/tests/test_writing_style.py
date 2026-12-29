@@ -37,6 +37,14 @@ class Style(unittest.TestCase):
         self.assertTrue(rules.strip().split("\n- ")[-1].startswith("Two to four paragraphs, third person"))
         self.assertIn("in square brackets", rules[rules.index(STYLE):])
 
+    def test_it_is_said_again_at_the_end(self):
+        def last(sc):
+            return narrator.compile_turn(sc, 8192).messages[-1]["content"]
+        sc = self.styled(writing_style=STYLE)
+        line = f"\n[Your prose style, in every paragraph: {STYLE} Keep the name tags.]"
+        self.assertTrue(last(sc).endswith(line))
+        self.assertEqual(last(sc).replace(line, ""), last(scene()))
+
     def test_without_one_the_prompt_is_as_it_was(self):
         plain = system(scene())
         self.assertNotIn("prose style", plain)
@@ -87,6 +95,7 @@ class FromFiles(unittest.TestCase):
             said = narrator.system_text(messages)
             self.assertIn("Your prose style, in every paragraph: Story. ", said)
             self.assertNotIn(STYLE, said)
+            self.assertIn("[Your prose style, in every paragraph: Story. Keep", messages[-1]["content"])
 
     def test_an_adventure_pack(self):
         r = adventure.import_pack(self.there, adventure.read_pack(adventure.export_scenario(self.t, self.sc.id)[0]))

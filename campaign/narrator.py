@@ -220,14 +220,24 @@ SEVERAL_RULES = (
 _HEADING = re.compile(r"^\s*={3,}", re.M)
 
 
+def _style(world: World) -> str:
+    return layers.style(world).replace("===", "= =")         # it can't show the model a heading
+
+
+def _style_again(focus: str, world: World) -> str:
+    """The closing note with the style once more: that is where a model follows it (WRITING_STYLE_PLAN.md D-5)."""
+    style = _style(world)
+    return f"{focus}\n[Your prose style, in every paragraph: {style} Keep the name tags.]" if style else focus
+
+
 def _styled(rules: str, world: World) -> str:
     """The rules with the world's writing style just before the last one, which says how long and in what person
     (WRITING_STYLE_PLAN.md). Without a style they are unchanged, to the letter."""
-    style = layers.style(world)
+    style = _style(world)
     if not style:
         return rules
     head, _, last = rules.rpartition("\n- ")
-    return f"{head}\n- {STYLE_RULE.replace('{style}', style.replace('===', '= ='))}\n- {last}"
+    return f"{head}\n- {STYLE_RULE.replace('{style}', style)}\n- {last}"
 
 
 def _data(text: str) -> str:
@@ -1009,6 +1019,7 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
     limit = scene_limits.prompt_line(scene.limits, state, user)
     if limit:
         focus = f"[{limit}]\n" + focus
+    focus = _style_again(focus, world)
     if pressing and scene.story_now:         # last, where it is followed: before "continue from …" it was passed over
         focus += f"\n[{_data(scene.story_now)}]"
     if scene.retake:                         # its own line: joined to the note, it buried the note (D-27)
@@ -1727,6 +1738,7 @@ def compile_core(scene: CampaignScene, member: CastMember, context_tokens: int,
         latest = _data(scene.player_input[:PLAYER_INPUT_CHARS]) or f"({user} wait for {name}.)"
         focus = (f"[Write {name}'s response, starting with [{name}]. Only {name}: no one else's words or "
                  f"actions, and nothing {anyone} says, does or decides.{length_line(scene.reply_length)}]")
+    focus = _style_again(focus, scene.world)
     habits = scene_habits.prompt_line(scene.events, state, member.id)
     if habits:
         focus = f"[{_data(habits)}]\n" + focus

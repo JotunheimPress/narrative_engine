@@ -16,6 +16,9 @@ stays what it was: notes about the world, which the rules tell the model not to 
 - **D-4: One paragraph, at most 1200 characters,** so it can't start a rule or a heading of its own. (Claude)
 - **D-5: It goes just before the last rule, which keeps length and person,** and says itself that every other rule holds
   and that speech is still tagged. Without a style every prompt is the same as before, to the letter. (Claude)
+- **D-6: And once more in the turn's closing note,** before the storyteller's line. Eight pairs read blind: 3.1 of 5 with it,
+  2.4 without. The gain was largest for long, slow styles (Tolkien 4.5 against 1.8) and one spare style lost a little. It costs
+  up to about 300 tokens a turn, and replies grow longer. (Claude)
 
 ## Not doing
 First person for the narrator · a style for chat scenes (a card's system prompt does that) · a style for "Write for me" (the
