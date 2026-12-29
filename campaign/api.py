@@ -517,6 +517,8 @@ def build_router(deps: CampaignDeps) -> APIRouter:
             raise Refused('view is "" or "player"')
         if body.view == "player" and (body.draft or body.retake):
             raise Refused("drafts and Another take are the GM's, not for the player's view")
+        if body.plan is not None and not body.draft:
+            raise Refused("a plan goes with a draft")
         if body.view == "player":
             viewer_pc, _ = service.viewer(parts, body.player_id)      # 400 with several and none named, 404
             if any(a.player_id != viewer_pc.id for a in body.actions):
@@ -552,7 +554,7 @@ def build_router(deps: CampaignDeps) -> APIRouter:
         if body.draft:
             events = service.draft_turn(t, deps.model(), campaign_id, body.input, body.direction,
                                         await context_for(deps, project_id), jobs=deps.jobs, mode=body.mode,
-                                        to=body.to, actions=acts)
+                                        to=body.to, actions=acts, plan=body.plan)
         else:
             events = service.turn(t, deps.model(), campaign_id, body.input, body.direction,
                                   await context_for(deps, project_id), jobs=deps.jobs, mode=body.mode,
@@ -623,7 +625,8 @@ def build_router(deps: CampaignDeps) -> APIRouter:
     @r.post("/campaigns/{campaign_id}/moves", operation_id="offer_moves")
     async def offer_moves(project_id: str, campaign_id: str, body: MovesRequest):
         """Three one-line things that could happen next, for the GM only: `{moves: [{id, text, refused, doubt}],
-        checked, revision}`. A `refused` one can't be used and says why. The picked one's text is the `direction` of
+        checked, revision}`. A `refused` one can't be used and says why; a `doubt` is Fortuna's, and the GM
+        may pick it anyway. `checked` is false when Fortuna couldn't be asked. The picked one's text is the `direction` of
         a draft turn. Nothing is stored; refused while a turn is being written or a draft is open."""
         t = deps.tenant(project_id)
         if deps.before_turn is not None:

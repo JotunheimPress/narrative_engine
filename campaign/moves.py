@@ -2,15 +2,22 @@
 
 One model call on the narrator's own prompt gives three one-line moves: what the world or its people do. Rules
 refuse the ones that can't be used. The one the GM picks is the `direction` of a draft turn; nothing is stored here.
+Fortuna then marks the ones it doubts, which the GM may still pick: its judgement is unproven here (D-4).
 Every text here is the GM's: it is made from the narrator's prompt, secrets included.
 """
 from __future__ import annotations
 
+import asyncio
+import logging
 import re
-from typing import List
+from typing import Dict, List
 
-from campaign import cast, minors, narrator
+from campaign import cast, knowledge, minors, narrator
 from campaign.assist import _BULLET, _clip, echoes, unwrap
+from campaign.models import LoreEntry
+from chat import fortuna
+
+log = logging.getLogger(__name__)
 
 MOVES, MOVE_CHARS, MOVE_TOKENS = 3, 160, 200
 LONGEST = 2 * MOVE_CHARS         # past this a line is a piece of story, not a move
@@ -96,3 +103,71 @@ def offer(answer: str, scene: narrator.CampaignScene) -> List[dict]:
     texts = [t for t in parse(answer) if not (young and minors.crosses(t))]
     return [{"id": f"m{n}", "text": t, "refused": refused(t, scene, texts[:n - 1]), "doubt": ""}
             for n, t in enumerate(texts, 1)]
+
+
+# --------------------------------------------------------------------------
+# Fortuna's doubts (D-4, D-5)
+# --------------------------------------------------------------------------
+PLAYER_MIN_P = 0.3               # as the chat guard's (chat/guard.MIN_P)
+FACT_MIN_P = 0.6                 # to be set from the measured cases (S-3)
+FACTS, FACT_CHARS, STORY_CHARS = 3, 300, 1500
+CHECK_S = 6.0                    # for all of it: a GM waits for the moves, not for the doubts
+MAY_WRITE_PLAYER = "it may decide something for {who}"
+MAY_NOT_KNOW = "someone in it may act on what they don't know: {fact}"
+
+
+def hidden_facts(scene: narrator.CampaignScene) -> List[LoreEntry]:
+    """What this turn is about that not everyone knows, the most important first."""
+    hidden = scene.state.undiscovered_secret_ids
+    return [e for e in narrator.select_lore(scene) if e.visibility != "public" or e.id in hidden][:FACTS]
+
+
+def _knowers(e: LoreEntry, scene: narrator.CampaignScene) -> str:
+    names = narrator.names_of(scene)
+    who = {names[i] for i in knowledge.knowers(e, scene.state, narrator.member_templates(scene), scene.player) if i in names}
+    return ", ".join(sorted(who)) or "nobody"
+
+
+def questions(moves: List[dict], scene: narrator.CampaignScene) -> tuple:
+    """(what Fortuna reads, its yes/no questions by id, the facts). Ids: `p<move>` and `k<move>f<fact>`."""
+    user, facts = narrator.everyone(scene), hidden_facts(scene)
+    last = next((narrator.event_text(e) for e in reversed(scene.events) if e.type == "narration"), "")
+    state = "\n\n".join(x for x in (
+        f"A role-playing story. A human plays {user}; a game master decides what the world and everyone else do.",
+        f"What happened last:\n{last[-STORY_CHARS:]}" if last else "",
+        f"What {user} does now:\n{scene.player_input[:STORY_CHARS]}" if scene.player_input.strip() else "",
+        "\n".join(f"Hidden fact {n}: {_clip(e.content, FACT_CHARS)} Only these know it: {_knowers(e, scene)}."
+                  for n, e in enumerate(facts, 1)),
+        "What could happen next:\n" + "\n".join(f"[{x['id']}] {x['text']}" for x in moves)) if x)
+    ask: Dict[str, tuple] = {}
+    for x in moves:
+        ask[f"p{x['id']}"] = (f"Does [{x['id']}] decide something for {user}?", {
+            "true": f"it says what {user} does, says, feels, thinks or chooses",
+            "false": f"it says what others or the world do, even to {user} or in front of {user}"})
+        for n, _ in enumerate(facts, 1):
+            ask[f"k{x['id']}f{n}"] = (f"In [{x['id']}], does someone who doesn't know hidden fact {n} act on it or speak of it?", {
+                "true": f"someone not named as knowing fact {n} does or says something that only makes sense if they know it",
+                "false": f"it has nothing to do with fact {n}, or the one who acts on it knows it"})
+    return state, ask, facts
+
+
+async def doubts(moves: List[dict], scene: narrator.CampaignScene) -> bool:
+    """Mark the usable moves Fortuna doubts (`doubt`, in place). False when it couldn't be asked: the rules
+    alone have looked at them."""
+    usable, client = [x for x in moves if not x["refused"]], fortuna.client()
+    if not client.available():
+        return False
+    if not usable:
+        return True
+    state, ask, facts = questions(usable, scene)
+    try:
+        p = await asyncio.wait_for(client.noul(state, ask, timeout=CHECK_S), CHECK_S)
+    except (fortuna.FortunaError, asyncio.TimeoutError) as exc:
+        log.warning("the moves went unchecked: %s", str(exc) or "Fortuna took too long")
+        return False
+    for x in usable:
+        why = [MAY_WRITE_PLAYER.format(who=narrator.everyone(scene))] if p[f"p{x['id']}"] >= PLAYER_MIN_P else []
+        why += [MAY_NOT_KNOW.format(fact=e.name or _clip(e.content, 60)) for n, e in enumerate(facts, 1)
+                if p[f"k{x['id']}f{n}"] >= FACT_MIN_P]
+        x["doubt"] = "; ".join(why)
+    return True

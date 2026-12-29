@@ -20,12 +20,16 @@ from campaign.tests.test_api import ApiBase
 MARK = re.compile(r"SECRET-[a-z]+-7f3a")
 PLACES = ("tplsecret", "tpllore", "narrator", "undiscovered", "notes", "profile", "memory", "person", "absent",
           "setup", "edge", "knowledge", "summary", "history", "scene", "catchup", "flag", "suggestion", "proposal",
-          "direction", "button", "draft", "mine", "circle", "beat", "need", "coming", "passed", "mark")
+          "direction", "button", "draft", "mine", "circle", "beat", "need", "coming", "passed", "mark", "plan", "kept")
 SAFE = "The fog thickens over the harbour.\n\n[Mara Vell] \"Lantern's out again.\""
 
 
 def m(place: str) -> str:
     return f"SECRET-{place}-7f3a"
+
+
+def plan(place: str) -> dict:
+    return {"offered": [{"id": "m1", "text": m(place), "doubt": m(place)}], "picked": "m1"}
 
 
 class Fixture(ApiBase):
@@ -64,9 +68,13 @@ class Fixture(ApiBase):
         self.model.extract = json.dumps({"location": m("proposal")})
         self.post(f"/campaigns/{self.cid}/turn", {"input": "I wait on the pier.", "direction": m("direction")}, 200)
         self.model.extract = "{}"
+        # A turn drafted from a move the GM picked, and approved: the plan stays in its provenance.
+        self.post(f"/campaigns/{self.cid}/turn", {"input": "I nod.", "draft": True, "plan": plan("kept")}, 200)
+        waiting = json.loads(self.get("/drafts"))["items"][0]["id"]
+        self.post(f"/campaigns/{self.cid}/drafts/{waiting}/approve", {}, 200)
         self.plant()
         self.model.tokens = [f"Gulls cry over the water. A bell rings out {m('draft')} twice."]
-        self.post(f"/campaigns/{self.cid}/turn", {"input": "I wave.", "draft": True}, 200)
+        self.post(f"/campaigns/{self.cid}/turn", {"input": "I wave.", "draft": True, "plan": plan("plan")}, 200)
         self.model.tokens = [SAFE]
 
     def store(self):

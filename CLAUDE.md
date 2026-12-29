@@ -850,6 +850,11 @@ modes and touches neither.
   and commits at once; a **draft** (`draft_turn`, `approve`, `reject`) keeps what `generate` made,
   in the store (`save_draft` …, one per campaign, migration `0002_drafts`), so the GM can edit the
   narration and pick changes before it is composed. Approving rebases over memory folds only.
+  - **Moves offered first** ([`GM_MOVES_PLAN.md`](GM_MOVES_PLAN.md), `campaign/moves.py`, `POST …/campaigns/{id}/moves`, GM only):
+    three one-line things that could happen next, from one call on the narrator's own prompt with only its closing note
+    replaced. Rules refuse a move that acts for the player's character, uses a held NPC or repeats another; Fortuna only
+    marks a `doubt` (`checked: false` when it can't be asked). The picked one is a draft turn's `direction`; the turn's
+    `plan` (offered, picked or `own`) stays in `provenance.plan`. Nothing else is stored.
   - **GM narration** (`gm_narration`): the GM's own segments, `source: "gm"`, never the player's
     words, not guarded; extraction only with `extract`.
   - **Held NPCs** (`CastMember.held`, cast actions `hold`/`release`): named in the prompt's scene

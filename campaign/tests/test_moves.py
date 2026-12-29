@@ -5,18 +5,41 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import unittest
 from unittest import mock
+
+import httpx
 
 from campaign import minors, moves, service
 from campaign.files import open_tenant
 from campaign.ports import DRAFT_OPEN
 from campaign.tests.test_api import ApiBase, events
+from chat import fortuna
 
 THREE = "1. Mara Vell bars the lamp house door.\n2. A bell rings out on the water.\n3. The harbour master sends for Mara."
 
 
 class Moves(ApiBase):
+    def setUp(self):
+        super().setUp()
+        self.use(None)
+
+    def use(self, answer, seen=None):
+        """Fortuna, answering each question id with `answer(id)`, or raising or returning what it gives; None = off."""
+        def handle(request):
+            body = json.loads(request.content)
+            if seen is not None:
+                seen.append(body)
+            got = answer("")
+            if isinstance(got, httpx.Response):
+                return got
+            return httpx.Response(200, json={"answers": {q: {"noul": answer(q)} for q in body["questions"]}})
+        client = fortuna.FortunaClient("http://fortuna.test" if answer else "", transport=httpx.MockTransport(handle))
+        p = mock.patch.object(fortuna, "_client", client)
+        p.start()
+        self.addCleanup(p.stop)
+
     def offer(self, cid, said=THREE, status=200, **body):
         if said is not None:
             self.model.tokens = [said]
@@ -133,6 +156,91 @@ class Moves(ApiBase):
         r = self.post(f"/campaigns/{cid}/turn", {"input": "I wave.", "direction": move, "draft": True}, 200)
         self.assertEqual(events(r.text)[-1][1]["direction"], move)
         self.assertIn(move, self.asked()[-1]["content"])
+
+    # --- Fortuna's doubts (S-2) ----------------------------------------------------
+    def test_fortuna_marks_what_it_doubts_and_the_gm_may_still_pick_it(self):
+        cid, *_ = self.start()
+        seen = []
+        p = {"pm1": 0.3, "pm2": 0.29, "pm3": 0.0, "km1f1": 0.0, "km2f1": 0.6, "km3f1": 0.59}
+        self.use(lambda q: p.get(q, 0.0), seen)
+        got = self.offer(cid, input="I ask about the debt.")
+        self.assertTrue(got["checked"])
+        self.assertEqual([m["doubt"] for m in got["moves"]],
+                         ["it may decide something for Wren", "someone in it may act on what they don't know: The debt", ""])
+        self.assertEqual([m["refused"] for m in got["moves"]], ["", "", ""])
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(set(seen[0]["questions"]), set(p))
+        self.assertIn("Hidden fact 1: Mara owes the sea. Only these know it: Mara Vell.", seen[0]["state"])
+        self.assertIn("I ask about the debt.", seen[0]["state"])
+        self.assertIn("[m2] A bell rings out on the water.", seen[0]["state"])
+
+    def test_nothing_is_asked_about_public_facts_or_refused_moves(self):
+        cid, *_ = self.start()
+        seen = []
+        self.use(lambda q: 0.0, seen)
+        self.assertTrue(self.offer(cid, "Wren opens the door.\nA bell rings out on the water.")["checked"])
+        self.assertEqual(set(seen[0]["questions"]), {"pm2"})       # the pier is public
+        self.assertTrue(self.offer(cid, "Wren opens the door.")["checked"])
+        self.assertEqual(len(seen), 1)
+
+    def test_at_most_three_hidden_facts_are_asked_about(self):
+        cid, _, _, world, *_ = self.start()
+        lore = world["lore"] + [{"id": f"s{n}", "name": f"S{n}", "constant": True, "content": f"Secret {n}.",
+                                 "visibility": "narrator"} for n in range(5)]
+        self.assertEqual(self.c.put(f"{self.base}/worlds/{world['id']}", json={**world, "lore": lore}).status_code, 200)
+        seen = []
+        self.use(lambda q: 0.0, seen)
+        self.offer(cid)
+        self.assertEqual(len(seen[0]["questions"]), 3 * (1 + 3))
+
+    def test_without_fortuna_the_rules_alone_have_looked(self):
+        cid, *_ = self.start()
+        for bad in (lambda q: httpx.Response(503, text="no"), lambda q: httpx.Response(200, json={"answers": {}}),
+                    lambda q: "?"):
+            self.use(bad)
+            got = self.offer(cid, "Wren opens the door.\nA bell rings out on the water.")
+            self.assertFalse(got["checked"])
+            self.assertEqual([bool(m["refused"]) for m in got["moves"]], [True, False])
+            self.assertEqual([m["doubt"] for m in got["moves"]], ["", ""])
+
+        async def slow(*a, **k):
+            await asyncio.sleep(1)
+        self.use(lambda q: 0.0)
+        with mock.patch.object(moves, "CHECK_S", 0.05), mock.patch.object(fortuna.client(), "noul", slow):
+            self.assertFalse(self.offer(cid)["checked"])
+
+    # --- the GM's choice is kept (S-2, D-6) ----------------------------------------
+    def drafted(self, cid, plan, status=200, **body):
+        self.model.tokens = ["A bell rings."]
+        return self.post(f"/campaigns/{cid}/turn", {"input": "I wave.", "draft": True, "plan": plan, **body}, status)
+
+    def test_an_approved_draft_keeps_what_was_offered_and_picked(self):
+        cid, *_ = self.start()
+        plan = {"offered": self.offer(cid)["moves"], "picked": "m2", "own": ""}
+        done = events(self.drafted(cid, plan).text)[-1][1]
+        self.assertEqual(done["plan"], plan)
+        self.assertEqual(self.c.get(f"{self.base}/campaigns/{cid}/drafts").json()["items"][0]["plan"], plan)
+        self.post(f"/campaigns/{cid}/drafts/{done['draft_id']}/approve", {}, 200)
+        last = [e for e in self.store().read_events(cid) if e.type == "narration"][-1]
+        self.assertEqual(last.provenance["plan"], plan)
+
+    def test_a_draft_without_moves_has_no_plan(self):
+        cid, *_ = self.start()
+        done = events(self.drafted(cid, None).text)[-1][1]
+        self.assertIsNone(done["plan"])
+        self.post(f"/campaigns/{cid}/drafts/{done['draft_id']}/approve", {}, 200)
+        self.assertNotIn("plan", [e for e in self.store().read_events(cid) if e.type == "narration"][-1].provenance)
+
+    def test_a_plan_that_makes_no_sense_is_refused(self):
+        cid, *_ = self.start()
+        one = {"id": "m1", "text": "A bell rings."}
+        self.drafted(cid, {"offered": [one], "picked": "m2"}, 422)
+        self.drafted(cid, {"offered": [{**one, "refused": "no"}], "picked": "m1"}, 422)
+        self.drafted(cid, {"offered": [one], "picked": "m1", "own": "Mine."}, 422)
+        self.drafted(cid, {"offered": [one] * 4}, 422)
+        self.assertEqual(self.drafted(cid, {"offered": [one], "picked": "m1"}, 400, draft=False).json()["detail"],
+                         "a plan goes with a draft")
+        self.drafted(cid, {"offered": [one], "own": "Mine."})
 
 
 if __name__ == "__main__":

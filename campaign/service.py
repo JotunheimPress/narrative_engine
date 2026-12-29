@@ -28,7 +28,7 @@ from campaign import scene_habits, scene_limits
 from campaign import state as state_mod
 from campaign import story as story_mod
 from campaign import timeline as timeline_mod
-from campaign.models import (Campaign, CampaignOptions, CharacterKnowledge, CampaignOptionsRequest, CastChange, CastMember, Draft, DraftChange, DriftRequest, Event, EventMark, EventMarkRequest, MoveRequest, PlayerCharacter, Scenario, SceneChange,
+from campaign.models import (Campaign, CampaignOptions, CharacterKnowledge, CampaignOptionsRequest, CastChange, CastMember, Draft, DraftChange, DriftRequest, Event, EventMark, EventMarkRequest, MovePlan, MoveRequest, PlayerCharacter, Scenario, SceneChange,
                              Template, World, WorldState)
 from campaign.ports import DRAFT_OPEN, Model, NotFound, Refused, RevisionClash, StoreUnavailable, Tenant
 from campaign.start import initial_state
@@ -1579,8 +1579,9 @@ def open_draft(tenant: Tenant, campaign_id: str) -> Optional[Draft]:
 
 async def draft_turn(tenant: Tenant, model: Model, campaign_id: str, input_text: str, direction: str = "",
                      context_tokens: int = 8192, jobs=None, mode: str = "", to: str = "",
-                     actions: Optional[List[dict]] = None) -> AsyncIterator[dict]:
-    """A turn the GM decides on: the same model calls as a turn, kept as a draft and not committed.
+                     actions: Optional[List[dict]] = None, plan: Optional[MovePlan] = None) -> AsyncIterator[dict]:
+    """A turn the GM decides on: the same model calls as a turn, kept as a draft and not committed. `plan` is the
+    moves the GM was offered and what they picked, kept with it (GM_MOVES_PLAN.md D-6).
     Yields {"token"}, then {"done", "draft_id", …} as `draft_view`, or {"error"}."""
     if open_draft(tenant, campaign_id) is not None:
         raise Refused(DRAFT_OPEN)
@@ -1596,7 +1597,7 @@ async def draft_turn(tenant: Tenant, model: Model, campaign_id: str, input_text:
                     return
     d = Draft(campaign_id=campaign_id, base_revision=g.base_revision, input=g.input_text,
               direction=direction or "", mode=mode or "", segments=g.segments, changes=draft_changes(p, g),
-              generated=dataclasses.asdict(g))
+              generated=dataclasses.asdict(g), plan=plan)
     try:
         d = await asyncio.to_thread(tenant.campaigns.save_draft, d)
     except Refused as exc:
@@ -1667,7 +1668,8 @@ async def _approve(tenant: Tenant, model: Model, campaign_id: str, draft_id: str
             raise Refused("nothing is left of the narration once the player's part is taken out")
     c = compose(p, g, segments if edited else None, proposal, refused,
                 provenance={"draft": d.id, "edited": edited,
-                            "refused": [x.id for x in d.changes if x.id not in ids]})
+                            "refused": [x.id for x in d.changes if x.id not in ids],
+                            **({"plan": d.plan.model_dump()} if d.plan is not None else {})})
     state = await _store_turn(tenant, campaign_id, c.events, c.state, revision)
     tenant.campaigns.delete_draft(campaign_id, d.id)
     if jobs is not None:
@@ -1831,7 +1833,7 @@ async def offer_moves(tenant: Tenant, model: Model, campaign_id: str, input_text
             raise Refused("the model couldn't be asked: try again") from exc
         found = moves_mod.offer(answer, scene)
         if found:
-            return {"moves": found, "checked": False, "revision": p.state.state_revision}
+            return {"moves": found, "checked": await moves_mod.doubts(found, scene), "revision": p.state.state_revision}
     raise Refused(NO_MOVES)
 
 

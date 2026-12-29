@@ -1332,6 +1332,32 @@
         "title": "MessageEdit",
         "type": "object"
       },
+      "MovePlan": {
+        "description": "What the GM was offered before a draft, and what they did with it (GM_MOVES_PLAN.md D-6): `picked` a move,\nor wrote their `own`, or neither. A record for tuning: the turn itself follows its `direction`.",
+        "properties": {
+          "offered": {
+            "items": {
+              "$ref": "#/components/schemas/OfferedMove"
+            },
+            "maxItems": 3,
+            "title": "Offered",
+            "type": "array"
+          },
+          "own": {
+            "default": "",
+            "maxLength": 400,
+            "title": "Own",
+            "type": "string"
+          },
+          "picked": {
+            "default": "",
+            "title": "Picked",
+            "type": "string"
+          }
+        },
+        "title": "MovePlan",
+        "type": "object"
+      },
       "MoveRequest": {
         "description": "POST \u2026/campaigns/{id}/move (WORLD_ERAS_PLAN.md S-8): play on in another world, or another story of this one.",
         "properties": {
@@ -1421,6 +1447,39 @@
           }
         },
         "title": "MovesRequest",
+        "type": "object"
+      },
+      "OfferedMove": {
+        "description": "One of the moves a GM was offered (campaign/moves.py).",
+        "properties": {
+          "doubt": {
+            "default": "",
+            "maxLength": 1000,
+            "title": "Doubt",
+            "type": "string"
+          },
+          "id": {
+            "maxLength": 8,
+            "title": "Id",
+            "type": "string"
+          },
+          "refused": {
+            "default": "",
+            "maxLength": 400,
+            "title": "Refused",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 400,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text"
+        ],
+        "title": "OfferedMove",
         "type": "object"
       },
       "OpeningLine": {
@@ -2694,6 +2753,16 @@
             "default": "",
             "title": "Mode",
             "type": "string"
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MovePlan"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "player_id": {
             "default": "",
@@ -4156,7 +4225,7 @@
     },
     "/api/v1/projects/{project_id}/campaigns/{campaign_id}/moves": {
       "post": {
-        "description": "Three one-line things that could happen next, for the GM only: `{moves: [{id, text, refused, doubt}],\nchecked, revision}`. A `refused` one can't be used and says why. The picked one's text is the `direction` of\na draft turn. Nothing is stored; refused while a turn is being written or a draft is open.",
+        "description": "Three one-line things that could happen next, for the GM only: `{moves: [{id, text, refused, doubt}],\nchecked, revision}`. A `refused` one can't be used and says why; a `doubt` is Fortuna's, and the GM\nmay pick it anyway. `checked` is false when Fortuna couldn't be asked. The picked one's text is the `direction` of\na draft turn. Nothing is stored; refused while a turn is being written or a draft is open.",
         "operationId": "offer_moves",
         "parameters": [
           {

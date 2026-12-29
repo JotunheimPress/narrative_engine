@@ -976,6 +976,30 @@ class DraftChange(BaseModel):
     rejected: str = ""
 
 
+class OfferedMove(BaseModel):
+    """One of the moves a GM was offered (campaign/moves.py)."""
+    id: str = Field(max_length=8)
+    text: str = Field(max_length=400)
+    refused: str = Field("", max_length=400)
+    doubt: str = Field("", max_length=1000)
+
+
+class MovePlan(BaseModel):
+    """What the GM was offered before a draft, and what they did with it (GM_MOVES_PLAN.md D-6): `picked` a move,
+    or wrote their `own`, or neither. A record for tuning: the turn itself follows its `direction`."""
+    offered: List[OfferedMove] = Field(default_factory=list, max_length=3)
+    picked: str = ""
+    own: str = Field("", max_length=400)
+
+    @model_validator(mode="after")
+    def _one_choice(self):
+        if self.picked and self.own.strip():
+            raise ValueError("a picked move or your own, not both")
+        if self.picked and not any(x.id == self.picked and not x.refused for x in self.offered):
+            raise ValueError("the picked move isn't one that can be used")
+        return self
+
+
 class Draft(BaseModel):
     """A turn the model wrote and the GM hasn't decided on (#34). Nothing in it is in the
     campaign until it is approved: it never reaches the log, the state or a later prompt."""
@@ -989,6 +1013,7 @@ class Draft(BaseModel):
     segments: List[dict] = []
     changes: List[DraftChange] = []
     generated: dict = {}                 # service.Generated, as the model made it
+    plan: Optional[MovePlan] = None      # the moves offered before it and the GM's choice
     created_at: str = Field(default_factory=_now)
 
 
@@ -1067,6 +1092,7 @@ class TurnRequest(BaseModel):
     player_id: str = ""                  # whose turn and view this is, with several players (#6, D-12)
     direction: str = ""
     draft: bool = False                  # keep it as a draft for the GM (#34); nothing is committed
+    plan: Optional[MovePlan] = None      # the moves the GM was offered and their choice; only with `draft`
     mode: str = ""                       # who answers (#32): "" the core AI if there is one, else the
                                          # narrator; "narrate" the narrator; "core" the core AI
     to: str = ""                         # who the action is to (TURN_TO_PLAN.md): "" worked out as above,

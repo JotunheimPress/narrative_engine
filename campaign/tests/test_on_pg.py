@@ -6,12 +6,12 @@ from unittest import mock
 
 from campaign import pg
 from campaign.tests import (pgtest, test_acceptance, test_adventure, test_api, test_assist, test_cast, test_core_ai,
-                            test_drafts, test_gm, test_hub_connect, test_hub_in, test_hub_out, test_imports, test_move, test_narrator, test_packs,
+                            test_drafts, test_gm, test_hub_connect, test_hub_in, test_hub_out, test_imports, test_move, test_moves, test_narrator, test_packs,
                             test_projectfile)
 
 
 MODULES = (test_acceptance, test_adventure, test_api, test_assist, test_cast, test_core_ai, test_drafts, test_gm, test_hub_connect, test_hub_in, test_hub_out,
-           test_imports, test_move, test_narrator, test_packs, test_projectfile)
+           test_imports, test_move, test_moves, test_narrator, test_packs, test_projectfile)
 
 
 def _on_postgres(module, cls):

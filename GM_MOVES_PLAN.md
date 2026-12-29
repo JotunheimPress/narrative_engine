@@ -52,7 +52,7 @@ None.
 - Done 2026-12-29: `test_moves` → 12 passed, also with `NE_REQUIRE_CALLER=1`; the whole suite → 2337 ran, one stale route count
   put right and run again; 9 deliberate breakages, all caught. Not tried with the model: that is S-3.
 
-### [ ] S-2: Fortuna marks doubtful moves, and the choice is kept
+### [x] S-2: Fortuna marks doubtful moves, and the choice is kept
 - Files: `campaign/moves.py`, `campaign/service.py`, `campaign/models.py`, `openapi/v1.json`, `campaign/tests/test_moves.py`
 - Interfaces: `TurnRequest.plan: {offered: [move], picked: id}`, only with `draft`; kept on `Draft.plan`, and on approval in
   the narration's `provenance.plan`.
@@ -63,6 +63,8 @@ None.
   `test_drafts` and `test_secrecy` pass with a marker in `plan`; the whole suite passes.
 - Needs: S-1
 - Ticket: #84
+- Done 2026-12-29: `test_moves` → 19 passed; `test_secrecy` with a marker in a waiting and an approved plan → passed; the whole
+  suite → 2344 passed; drafts and moves on Postgres → 34 passed; 10 deliberate breakages, all caught.
 
 ### [ ] S-3: Measured: is it worth a screen? (uses the GPU: ask first)
 - Files: new `eval/campaign/moves.py`, `eval/campaign/moves_cases.json`
@@ -108,3 +110,5 @@ None.
 - **D-8: When the storyteller wants something to happen this turn, the question says so.** A picked move is a direction,
   and a turn with one leaves the storyteller's push out, so the moves carry it instead. (Claude, S-1)
 - **D-9: No usable line is asked for once more,** then it is an error. (Claude, S-1)
+- **D-10: The kept plan also has `own`, the line a GM wrote instead,** beside `offered` and `picked`: a move written by hand
+  says the three weren't good enough, which is worth knowing. (Claude, S-2)
