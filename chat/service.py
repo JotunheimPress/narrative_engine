@@ -233,7 +233,7 @@ def _preset_relationship(preset: dict, template_id: str, player_id: str) -> Rela
                                                      "emotional_intimacy", "physical_willingness")}
     over = {k: (float(preset[k]) if isinstance(preset.get(k), (int, float)) else None)
             for k in ("power_dynamic", "social_acceptance")}
-    return Relationship(character_id=template_id, persona_id=player_id, **axes, **over)
+    return R.begun(Relationship(character_id=template_id, persona_id=player_id, **axes, **over))
 
 
 def _open_scene(chat: Chat, opening: list, char: str, user: str) -> None:

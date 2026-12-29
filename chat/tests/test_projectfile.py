@@ -213,7 +213,8 @@ class Files(Base):
         d = RelationshipDefault(**FAMILY, power_dynamic=-20)
         rel = d.relationship("t", "p")
         self.assertEqual((rel.character_id, rel.persona_id, rel.affection, rel.trust, rel.power_dynamic,
-                          rel.social_acceptance, rel.tension, rel.milestones), ("t", "p", 70.0, 80.0, -20.0, 90.0, 0.0, []))
+                          rel.social_acceptance, rel.tension, rel.milestones),
+                         ("t", "p", 70.0, 80.0, -20.0, 90.0, 0.0, ["friends", "close"]))
 
 
 @pgtest.live
