@@ -70,6 +70,7 @@ DEFAULT_PROJECT = "local"
 # ---------------------------------------------------------------------------
 # Lore (the fact id is the entry id: narrative_engine#4)
 # ---------------------------------------------------------------------------
+COVER_MAX = 600
 LORE_VISIBILITY = ("public", "family", "restricted", "narrator", "undiscovered")
 
 
@@ -77,7 +78,11 @@ class LoreEntry(BaseModel):
     """A world-info entry: injected when a key matches the recent story (or always, `constant`).
 
     `visibility` is only the default; who knows it is decided by knowledge records
-    (campaign/knowledge.py)."""
+    (campaign/knowledge.py).
+
+    `guarded`: a secret some characters share and keep from the rest (SHARED_SECRETS_PLAN.md D-1). `content` is
+    the truth, `cover` what those who know it say instead, `keys` the words that give it away. It is always
+    `restricted`, so a reader that doesn't know `guarded` keeps it hidden too."""
     id: str = Field(default_factory=lambda: uuid.uuid4().hex[:12])
     name: str = ""
     keys: List[str] = []
@@ -94,6 +99,8 @@ class LoreEntry(BaseModel):
     tags: List[str] = []
     visibility: str = "public"
     access: List[str] = []               # template ids that know it from the start
+    guarded: bool = False
+    cover: str = ""
     extensions: Dict[str, Any] = {}      # an imported entry's unmapped keys, kept for export
 
     @field_validator("visibility", mode="before")
@@ -102,6 +109,17 @@ class LoreEntry(BaseModel):
         # An unknown label must not widen access: it reads as narrator-only.
         v = str(v or "public").strip().lower()
         return v if v in LORE_VISIBILITY else "narrator"
+
+    @field_validator("cover", mode="before")
+    @classmethod
+    def _cover(cls, v: Any) -> str:
+        return " ".join(str(v or "").split())[:COVER_MAX].rstrip()
+
+    @model_validator(mode="after")
+    def _guarded_is_restricted(self) -> "LoreEntry":
+        if self.guarded:
+            self.visibility = "restricted"
+        return self
 
 
 # ---------------------------------------------------------------------------
@@ -1039,7 +1057,7 @@ class CastChange(BaseModel):
     reason: str = ""
     into: str = ""
     toward: str = ""                     # `relation`: the player character's id, else the first one (#6)
-    fact_id: str = ""                    # `tell`: the lore entry a player character is told (#7)
+    fact_id: str = ""                    # `tell`: the lore entry a player character is told (#7); anyone, when it is guarded
     revision: Optional[int] = None
 
 

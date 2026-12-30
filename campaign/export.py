@@ -157,7 +157,8 @@ def export(camp: Campaign, state: WorldState, events: List[Event], world: World,
         who = knowledge.knowers(e, state, member_templates, player)
         facts.append({"id": e.id, "title": e.name or e.id, "content": e.content, "visibility": e.visibility,
                       "known_by": ["*"] if knowledge.EVERYONE in who else sorted(w for w in who if w in state.cast),
-                      "discovered": e.id in state.discovered_secret_ids})
+                      "discovered": e.id in state.discovered_secret_ids,
+                      **({"guarded": True, "cover": e.cover} if e.guarded else {})})
     kept = events if secrets else [e for e in events if e.type in PLAYER_EVENTS]
     return {
         "spec": SPEC, "spec_version": SPEC_VERSION, "exported_at": datetime.now().isoformat(),

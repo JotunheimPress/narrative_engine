@@ -14,7 +14,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass
-from typing import AsyncIterator, Dict, List, Optional
+from typing import AsyncIterator, Callable, Dict, Iterator, List, Optional
 
 from pydantic import ValidationError
 
@@ -23,7 +23,7 @@ from campaign import cast as cast_mod
 from campaign import calendar, guard, knowledge, layers, minors, narrator
 from campaign import memory as memory_mod
 from campaign import recall as recall_mod
-from campaign import scene_habits, scene_limits
+from campaign import scene_habits, scene_limits, secrets_check
 from campaign import state as state_mod
 from campaign import story as story_mod
 from campaign import timeline as timeline_mod
@@ -320,15 +320,18 @@ def start(tenant: Tenant, world_id: str, player_id: str, scenario_id: str = "", 
 
 def _tell(tenant: Tenant, campaign_id: str, p: Parts, state: WorldState, m: CastMember, req: CastChange,
           ev: Event, revision: int) -> dict:
-    """The GM tells a player character a fact (#7): they know it from now on, as if found out in play."""
-    if m.role != "player" or m.status != "active":
-        raise Refused("only a player character still in the campaign can be told a fact")
+    """The GM tells a player character a fact (#7): they know it from now on, as if found out in play. Anyone
+    still in the campaign can be let in on a shared secret (SHARED_SECRETS_PLAN.md D-9)."""
     scene = narrator.CampaignScene(world=p.world, player=p.player, state=state, templates=p.templates,
                                    events=[], player_input="", scenario=p.scenario)
-    entry = next((e for e in narrator.all_lore(scene) if e.id == req.fact_id), None) if req.fact_id else None
-    if entry is None:
+    entry = next((e for e in narrator.all_lore(scene) if e.id == req.fact_id), None) or \
+        next((e for e in narrator.all_lore(scene, whole_cast=True) if e.guarded and e.id == req.fact_id), None)
+    if m.status != "active" or (m.role != "player" and not (entry is not None and entry.guarded)):
+        raise Refused("only a player character still in the campaign can be told a fact")
+    if entry is None or not req.fact_id:
         raise NotFound("no such fact in this world")
-    if any(k.character_id == m.id and k.fact_id == entry.id for k in state.knowledge):
+    if any(k.character_id == m.id and k.fact_id == entry.id for k in state.knowledge) or (
+            m.role != "player" and m.id in knowledge.knowers(entry, state, narrator.member_templates(scene))):
         raise Refused(f"{m.display_name} already knows it")
     state.knowledge.append(CharacterKnowledge(character_id=m.id, fact_id=entry.id, event_id=ev.id))
     ev.payload = {"member_id": m.id, "action": "tell", "fact_id": entry.id, "name": m.display_name}
@@ -505,6 +508,19 @@ def calls_in(state: WorldState, text: str) -> bool:
     Whimsy's scene_limits (its SCENE_SYNC_PLAN.md D-16)."""
     here = set(state.present())
     return any(cast_mod.match(state, n) not in here for n in _CALLS.findall(text or ""))
+
+
+# Someone away spoken with: a telephone, a Trump, a knock at the door (SHARED_SECRETS_PLAN.md D-3).
+_CONTACT = re.compile(r"\b(?:tele)?phon(?:e|es|ed|ing)\b|\btrump(?:s|ed|ing)?\b|\b(?:contact|reach(?:es|ed|ing)?\s+(?:out|for)|"
+                      r"dial|greet|welcome|hail|visit|knock|arriv|enters?\b|walks?\s+in\b|joins?\s+us\b|introduc)", re.I)
+
+
+def _named_unaware(scene: narrator.CampaignScene) -> set:
+    """Members away whom the turn names, and who don't know a shared secret somebody here does."""
+    if not scene.limits.invited or not narrator.shared_secrets(scene):
+        return set()
+    there = dataclasses.replace(scene, reached=sorted(scene.limits.invited))
+    return {m for g in narrator.guarded_here(there) for m in g.unaware if m in scene.limits.invited}
 
 
 TO_ALL = "all"
@@ -689,6 +705,9 @@ def scene_for(p: Parts, tenant: Tenant, input_text: str, direction: str = "",
     last = next((e for e in reversed(scene.events) if e.type == "narration"), None)   # a plan to go along with
     scene.limits = scene_limits.turn_limits(p.state, scene.player_input, own,
                                             _last_text(last), _last_speakers(p, last))
+    if scene.limits.invited and (scene.limits.someone_arrives or calls_in(p.state, scene.player_input)
+                                 or _CONTACT.search(f"{scene.player_input}\n{own}")):
+        scene.reached = sorted(scene.limits.invited)
     core = cast_mod.core_ai(p.state)
     scene.limits.rested = set(scene_habits.to_rest(
         scene.events, p.state, f"{scene.player_input}\n{own}", core.id if core is not None else ""))
@@ -821,6 +840,7 @@ def debug(tenant: Tenant, campaign_id: str, context_tokens: int = 8192) -> dict:
     voice = _replay_voice(again.base, again.voice)
     scene.recalled = recall_mod.search(tenant.campaigns, campaign_id, again.base, scene.events, voice,
                                        scene.player_input, scene.direction)
+    voice = _first_writer(q, scene, voice)
     c = _without_story(_compile(scene, voice, context_tokens), scene, p)
     out["prompt"] = {"messages": c.messages, "layers": c.layers, "lore": c.lore, "active": c.active,
                      "budget": c.budget, "voice": voice.id if voice is not None else ""}
@@ -849,9 +869,20 @@ def preview(tenant: Tenant, campaign_id: str, input_text: str, direction: str = 
     voice = _voice(p, scene, mode, to)
     scene.recalled = recall_mod.search(tenant.campaigns, campaign_id, p.state, scene.events, voice,
                                        scene.player_input, scene.direction)
+    voice = _first_writer(p, scene, voice, mode)
     c = _without_story(_compile(scene, voice, context_tokens), scene, p)
     return {"messages": c.messages, "layers": c.layers, "lore": c.lore, "active": c.active,
             "budget": c.budget, "voice": voice.id if voice is not None else ""}
+
+
+def _first_writer(p: Parts, scene: narrator.CampaignScene, voice: Optional[CastMember], mode: str = "") -> Optional[CastMember]:
+    """Whose prompt a debug view shows: on a guarded turn, the first of its several writers'."""
+    if not narrator.guarded_here(scene):
+        return voice
+    writers, own = guarded_writers(p, scene, voice, mode)
+    scene.alone = [m.display_name for m in own]
+    scene.unsaid = _unsaid_by_words(p, scene, narrator.guarded_here(scene))      # a view asks no model
+    return writers[0]
 
 
 STORE_RETRY_S, STORE_PAUSE_S = 10.0, 0.5
@@ -899,6 +930,10 @@ class Generated:
     actions: List[dict] = dataclasses.field(default_factory=list)   # [{actor, text}] from `actions` (#6); [] for `input`
     cut: List[str] = dataclasses.field(default_factory=list)      # sentences copied from earlier turns, taken out
     rested: List[str] = dataclasses.field(default_factory=list)   # members the narrator was told to leave out
+    guarded: List[str] = dataclasses.field(default_factory=list)  # shared secrets in force (SHARED_SECRETS_PLAN.md)
+    voices: List[str] = dataclasses.field(default_factory=list)   # and then who wrote a part of their own
+    hints: List[dict] = dataclasses.field(default_factory=list)   # what gave one away: {member, sentence, outcome}
+    learned: List[dict] = dataclasses.field(default_factory=list)  # who the player told: {member_id, fact_id}
 
 
 @dataclass
@@ -1044,49 +1079,21 @@ async def _extract(p: Parts, model: Model, segments: List[dict], player_input: s
         return None, f"(failed: {exc})", shift
 
 
-async def generate(tenant: Tenant, model: Model, campaign_id: str, input_text: str, direction: str = "",
-                   context_tokens: int = 8192, jobs=None, mode: str = "", extract: bool = True,
-                   retake: bool = False, to: str = "", actions: Optional[List[dict]] = None) -> AsyncIterator[dict]:
-    """The first half of a turn: the model calls, and nothing stored. Yields {"token"} while the
-    narration streams, then {"generated": Generated, "parts": Parts}, or {"error"}.
+@dataclass
+class Part:
+    """What one writer wrote for a turn, read and tidied."""
+    raw: str
+    segments: List[dict]
+    tidied: bool
+    retry: dict
+    cut: List[str]
 
-    The narration is parsed into speaker segments and guarded (what writes the player is taken
-    out). Then one extraction call proposes what else changed, read against the cast as the
-    narration leaves it (on a copy); with `extract` False it doesn't (the turn extracts after it is
-    stored, `changes_after`). With `jobs` (campaign/jobs.MemoryJobs), a running memory fold steps
-    aside first. The last turn's own late extraction, if one is running, finishes first.
 
-    With `retake` (Whimsy #58), the last turn is written again from the state before it, in the same
-    voice, with a note quoting the old take; `input_text` "" keeps its action. The commit undoes the old
-    take in the same revision."""
-    await settle(tenant, campaign_id)
-    p = load(tenant, campaign_id)
-    again = None
-    if retake:
-        again = retake_base(tenant, campaign_id, p)
-        p.state = again.base
-    scene = scene_for(p, tenant, input_text, direction, again, [a["actor"] for a in actions or []])
-    if (again is not None and mode != "narrate" and not to
-            and not narrator.split_ooc(input_text or "")[0].strip()):
-        voice = _replay_voice(p.state, again.voice)        # the same take again: whoever answered it
-        for_voice(scene.limits, p.state, again.voice)
-    else:                                                  # a new action, the narrator asked for, or `to`
-        voice = _voice(p, scene, mode, to)
-    if again is not None:
-        mode = mode or "narrate"                           # a take needs no action
-    if not scene.player_input and not scene.direction and not mode:
-        raise Refused("say what you do, or leave a (( note ))")
-    young = bool(narrator.minors_here(scene))              # SHARED_SECRETS_PLAN.md S-8
-    if young and minors.crosses(f"{scene.player_input}\n{scene.direction}"):
-        raise Refused(minors.REFUSED)
-    if jobs is not None:
-        if again is not None:
-            await jobs.stop(tenant, campaign_id)   # a fold of the take being replaced is moot (Whimsy #79)
-        await jobs.step_aside()                    # a fold running now would delay the reply
-    scene.recalled = await asyncio.to_thread(recall_mod.search, tenant.campaigns, campaign_id, p.state, scene.events,
-                                             voice, scene.player_input, scene.direction)
-    compiled = _compile(scene, voice, context_tokens)
-    pname = p.player.name or "Player"
+async def _write(p: Parts, model: Model, scene: narrator.CampaignScene, voice: Optional[CastMember],
+                 compiled: narrator.Compiled, young: bool, own: Optional[Dict[str, str]]) -> AsyncIterator[dict]:
+    """One writer's part of a turn: {"token"} as it streams, {"retry"} when it starts again, then {"part"}, or
+    {"error"}."""
+    campaign_id, pname = p.campaign.id, p.player.name or "Player"
     params = turn_params(compiled.messages, p.state, pname, narrator.reply_tokens(
         p.campaign.options.reply_length, narrator.CORE_MAX_TOKENS if voice is not None else narrator.NARRATION_MAX_TOKENS))
     earlier = narrator.earlier_turns(compiled.messages, scene.player_input)
@@ -1133,7 +1140,6 @@ async def generate(tenant: Tenant, model: Model, campaign_id: str, input_text: s
         retry = {**retry, "raw": raw, "copied": run}   # one more take, told what it copied (Whimsy #163)
         yield {"retry": {"copied": run}}
         messages = narrator.retry_note(compiled.messages, run, pname)
-    own = _own_actions(actions or (again.actions if again is not None else None)) if len(p.players) > 1 else None
     segments = narrator.drop_echoes(segments)                                 # prompt lines it copied
     segments, kept_to_voice = narrator.keep_voice(segments, p.state, voice)   # each writer its own part
     segments = scene_limits.strip_headings(segments, scene.limits)            # no move the turn doesn't make
@@ -1155,24 +1161,387 @@ async def generate(tenant: Tenant, model: Model, campaign_id: str, input_text: s
         {m.id: narrator.called(p.templates[m.template_id].description if m.template_id in p.templates else m.profile)
          for m in p.state.cast.values()})
     tidied = tidied or dropped or kept_to_voice
+    yield {"part": Part(raw, segments, tidied, retry, cut)}
+
+
+def _their_own(part: Part, state: WorldState, voice: CastMember) -> List[dict]:
+    """A lone writer's lines: another's only when the writer tagged them so. Read from the words, a line spoken to
+    someone ('"Evening," she says to Old Tom.') can look like theirs."""
+    tagged = {(cast_mod.match(state, who.strip()), text[:24]) for who, text in re.findall(
+        r"\[([^\[\]\n]{1,60})\]:?\s*([^\n]*)", part.raw)}
+    return [s if not s["speaker"] or s.get("member_id") == voice.id or not s.get("member_id")
+            or (s["member_id"], s["text"][:24].split("\n")[0]) in tagged
+            else {**s, "speaker": voice.display_name, "member_id": voice.id} for s in part.segments]
+
+
+GUARDED_VOICES = 3
+
+
+OLD_TURNS = 40                               # asked about once each, 0.3 s: 12 s at most, on the first guarded turn
+
+
+def guarded_writers(p: Parts, scene: narrator.CampaignScene, voice: Optional[CastMember],
+                    mode: str = "", first: str = "") -> tuple[List[Optional[CastMember]], List[CastMember]]:
+    """Who writes a guarded turn, in order (None: the narrator), and everyone with a writer of their own, whom the
+    narrator leaves alone (SHARED_SECRETS_PLAN.md D-4). A turn to one character is theirs only. `first`: whom the player
+    seems to speak to, without a name (D-30)."""
+    state, limits = p.state, scene.limits
+    here = [state.cast[m] for m in state.present() if state.cast[m].role != "player"]
+    own = [m for m in here if m.template_id in p.templates]
+    if voice is not None:
+        return [voice], own
+    if mode == "narrate":
+        return [None], own
+    said = scene.player_input
+    spoken = [m for m in here if cast_mod.spoken_to(state, m.id, said)]
+    can = [m for m in own if not m.held]
+    order = sorted(can, key=lambda m: (m not in spoken, m.id != first, memory_mod.last_spoke(scene.events, state, m)))
+    shift = limits.expects_shift or limits.note_time
+    if shift:                                    # who comes along isn't known until it is written
+        order = [m for m in order if m in spoken]
+    narrated = (shift or bool(scene.reached) or limits.someone_arrives or bool(limits.newcomers) or limits.directed
+                or bool(scene.story_now) or not order or any(m not in own for m in spoken))
+    return ([None] if narrated else []) + order[:GUARDED_VOICES], own
+
+
+async def _spoken_to(p: Parts, scene: narrator.CampaignScene) -> str:
+    """Whom the player speaks to when no name says so ("I wanted your council on this, dad"), else ""."""
+    state, me = p.state, p.state.player()
+    here = [state.cast[m] for m in state.present() if state.cast[m].role != "player"]
+    if me is None or len(here) < 2 or any(cast_mod.spoken_to(state, m.id, scene.player_input) for m in here):
+        return ""
+    people = {}
+    for m in here:
+        t, e = p.templates.get(m.template_id), state.edge(m.id, me.id)
+        people[m.id] = (m.display_name, "; ".join(x for x in (
+            t.pronouns if t is not None else "", " ".join((e.relation if e is not None else "").split())[:200]) if x))
+    return await secrets_check.spoken_to(scene.player_input, p.player.name or "Player", people)
+
+
+def _earlier(p: Parts, scene: narrator.CampaignScene, g: knowledge.Guarded) -> List[List[tuple]]:
+    """What the prompts tell of earlier, in order: the turns, then the lines of each summary. Each is (marks for
+    `scene.unsaid`, text, whether it is one line); no text for a turn that everybody here who doesn't know the
+    secret was there for. Of the turns the summary covers, the newest: recall and memories may still tell of those."""
+    acts: List[Event] = []
+    old, new = [], []
+    for e in scene.events:
+        if e.type == "player_action":
+            acts.append(e)
+        elif e.type == "narration":
+            there = set(e.participants) | set(e.payload.get("present") or [])
+            (new if e.seq > p.state.summary_through else old).append((
+                {e.id, *(a.id for a in acts)}, "" if set(g.unaware) <= there else narrator.event_text(e), False))
+            acts = []
+    return [old[-OLD_TURNS:] + new, *([({x}, x, True) for x in (text or "").split("\n") if x.strip()] for text in
+                                      [p.state.session_summary, *(r.text for r in p.state.scene_records)])]
+
+
+def _with_between(group: List[tuple], about: List[bool]) -> set:
+    """The marks of what is about the secret, and of the one thing between two of those: what was said in the middle
+    of it is part of it (SHARED_SECRETS_PLAN.md D-29)."""
+    return set().union(*(marks for i, (marks, text, _) in enumerate(group) if text and (
+        about[i] or (0 < i < len(group) - 1 and about[i - 1] and about[i + 1]))))
+
+
+def _unsaid_by_words(p: Parts, scene: narrator.CampaignScene, guards: List[knowledge.Guarded]) -> Dict[str, set]:
+    return {g.entry.id: set().union(*(_with_between(group, [knowledge.holds(text, [g.entry]) for _, text, _ in group])
+                                      for group in _earlier(p, scene, g))) for g in guards}
+
+
+async def _unsaid(p: Parts, scene: narrator.CampaignScene, guards: List[knowledge.Guarded]) -> Dict[str, set]:
+    """By secret: the earlier turns and summary lines about it, which nobody writes from this turn
+    (SHARED_SECRETS_PLAN.md D-25)."""
+    out, names = {}, narrator.names_of(scene)
+    for g in guards:
+        who, found = secrets_check.named(g.unaware, names), set()
+        for group in _earlier(p, scene, g):
+            found |= _with_between(group, [bool(text) and await secrets_check.touches(
+                text, g, who, secrets_check.TOUCHES_LINE if line else secrets_check.TOUCHES) for _, text, line in group])
+        out[g.entry.id] = found
+    return out
+
+
+_PIECE_END = re.compile(r"[.!?\u2026][\"'\u201d\u2019)\]*]*\s+|\n+")
+_TAG = re.compile(r"\s*\[([^\[\]\n]{1,60})\]")
+
+
+class Shown:
+    """What of a lone writer's text may be on screen while it is written: whole sentences, without the ones that hold
+    a secret's words, and without what they write for somebody else (SHARED_SECRETS_PLAN.md D-26)."""
+    AHEAD = 60                               # after a closing quote: whose line was it?
+
+    def __init__(self, state: WorldState, voice: Optional[CastMember], bad: Callable[[str], bool], speech, alone: set):
+        self.state, self.voice, self.bad, self.speech, self.alone = state, voice, bad, speech, alone
+        self.buf, self.gap, self.skip, self.start, self.sent = "", "", False, True, False
+
+    def feed(self, text: str, end: bool = False) -> str:
+        self.buf, out = self.buf + text, ""
+        while self.buf:
+            m = _PIECE_END.search(self.buf)
+            if m is None or (m.end() == len(self.buf) and not end):
+                if not end:
+                    break
+                piece = self.buf
+            else:
+                piece = self.buf[:m.end()]
+            rest = self.buf[len(piece):]
+            if piece.rstrip().endswith(('"', "\u201d")) and "\n" not in piece and not end and len(rest) < self.AHEAD and "\n" not in rest:
+                break
+            self.buf = rest
+            if self.start and (tag := _TAG.match(piece)):
+                who = cast_mod.match(self.state, tag.group(1).strip())
+                self.skip = bool(who) and (who != self.voice.id if self.voice is not None else who in self.alone)
+            m = self.speech.search(piece + rest.split("\n")[0][:self.AHEAD]) if self.speech is not None else None
+            if m and m.start() < len(piece):
+                self.skip = True
+            if not self.skip and not self.bad(piece) and (text := piece.strip()):
+                if not self.sent and self.voice is not None and not text.startswith("["):
+                    text = f"[{self.voice.display_name}] {text}"
+                out += (self.gap if self.sent else "") + text
+                self.gap, self.sent = piece[len(piece.rstrip()):], True
+            elif "\n" in piece:
+                self.gap = "\n\n"
+            self.start = False
+            if "\n" in piece:
+                self.skip, self.start = False, True
+        return out
+
+
+def _tidy_part(part: Part, state: WorldState, voice: Optional[CastMember], bad: Callable[[str], bool], speech,
+               alone: set) -> List[str]:
+    """The same for the part as it is kept: others' lines, and paragraphs that speak for them, go, and so does each
+    sentence with a secret's words. Returns those sentences."""
+    before, found = part.segments, []
+    segs = _their_own(part, state, voice) if voice is not None else before
+    segs = [s for s in segs if (s.get("member_id") not in alone if voice is None else
+                                not s["speaker"] or s.get("member_id") == voice.id)]
+    out = []
+    for s in segs:
+        paras = [x for x in s["text"].split("\n") if not (speech is not None and speech.search(x))]
+        text = "\n".join(paras).strip()
+        lines = [x for para in guard.split_sentences(text) for x in para]
+        drop = {i for i, x in enumerate(lines, 1) if bad(x)}
+        found += [lines[i - 1] for i in sorted(drop)]
+        text = guard.remove_sentences(text, drop) if drop else text
+        if text.strip():
+            out.append({**s, "text": text})
+    part.tidied = part.tidied or out != before
+    part.segments = out
+    return found
+
+
+async def _write_guarded(tenant: Tenant, p: Parts, model: Model, scene: narrator.CampaignScene,
+                         writers: List[Optional[CastMember]], own_writers: List[CastMember],
+                         guards: List[knowledge.Guarded], context_tokens: int, young: bool,
+                         own: Optional[Dict[str, str]]) -> AsyncIterator[dict]:
+    """A guarded turn: each writer alone, and none of them shown the secret (SHARED_SECRETS_PLAN.md D-4, D-24 to D-30).
+    Yields {"writing"} before each and {"token"} as sentences are written, {"retry"} (then the text so far again) when
+    a part is started over for copying, then {"parts"}: [(writer, Part, Compiled)] and what was found; or {"error"}."""
+    names, found, done, limits = narrator.names_of(scene), [], [], scene.limits
+    alone, so_far = {m.id for m in own_writers}, ""
+    player, said = p.player.name or "Player", scene.player_input
+    who = {g.entry.id: secrets_check.named(g.unaware, names) for g in guards}
+    raised = [g.entry for g in guards if await secrets_check.aside(said, g, player, who[g.entry.id])]
+    unsaid = await _unsaid(p, scene, guards)
+    # What everyone hears anyway is no slip: the cover's own words, and the player's when said openly.
+    slips = [g.entry.model_copy(update={"keys": [k for k in g.entry.keys if not knowledge.holds(
+        g.entry.cover + ("" if g.entry in raised else "\n" + said), [g.entry.model_copy(update={"keys": [k]})])]}) for g in guards]
+    knows = {m for g in guards for m in g.knows}
+    about = {g.entry.id: {e.seq for e in scene.events if e.id in unsaid[g.entry.id]} for g in guards}
+
+    for voice in writers:
+        name = voice.display_name if voice is not None else ""
+        yield {"writing": {"name": name}}
+        hears = voice is not None and voice.id in knows
+        at = dataclasses.replace(scene, so_far=so_far, alone=[m.display_name for m in own_writers], unsaid=unsaid,
+                                 raised=[e.id for e in raised],
+                                 player_input=said if hears else knowledge.without(said, raised))
+        if voice is not None:
+            at.limits = for_voice(dataclasses.replace(limits), p.state, voice.id)
+        at.recalled = [r for r in await asyncio.to_thread(
+            recall_mod.search, tenant.campaigns, p.campaign.id, p.state, scene.events, voice, at.player_input, scene.direction)
+            if not [g for g in guards if not (hears and g.entry in raised)
+                    and (r.get("seq") in about[g.entry.id] or await secrets_check.touches(r["text"], g, who[g.entry.id]))]]
+        compiled = _compile(at, voice, context_tokens)
+        # Who doesn't know can't let it slip: their words are only their own.
+        bad = (lambda x: knowledge.holds(x, slips)) if voice is None or hears else (lambda x: False)
+        speech = narrator.speech_of([n for m in in_scene_others(p.state, scene, voice) for n in
+                                     (m.display_name, *m.aliases)]) if voice is not None else None
+        lead = "\n\n" if so_far else ""
+        shown, part = Shown(p.state, voice, bad, speech, alone), None
+        async for item in _write(p, model, at, voice, compiled, young, own):
+            if "error" in item:
+                yield item
+                return
+            if "part" in item:
+                part = item["part"]
+            elif "retry" in item:
+                shown = Shown(p.state, voice, bad, speech, alone)
+                yield item
+                if so_far:
+                    yield {"token": so_far}
+            elif "token" in item:
+                first = not shown.sent
+                if text := shown.feed(item["token"]):
+                    yield {"token": (lead if first else "") + text}
+        first = not shown.sent
+        if text := shown.feed("", end=True):
+            yield {"token": (lead if first else "") + text}
+        member = voice.id if voice is not None else ""
+        found += [{"member": member, "sentence": x, "outcome": "cut"} for x in _tidy_part(part, p.state, voice, bad, speech, alone)]
+        text = narrator.join_segments(part.segments)
+        if not part.segments:
+            continue
+        so_far = f"{so_far}{lead}{text}"
+        done.append((voice, part, compiled))
+    yield {"parts": done, "hints": found}
+
+
+def in_scene_others(state: WorldState, scene: narrator.CampaignScene, voice: CastMember) -> List[CastMember]:
+    return [state.cast[m] for m in narrator.in_scene(scene) if m != voice.id and m in state.cast]
+
+
+async def _told_by_player(p: Parts, model: Model, scene: narrator.CampaignScene) -> List[dict]:
+    """Who learns a shared secret because the player's own action plainly tells it (SHARED_SECRETS_PLAN.md D-9):
+    [{member_id, fact_id}]. Only those present hear it, and only a player's character who knows it can tell it."""
+    names, here, out = narrator.names_of(scene), set(p.state.present()), []
+    first = p.state.player()
+    actors = scene.actors or ([first.id] if first is not None else [])
+    for g in narrator.guarded_here(scene):
+        hearers = [m for m in g.unaware if m in here]
+        teller = next((a for a in actors if a in g.knows), "")
+        if teller and await secrets_check.states(model, scene.player_input, g, names.get(teller, "the player"), hearers, names):
+            out += [{"member_id": m, "fact_id": g.entry.id} for m in hearers]
+    return out
+
+
+def _learn(state: WorldState, learned: List[dict], event_id: str = "") -> List[dict]:
+    """Those told, written down; the ones it was news to."""
+    new = []
+    for x in learned:
+        if x["member_id"] in state.cast and not any(
+                k.character_id == x["member_id"] and k.fact_id == x["fact_id"] for k in state.knowledge):
+            state.knowledge.append(CharacterKnowledge(character_id=x["member_id"], fact_id=x["fact_id"], event_id=event_id))
+            new.append(x)
+    return new
+
+
+async def generate(tenant: Tenant, model: Model, campaign_id: str, input_text: str, direction: str = "",
+                   context_tokens: int = 8192, jobs=None, mode: str = "", extract: bool = True,
+                   retake: bool = False, to: str = "", actions: Optional[List[dict]] = None) -> AsyncIterator[dict]:
+    """The first half of a turn: the model calls, and nothing stored. Yields {"token"} while the
+    narration streams, then {"generated": Generated, "parts": Parts}, or {"error"}.
+
+    The narration is parsed into speaker segments and guarded (what writes the player is taken
+    out). Then one extraction call proposes what else changed, read against the cast as the
+    narration leaves it (on a copy); with `extract` False it doesn't (the turn extracts after it is
+    stored, `changes_after`). With `jobs` (campaign/jobs.MemoryJobs), a running memory fold steps
+    aside first. The last turn's own late extraction, if one is running, finishes first.
+
+    With `retake` (Whimsy #58), the last turn is written again from the state before it, in the same
+    voice, with a note quoting the old take; `input_text` "" keeps its action. The commit undoes the old
+    take in the same revision."""
+    await settle(tenant, campaign_id)
+    p = load(tenant, campaign_id)
+    again = None
+    if retake:
+        again = retake_base(tenant, campaign_id, p)
+        p.state = again.base
+    scene = scene_for(p, tenant, input_text, direction, again, [a["actor"] for a in actions or []])
+    if (again is not None and mode != "narrate" and not to
+            and not narrator.split_ooc(input_text or "")[0].strip()):
+        voice = _replay_voice(p.state, again.voice)        # the same take again: whoever answered it
+        for_voice(scene.limits, p.state, again.voice)
+    else:                                                  # a new action, the narrator asked for, or `to`
+        voice = _voice(p, scene, mode, to)
+    asked_narrator = mode == "narrate"
+    if again is not None:
+        mode = mode or "narrate"                           # a take needs no action
+    if not scene.player_input and not scene.direction and not mode:
+        raise Refused("say what you do, or leave a (( note ))")
+    young = bool(narrator.minors_here(scene))              # SHARED_SECRETS_PLAN.md S-8
+    if young and minors.crosses(f"{scene.player_input}\n{scene.direction}"):
+        raise Refused(minors.REFUSED)
+    if jobs is not None:
+        if again is not None:
+            await jobs.stop(tenant, campaign_id)   # a fold of the take being replaced is moot (Whimsy #79)
+        await jobs.step_aside()                    # a fold running now would delay the reply
+    scene.recalled = await asyncio.to_thread(recall_mod.search, tenant.campaigns, campaign_id, p.state, scene.events,
+                                             voice, scene.player_input, scene.direction)
+    own = _own_actions(actions or (again.actions if again is not None else None)) if len(p.players) > 1 else None
+    whole, learned = p, []                                 # `p` as loaded is what is stored onto
+    if narrator.guarded_here(scene):
+        learned = await _told_by_player(p, model, scene)
+        if learned:                                        # they heard it, so this very turn may answer it
+            state = p.state.model_copy(deep=True)
+            _learn(state, learned)
+            p, scene = dataclasses.replace(p, state=state), dataclasses.replace(scene, state=state)
+    # The narrator may still bring in someone the player only named: held until it is known who came.
+    away = _named_unaware(scene) if voice is None else set()
+    guards, voices, hints, part = narrator.guarded_here(scene), [], [], None
+    if not guards:
+        compiled = _compile(scene, voice, context_tokens)
+        held = []
+        async for item in _write(p, model, scene, voice, compiled, young, own):
+            if "part" in item:
+                part = item["part"]
+            elif away and "token" in item:
+                held.append(item)
+            elif away and "retry" in item:
+                held = []
+            else:
+                yield item
+                if "error" in item:
+                    return
+        came = away & {s.get("member_id") for s in part.segments}
+        if came:
+            scene.reached = sorted(came)
+            guards = narrator.guarded_here(scene)
+            log.warning("campaign %s: someone who doesn't know a shared secret came in; written again", campaign_id)
+        else:
+            for item in held:
+                yield item
+    if guards:
+        first = await _spoken_to(p, scene) if voice is None and not asked_narrator else ""
+        scene.said_to = first
+        writers, alone = guarded_writers(p, scene, voice, "narrate" if asked_narrator else "", first)
+        parts = []
+        async for item in _write_guarded(tenant, p, model, scene, writers, alone, guards, context_tokens, young, own):
+            if "parts" in item:
+                parts, hints = item["parts"], item["hints"]
+            else:
+                yield item
+                if "error" in item:
+                    return
+        voices = [w.id for w, _, _ in parts if w is not None]
+        scene.limits.rested |= {m.id for m in alone if m.id not in voices}        # not written, so not gone quiet
+        part = Part(raw="\n\n".join(x.raw for _, x, _ in parts), segments=[y for _, x, _ in parts for y in x.segments],
+                    tidied=any(x.tidied for _, x, _ in parts), retry=next((x.retry for _, x, _ in parts if x.retry), {}),
+                    cut=[y for _, x, _ in parts for y in x.cut])
+        lore_ids = list(dict.fromkeys(y["id"] for _, _, c in parts for y in c.lore))
+        prompt_tokens = sum(layer["tokens"] for _, _, c in parts for layer in c.layers)
+    else:
+        lore_ids = [x["id"] for x in compiled.lore]
+        prompt_tokens = sum(layer["tokens"] for layer in compiled.layers)
+    raw, segments, tidied, retry, cut = part.raw, part.segments, part.tidied, part.retry, part.cut
     if not segments:
         yield {"error": EMPTY_NARRATION}
         return
-    lore_ids = [x["id"] for x in compiled.lore]
     proposal, raw_proposal, shift = (await _extract(p, model, segments, scene.player_input, lore_ids,
                                                     scene.limits) if extract else (None, "", {}))
     yield {"generated": Generated(
         base_revision=p.state.state_revision, input_text=input_text or "", player_input=scene.player_input,
         note=narrator.split_ooc(input_text or "")[1], raw=raw, segments=segments, tidied=tidied,
-        lore_ids=lore_ids, prompt_tokens=sum(layer["tokens"] for layer in compiled.layers),
+        lore_ids=lore_ids, prompt_tokens=prompt_tokens,
         proposal=proposal, raw_proposal=raw_proposal, voice=voice.id if voice is not None else "", to=to,
         retry=retry, direction=scene.direction, last_narration=scene.limits.last_narration,
         last_speakers=_last_speakers(p, next((e for e in reversed(scene.events) if e.type == "narration"), None)),
         heading={"place": scene.limits.narrated_place, "time": scene.limits.narrated_time}, shift=shift,
         replaces={"event_id": again.turn.id, "revision": again.turn.revision} if again is not None else {},
         actions=list(actions or (again.actions if again is not None and not narrator.split_ooc(input_text or "")[0].strip()
-                                 else [])), cut=cut, rested=sorted(scene.limits.rested) if voice is None else []),
-        "parts": p}
+                                 else [])), cut=cut, rested=sorted(scene.limits.rested) if voice is None else [],
+        guarded=[g.entry.id for g in guards], voices=voices, hints=hints, learned=learned),
+        "parts": whole}
 
 
 def _changes(p: Parts, state: WorldState, proposal: Optional[dict], raw_proposal: str, speakers: List[str],
@@ -1236,10 +1605,17 @@ def compose(p: Parts, g: Generated, segments: Optional[List[dict]] = None,
     segments, speakers, cast_events = _cast_pass(p, state, segments, g.player_input, narration.id, no_new)
     cast_mod.note_turn(state, [e.payload["member_id"] for e in cast_events if e.type == "cast_joined"])
     text = narrator.join_segments(segments)
+    told = _learn(state, g.learned, narration.id)
     turn_lines = _turn_lines(p, state, g.player_input, segments, g.actions)
     report, after = (_changes(p, state, proposal, g.raw_proposal, speakers, turn_lines, g.lore_ids, narration.id,
                               limits, g.shift if limits is not None else None)
                      if changes else (state_mod.Report(), []))
+    if told:
+        titles = {e.id: e.name for e in narrator.shared_secrets(narrator.CampaignScene(
+            world=p.world, player=p.player, state=state, templates=p.templates, events=[], player_input="",
+            scenario=p.scenario))}
+        report.accepted += [f"{state.cast[x['member_id']].display_name} learned: {titles.get(x['fact_id']) or x['fact_id']}"
+                            for x in told]
     events = []
     if g.replaces:                                # Another take: the old one is undone, not deleted
         events.append(Event(type="rolled_back", source="player",
@@ -1259,6 +1635,8 @@ def compose(p: Parts, g: Generated, segments: Optional[List[dict]] = None,
                        "lore": list(g.lore_ids), "prompt_tokens": g.prompt_tokens, "voice": g.voice,
                        **({"retry": g.retry} if g.retry else {}), **({"cut": g.cut} if g.cut else {}),
                        **({"rested": g.rested} if g.rested else {}), **({"to": g.to} if g.to else {}),
+                       **({"guarded": g.guarded, "voices": g.voices} if g.guarded else {}),
+                       **({"hints": g.hints} if g.hints else {}), **({"learned": g.learned} if g.learned else {}),
                        **(provenance or {})}}))
     events += cast_events + after
     return Composed(events=events, state=state, report=report, text=text, segments=segments,

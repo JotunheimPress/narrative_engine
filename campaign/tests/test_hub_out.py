@@ -226,7 +226,8 @@ class HubOut(ApiBase):
             "schema_version", "id", "project_id", "seed_id", "extra", "created_at", "updated_at"})
         self.assertEqual(set(LoreEntry.model_fields), {
             "id", "name", "keys", "secondary_keys", "selective", "constant", "content", "enabled", "case_sensitive",
-            "insertion_order", "priority", "position", "comment", "tags", "visibility", "access", "extensions"})
+            "insertion_order", "priority", "position", "comment", "tags", "visibility", "access", "extensions",
+            "guarded", "cover"})
         self.assertEqual(set(TimelineEvent.model_fields), {
             "id", "name", "on", "until", "what", "access", "after", "depends_on", "enabled"})
 

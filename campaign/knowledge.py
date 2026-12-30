@@ -20,6 +20,8 @@ first player), so a hidden entry can't leak just by being retrieved.
 """
 from __future__ import annotations
 
+import re
+from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Set
 
 from campaign.models import CharacterKnowledge, LoreEntry, PlayerCharacter, Template, WorldState
@@ -87,6 +89,92 @@ def player_knows(entry: LoreEntry, state: WorldState, player: Optional[PlayerCha
         return knows(entry, state, _first(state), templates) if _first(state) else \
             entry.visibility == "public" and entry.id not in state.undiscovered_secret_ids
     return knows(entry, state, _first(state) or player.id, templates, player)
+
+
+@dataclass
+class Guarded:
+    """A shared secret in force: who in the scene knows it, and who must not learn of it (member ids)."""
+    entry: LoreEntry
+    knows: List[str]
+    unaware: List[str]
+
+
+def guarded_from(entries: Iterable[LoreEntry], state: WorldState, templates: Dict[str, Template],
+                 player: Optional[PlayerCharacter], present: Iterable[str],
+                 players: Optional[List[PlayerCharacter]] = None) -> List[Guarded]:
+    """The shared secrets that someone in `present` doesn't know, while somebody else there, or a player's
+    character wherever they are, does (SHARED_SECRETS_PLAN.md D-3). In force whether or not their words come up
+    (D-2). `present`: the member ids in the scene, whoever is reached from afar included; `players`: every player
+    character, when there are several."""
+    pcs = {pc.id: pc for pc in (players or ([player] if player is not None else []))}
+    if player is not None:
+        pcs.setdefault(_first(state) or player.id, player)       # the first one's member may have an id of its own
+    playing = [m.id for m in state.players()] or list(pcs)
+    here = list(dict.fromkeys(present))
+    out = []
+    for e in entries:
+        if not (e.guarded and e.enabled):
+            continue
+        who = knowers(e, state, templates)
+        aware = {i for i in dict.fromkeys([*here, *playing])
+                 if (knows(e, state, i, templates, pcs.get(i)) if i in playing else i in who)}
+        unaware = [i for i in here if i not in aware]
+        if aware and unaware:
+            out.append(Guarded(e, [i for i in here if i in aware], unaware))
+    return out
+
+
+_SENTENCE_END = re.compile(r"[.!?\u2026][\"'\u201d\u2019)\]*]*\s+")
+_LISTED = re.compile(r"^\s*(?:With|Toward|Wants|Remembers)\b[^:\n]{0,80}:\s")       # parts of these are split by ";"
+_HEAD = re.compile(r"^(\s*(?:- )?\[?[^\]:.!?\n]{1,80}\]?(?: \([^)\n]*\))?):\s+(?=\S)")
+
+
+def _words_of(entries: Iterable[LoreEntry]) -> Optional[re.Pattern]:
+    words = sorted({" ".join(k.split()) for e in entries for k in e.keys if k.strip()}, key=len, reverse=True)
+    if not words:
+        return None
+    # From the start of a word, whatever follows: "lantern" is in "lanterns" and "lantern's" too.
+    return re.compile(r"(?<!\w)(?:" + "|".join(re.escape(w).replace(r"\ ", r"\s+") for w in words) + ")", re.I)
+
+
+def holds(text: str, entries: Iterable[LoreEntry]) -> bool:
+    """Whether `text` has one of the secrets' `keys` in it."""
+    found = _words_of(entries) if text else None
+    return bool(found and found.search(text))
+
+
+def without(text: str, entries: Iterable[LoreEntry]) -> str:
+    """`text` without each sentence that holds one of the secrets' `keys` (SHARED_SECRETS_PLAN.md D-5). A line that
+    opens with a name or a label keeps it ("- Mara (lamplighter)"), unless that holds one too; a line left with
+    nothing else goes. Plain matching: certain for the words listed, blind to any others."""
+    found = _words_of(entries) if text else None
+    if found is None or not found.search(text):
+        return text
+    out = []
+    for line in text.split("\n"):
+        if not found.search(line):
+            out.append(line)
+            continue
+        m = _HEAD.match(line)
+        head = m.group(1) if m and not found.search(m.group(1)) else ""
+        body = line[m.end():] if head else line
+        split, join = (re.compile(r";\s+"), "; ") if head and _LISTED.match(line) else (_SENTENCE_END, " ")
+        kept = join.join(x for x in _pieces(body, split) if x and not found.search(x))
+        if head and kept:
+            out.append(f"{head}: {kept}")
+        elif head and re.match(r"\s*(?:- |\[)", head):
+            out.append(head)                          # somebody who is here, said nothing about
+        elif kept:
+            out.append(kept)
+    return "\n".join(out)
+
+
+def _pieces(text: str, split: re.Pattern) -> List[str]:
+    out, at = [], 0
+    for m in split.finditer(text):
+        out.append(text[at:m.end()].strip().rstrip(";"))
+        at = m.end()
+    return out + [text[at:].strip()]
 
 
 def visible_lore(entries: Iterable[LoreEntry], state: WorldState, player: Optional[PlayerCharacter],

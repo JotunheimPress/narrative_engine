@@ -76,7 +76,7 @@ None.
 
 ### Part A: shared secrets
 
-### [ ] S-1: A secret can be recorded as shared, with its cover story
+### [x] S-1: A secret can be recorded as shared, with its cover story
 - Files: `campaign/models.py`, `campaign/knowledge.py`, `campaign/service.py` (`_tell`), `campaign/hub_out.py`,
   `campaign/adventure.py`, `openapi/v1.json`, `CLAUDE.md`, new `campaign/tests/test_shared_secrets.py`
 - Interfaces:
@@ -89,8 +89,10 @@ None.
   the player routes `test_secrecy.py` reads unless the player's character knows it.
 - Needs: nothing
 - Ticket: #68
+- Done 2026-12-29: `campaign.tests.test_shared_secrets` → 16 passed; `test_secrecy` with a guarded entry and its cover among
+  the markers → passed; the whole suite → 2335 passed; `NE_PG_LIVE=1` → 626 passed. 16 deliberate breakages, all caught.
 
-### [ ] S-2: A writer who doesn't know it is never shown it
+### [x] S-2: A writer who doesn't know it is never shown it
 - Files: `campaign/narrator.py`, `campaign/knowledge.py`, `campaign/memory.py`, tests
 - Interfaces: `knowledge.without(text, guarded) -> str`, applied to every layer in D-5.
 - Check: a fixture campaign has the marker word in every place D-5 names. The prompt of a character who doesn't
@@ -98,8 +100,11 @@ None.
   guarded entry, `test_prompt_golden.py` is unchanged.
 - Needs: S-1
 - Ticket: #69
+- Done 2026-12-29: `campaign.tests.test_guarded_turns` → 38 passed (S-2 to S-5 together); `test_prompt_golden` unchanged. With the live
+  campaign's data and the secret added in memory only, the father's prompt holds neither half of it; what is left is a
+  line he said himself.
 
-### [ ] S-3: Those who know it guard it
+### [x] S-3: Those who know it guard it
 - Files: `campaign/narrator.py` (`compile_core`), tests
 - Values: the closing note, with one line per secret: "{unaware} must not learn this, or suspect there is anything to
   learn: {content} Asked about it, {name} gives only this version, as plain fact: {cover} No hints, no loaded
@@ -109,8 +114,9 @@ None.
   everyone present knows.
 - Needs: S-1
 - Ticket: #70
+- Done 2026-12-29: `campaign.tests.test_guarded_turns` → 38 passed (S-2 to S-5 together).
 
-### [ ] S-4: On a guarded turn each character is written alone and checked first
+### [x] S-4: On a guarded turn each character is written alone and checked first
 - Files: `campaign/service.py` (`generate`), new `campaign/secrets_check.py`, `campaign/api.py`,
   `openapi/v1.json`, tests
 - Interfaces: `secrets_check.hints(model, text, guarded, speaker) -> Optional[str]` (the sentence, or None);
@@ -121,15 +127,19 @@ None.
   Player routes never carry `hints` or `guarded`.
 - Needs: S-2, S-3
 - Ticket: #71
+- Done 2026-12-29: `campaign.tests.test_guarded_turns` → 38 passed (S-2 to S-5 together); `test_secrecy` with every turn guarded → passed; the
+  whole suite → 2381 passed; `NE_PG_LIVE=1` → 629 passed. 33 deliberate breakages of S-2 to S-5, all caught. Not tried
+  with the model: that is S-6.
 
-### [ ] S-5: Only the player lets it out
+### [x] S-5: Only the player lets it out
 - Files: `campaign/state.py`, `campaign/service.py`, tests
 - Check: a character's slip changes nobody's knowledge; the player's plain statement does; a vague one doesn't; after it,
   the same scene is no longer guarded for that character.
 - Needs: S-1, S-4
 - Ticket: #72
+- Done 2026-12-29: `campaign.tests.test_guarded_turns` → 38 passed (S-2 to S-5 together).
 
-### [ ] S-6: Measured on the scene that failed (uses the GPU: ask first)
+### [x] S-6: Measured on the scene that failed (uses the GPU: ask first)
 - What: the scene copied to a scratch campaign, never the player's own, with the secret recorded. Four player
   actions with the father present, 10 runs each, on the old code and the new.
 - Check: a person reads all 80 replies, marked without saying which code wrote them. New code: no reply states the
@@ -137,6 +147,35 @@ None.
   and to the end for both, and how often the check was wrong either way. If it misses, stop and report.
 - Needs: S-1 to S-5
 - Ticket: #73
+- Run 2026-12-29, **missed, so not ticked**: 40 replies each. Given away in front of the father: new 9 of 40 (1 states it, 8
+  hint), old 9 of 40. The cover contradicted: new 2, old 0. Median first words 30 s against 4 s, end 58 s against 25 s.
+  All 9 came from the daughter's writer, who knows the secret (in 2 it wrote the father's lines for him); the father's own
+  writer, who isn't shown it, gave away nothing. The check passed all 9 as "NONE", one of them a plain statement. It
+  stepped in on 16 of 40, by the marker's reading about 6 of them for nothing. 77 replies were marked blind; the last 3
+  (old) were not. Waits for Q-S6.
+- Run again 2026-12-29 after S-12, **missed narrowly, so not ticked**: 40 replies, new code only, so not marked blind. Stated 0,
+  hinted 2 (limit 1), the cover contradicted 2, one of them slight (limit 0). Median first words 5 s, end 37 s (34 s when
+  nothing was written again, 55 s when something was). Waits for Q-S6b.
+- Third run 2026-12-29 with D-29 to D-31, **missed by the same measure, so not ticked**: 40 replies, new code only, not blind.
+  Stated 0, hinted 2 (limit 1): "before she ever truly existed", "just... a story to me"; the cover contradicted 1, slightly
+  ("She was... is?", limit 0). No trace of the secret was found in the daughter's 40 prompts, so these look like chance
+  wording. First words 5 s, end 37 s (medians). "Dad" was answered first by him in 10 of 10. In 3 replies the daughter's writer
+  gave the father lines: in 2 a verb list was shadowed by another of the same name (fixed after the run); the third has no name
+  by the line. In 2 the father made up facts about her mother.
+- Done 2026-12-29: the pass mark was not met; the owner accepted the third run as it is (Q-S6c) and approved merging and going live.
+- Q-S6b, four fixes and one more run: yes (the owner, 2026-12-29). See D-29 to D-31. "You are real" turned out to come from the
+  daughter's memories, not from an earlier turn, so D-29 covers those too.
+- Q-S6, whether those who know the secret should be written without it too: yes, and Fortuna where it fits (the owner,
+  2026-12-29). See S-12 and D-24 to D-28; this step is run again after it.
+
+### [x] S-12: Nobody who writes a guarded turn is shown the secret, and Fortuna decides
+- Files: `campaign/secrets_check.py` (rewritten), `campaign/narrator.py`, `campaign/service.py`, `campaign/knowledge.py`, tests
+- Check: `campaign.tests.test_guarded_turns`; the whole suite and Postgres; `test_prompt_golden` unchanged; then S-6 again,
+  40 replies on the new code, by the same measure.
+- Needs: S-6's first run
+- Done 2026-12-29 (S-6 accepted by the owner, short of its mark); at its first build: `test_guarded_turns` → 48 passed; the whole suite → 2389 passed before the
+  last two tests were added; `NE_PG_LIVE=1` → 629 passed; the deliberate breakages all caught, two only after those tests.
+  With D-29 to D-31: `test_guarded_turns` → 55 passed; the whole suite → 2398 passed; `NE_PG_LIVE=1` → 629 passed; breakages all caught.
 
 ### [ ] S-7: Live, and the player's campaign put right (changes a running service and data: ask first)
 - What: tag a rollback image, back up the database, rebuild. Then, with the owner's yes: record the secret and its cover
@@ -162,8 +201,8 @@ Each is its own change, after Part A, and none waits for another.
 - Ticket: #75
 - Done 2026-12-29: `campaign.tests.test_minors` and `chat.tests.test_minors` → 21 passed; the whole suite → 2319 passed;
   `NE_PG_LIVE=1` on a scratch Postgres → 626 passed. 16 deliberate breakages, all caught (one only after its test was
-  made stricter). On the 62 different live sheets: the 7 characters under 18 found, no adult. Not live, and not tried
-  with the model.
+  made stricter). On the 62 different live sheets: the 7 characters under 18 found, no adult. Not tried
+  with the model then. Live since 2026-12-29 13:45 (#79); rollback image `localhost/narrative_engine:before-minors`.
 
 ### [ ] S-9: "Father" and "Dad" reach the right character
 - Files: `campaign/cast.py` (`addressed`, `_to`), tests
@@ -216,5 +255,45 @@ Each is its own change, after Part A, and none waits for another.
   until their sheet is reworded.
 - **D-14: What plans the story (`campaign/story.py`) gets the rule too.** Recaps, summaries and the reading of changes
   don't: they only retell what was already written.
-- Not covered: a sheet that gives only a school year or a birth date isn't recognised, and text the player or GM edits
+- **D-15: The secret and its cover go through every file format** (SillyTavern World Info, cards and seed packs too, not
+  only the hub and adventure files S-1 named). Otherwise a secret taken through one would come back unguarded.
+- **D-16: `guarded_from` also takes `players`,** every player character when there are several: each is judged alone.
+- **D-17: `hints` gives sentence numbers, not one sentence,** as the guard's judge does: several can be cut, and an answer
+  that names no line of the part can't be read, so the whole part counts as a hint.
+- **D-18: A character's own prompt never holds a secret they don't know, on any turn,** not only a guarded one.
+- **D-19: On a guarded turn the narrator doesn't see the secret's sentences in earlier turns either.** It was there for all
+  of them, and D-5 only spares the turns a character saw themselves. Cost: a private talk about it reads with gaps.
+- **D-20: Someone away counts as in the scene when the turn calls, greets or reaches them** ("I trump Gérard"). Only named,
+  they don't; the narrator's text is then held back until it is known they didn't come in, and written again as a guarded
+  turn if they did. Cost: those turns don't stream. Nearby counts as in the scene.
+- **D-21: When the scene moves or time passes, only the narrator and whoever was spoken to write,** since who comes along
+  isn't known yet. Characters not written that turn are not taken to have gone quiet.
+- **D-22: On a guarded turn another character's line in someone's part goes only if it was tagged as theirs.** Read from
+  the words, '"Evening," she says to Old Tom' was taken for Old Tom's, and lost.
+- **D-23: Everyone present who didn't know learns it when the player plainly tells it,** and may answer in that same turn.
+  `writing` events go where `text` does, so not to a player's view that has no live text.
+- **D-24: On a guarded turn those who know the secret are written without it too,** and given the cover as what is true
+  (user). Replaces D-6, which now holds only when the player has just raised the secret with them unheard (a whisper).
+  Cost: they can't think of the truth in such a scene.
+- **D-25: Earlier turns and summary lines about the secret are left out of a guarded turn,** when somebody here who doesn't
+  know it wasn't there for them; the player's action goes with the turn it led to. Fortuna picks them, each once per run of
+  the engine; one with the secret's `keys` goes in any case. Cost: planning the cover together seems forgotten meanwhile.
+- **D-26: Text streams by the sentence** (replaces D-8). Not sent, and not kept: a sentence with one of the `keys` from
+  somebody who knows or from the narrator, unless the cover or the player's open words hold it too; and what a lone writer
+  has somebody else say.
+- **D-27: Fortuna judges, not the text model** (user: where it fits). Measured on this campaign: whether the player told it, 18
+  of 18 right; which earlier turns are about it, every planning turn found and no ordinary one; whether a whole part gives it
+  away, 8 of 18 found and 2 of 34 wrongly. The last is a net after the part is shown: a hit is written again once and
+  replaces it. Asked sentence by sentence it flagged all 30 clean replies and took 8 s a part, so it isn't used so. Replaces D-7.
+- **D-28: Without Fortuna the `keys` alone decide,** and the text model answers whether the player told it. The secret isn't in
+  any prompt then either, so a miss costs less than cutting good text would.
+- **D-29: What is part of it goes with it.** One earlier turn, or summary line, between two that are left out goes too, unless
+  everybody was there for it; so does a memory more than half of whose turns are left out, and a recalled piece of one. To
+  know, Fortuna is also asked about the newest 40 turns the summary covers, once each (12 s at most, on the first guarded turn
+  after a restart). Cost: a tender moment in the middle of the planning seems forgotten meanwhile.
+- **D-30: Without a name in it, Fortuna says whom the player speaks to** ("dad"). They are written first, and the others are
+  told it wasn't said to them. Measured on 44 lines, 32 of them to one person: at 0.85 or more, 18 of 18 right; below that the
+  order stays as D-4 has it. Showing it the line before made it worse, so it isn't shown.
+- **D-31: The net of D-27 is gone.** Of the 9 drafts it sent back a person found a hint in 1, and it cost about 20 s each time.
+- Not covered by S-8: a sheet that gives only a school year or a birth date isn't recognised, and text the player or GM edits
   into a stored turn isn't checked.

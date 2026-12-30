@@ -21,6 +21,7 @@ MARK = re.compile(r"SECRET-[a-z]+-7f3a")
 PLACES = ("tplsecret", "tpllore", "narrator", "undiscovered", "notes", "profile", "memory", "person", "absent",
           "setup", "edge", "knowledge", "summary", "history", "scene", "catchup", "flag", "suggestion", "proposal",
           "direction", "button", "draft", "mine", "circle", "beat", "need", "coming", "passed", "mark")
+SHARED = ("shared", "cover")            # with a secret some share, in force every turn
 SAFE = "The fog thickens over the harbour.\n\n[Mara Vell] \"Lantern's out again.\""
 
 
@@ -30,6 +31,7 @@ def m(place: str) -> str:
 
 class Fixture(ApiBase):
     """The campaign with every marker in place, and an open draft."""
+    shared = False                       # a secret Mara shares, which the player's character doesn't know
     viewer = ""                          # whose player routes these are: "" = the one player, as before (#6)
 
     def setUp(self):
@@ -47,6 +49,8 @@ class Fixture(ApiBase):
             {"id": "deep", "name": "The deep", "keys": ["deep"], "content": m("narrator"), "visibility": "narrator"},
             {"id": "vault", "name": "The vault", "keys": ["vault"], "content": m("undiscovered"),
              "visibility": "undiscovered"},
+            *([{"id": "shared", "name": "Between them", "keys": ["wreck"], "content": m("shared"), "guarded": True,
+                "cover": m("cover"), "access": [mara["id"]]}] if self.shared else []),
             {"id": "pier", "name": "The pier", "keys": ["pier"], "content": "Old and creaking."}]}, 201).json()
         player = self.post("/players", {"name": "Wren", "secrets": [{"id": "s", "text": m("mine")}],
                                         "control": {"actions": True, "words": True, "thoughts": True}}, 201).json()
@@ -186,6 +190,23 @@ class Secrecy(Fixture):
         self.assertIn("The fog thickens", reads["play_turn"])           # the turns did play
         self.assertIn('"error"', reads["play_turn"])                    # and the forced failure reached the player
 
+
+
+class SharedSecret(Fixture):
+    """The same with a secret Mara shares and the player's character doesn't know: every turn is guarded."""
+    shared = True
+
+    def test_the_markers_are_planted(self):
+        found = set(MARK.findall(self.gm_reads()))
+        self.assertEqual({p for p in SHARED if m(p) not in found}, set())
+
+    def test_no_player_route_returns_a_marker(self):
+        reads = self.player_reads()
+        leaks = {op: sorted(set(MARK.findall(text))) for op, text in reads.items() if MARK.search(text)}
+        self.assertEqual(leaks, {})
+        for op, text in reads.items():
+            for word in ('"hints"', '"guarded"', '"voices"', '"learned"'):
+                self.assertNotIn(word, text, op)
 
 
 class TwoPlayers(Fixture):

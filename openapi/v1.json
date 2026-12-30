@@ -1187,7 +1187,7 @@
         "type": "object"
       },
       "LoreEntry": {
-        "description": "A world-info entry: injected when a key matches the recent story (or always, `constant`).\n\n`visibility` is only the default; who knows it is decided by knowledge records\n(campaign/knowledge.py).",
+        "description": "A world-info entry: injected when a key matches the recent story (or always, `constant`).\n\n`visibility` is only the default; who knows it is decided by knowledge records\n(campaign/knowledge.py).\n\n`guarded`: a secret some characters share and keep from the rest (SHARED_SECRETS_PLAN.md D-1). `content` is\nthe truth, `cover` what those who know it say instead, `keys` the words that give it away. It is always\n`restricted`, so a reader that doesn't know `guarded` keeps it hidden too.",
         "properties": {
           "access": {
             "default": [],
@@ -1217,6 +1217,11 @@
             "title": "Content",
             "type": "string"
           },
+          "cover": {
+            "default": "",
+            "title": "Cover",
+            "type": "string"
+          },
           "enabled": {
             "default": true,
             "title": "Enabled",
@@ -1227,6 +1232,11 @@
             "default": {},
             "title": "Extensions",
             "type": "object"
+          },
+          "guarded": {
+            "default": false,
+            "title": "Guarded",
+            "type": "boolean"
           },
           "id": {
             "title": "Id",
@@ -5149,7 +5159,7 @@
               },
               "text/event-stream": {}
             },
-            "description": "SSE: `text` events ({delta}), then `done` or `error`; a `retry` restarts the text; with `changes_after`, an `update` follows `done`"
+            "description": "SSE: `text` events ({delta}), then `done` or `error`; a `retry` restarts the text; `writing` ({name}, \"\" for the narrator) comes before each writer's part of a turn a shared secret is guarded in; with `changes_after`, an `update` follows `done`"
           },
           "422": {
             "content": {

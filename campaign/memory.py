@@ -47,7 +47,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional
+from typing import Collection, Dict, List, Optional
 
 from muninn import consolidate, facts, fold, names as mnames
 from muninn import rolling
@@ -420,10 +420,11 @@ def apply_fold(state: WorldState, fold: Fold, events: Optional[List[Event]] = No
 
 
 def render_notes(state: WorldState, member_id: str, limit: int = RENDER_NOTES,
-                 chars: int = RENDER_CHARS) -> str:
+                 chars: int = RENDER_CHARS, unsaid: Collection[str] = ()) -> str:
     """Up to `limit` of what a member remembers, picked important and newest first, shown
-    in the order they happened."""
-    notes = state.memories.get(member_id) or []
+    in the order they happened. Not what came mostly from the turns in `unsaid`."""
+    notes = [n for n in state.memories.get(member_id) or []
+             if not n.event_ids or 2 * sum(i in unsaid for i in n.event_ids) <= len(n.event_ids)]
     order = sorted(range(len(notes)), key=lambda i: (-notes[i].salience, -i))[:limit]
     picked = [notes[i].text for i in sorted(order)]
     out = "; ".join(picked)
