@@ -139,7 +139,7 @@ None.
 - Ticket: #72
 - Done 2026-12-29: `campaign.tests.test_guarded_turns` → 38 passed (S-2 to S-5 together).
 
-### [ ] S-6: Measured on the scene that failed (uses the GPU: ask first)
+### [x] S-6: Measured on the scene that failed (uses the GPU: ask first)
 - What: the scene copied to a scratch campaign, never the player's own, with the secret recorded. Four player
   actions with the father present, 10 runs each, on the old code and the new.
 - Check: a person reads all 80 replies, marked without saying which code wrote them. New code: no reply states the
@@ -161,20 +161,21 @@ None.
   ("She was... is?", limit 0). No trace of the secret was found in the daughter's 40 prompts, so these look like chance
   wording. First words 5 s, end 37 s (medians). "Dad" was answered first by him in 10 of 10. In 3 replies the daughter's writer
   gave the father lines: in 2 a verb list was shadowed by another of the same name (fixed after the run); the third has no name
-  by the line. In 2 the father made up facts about her mother. Waits for Q-S6c.
-- **Q-S6c (the owner's):** accept this and go on to S-7, or work on it further?
+  by the line. In 2 the father made up facts about her mother.
+- Done 2026-12-29: the pass mark was not met; the owner accepted the third run as it is (Q-S6c) and approved merging and going live.
 - Q-S6b, four fixes and one more run: yes (the owner, 2026-12-29). See D-29 to D-31. "You are real" turned out to come from the
   daughter's memories, not from an earlier turn, so D-29 covers those too.
 - Q-S6, whether those who know the secret should be written without it too: yes, and Fortuna where it fits (the owner,
   2026-12-29). See S-12 and D-24 to D-28; this step is run again after it.
 
-### [ ] S-12: Nobody who writes a guarded turn is shown the secret, and Fortuna decides
+### [x] S-12: Nobody who writes a guarded turn is shown the secret, and Fortuna decides
 - Files: `campaign/secrets_check.py` (rewritten), `campaign/narrator.py`, `campaign/service.py`, `campaign/knowledge.py`, tests
 - Check: `campaign.tests.test_guarded_turns`; the whole suite and Postgres; `test_prompt_golden` unchanged; then S-6 again,
   40 replies on the new code, by the same measure.
 - Needs: S-6's first run
-- Built 2026-12-29, not ticked until S-6 passes: `test_guarded_turns` → 48 passed; the whole suite → 2389 passed before the
+- Done 2026-12-29 (S-6 accepted by the owner, short of its mark); at its first build: `test_guarded_turns` → 48 passed; the whole suite → 2389 passed before the
   last two tests were added; `NE_PG_LIVE=1` → 629 passed; the deliberate breakages all caught, two only after those tests.
+  With D-29 to D-31: `test_guarded_turns` → 55 passed; the whole suite → 2398 passed; `NE_PG_LIVE=1` → 629 passed; breakages all caught.
 
 ### [ ] S-7: Live, and the player's campaign put right (changes a running service and data: ask first)
 - What: tag a rollback image, back up the database, rebuild. Then, with the owner's yes: record the secret and its cover
