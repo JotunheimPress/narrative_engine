@@ -177,7 +177,7 @@ None.
   last two tests were added; `NE_PG_LIVE=1` → 629 passed; the deliberate breakages all caught, two only after those tests.
   With D-29 to D-31: `test_guarded_turns` → 55 passed; the whole suite → 2398 passed; `NE_PG_LIVE=1` → 629 passed; breakages all caught.
 
-### [ ] S-7: Live, and the player's campaign put right (changes a running service and data: ask first)
+### [x] S-7: Live, and the player's campaign put right (changes a running service and data: ask first)
 - What: tag a rollback image, back up the database, rebuild. Then, with the owner's yes: record the secret and its cover
   in the campaign's scenario; take the plain statements of it out of the daughter's description, the player
   character's abilities and the scenario's description; rewind to just before the father is introduced.
@@ -187,6 +187,12 @@ None.
 - Check: the father's prompt, built from live data without a model call, holds neither half of the secret.
 - Needs: S-6, Whimsy's S-1 merged
 - Ticket: #74
+- Done 2026-12-30: live since 2026-12-29 19:18 (#88; rollback image `localhost/narrative_engine:before-shared-secrets`,
+  database backup taken before). The secret and its cover are in the scenario, known to the daughter and the player
+  character through `access`; three descriptions edited; rewound (D-32); the tie set again. Check: prompts built from
+  live data with a stand-in model, on a read-only connection → the father's holds neither half of the secret nor
+  the cover, the daughter's has the cover, and no undone turn is in either. Same result with the daughter's old
+  sheet and her new one, which the engine copies from npc_maker at the owner's next visit. No turn played yet.
 ### Part B: the other faults from the same review
 Each is its own change, after Part A, and none waits for another.
 
@@ -297,3 +303,6 @@ Each is its own change, after Part A, and none waits for another.
 - **D-31: The net of D-27 is gone.** Of the 9 drafts it sent back a person found a hint in 1, and it cost about 20 s each time.
 - Not covered by S-8: a sheet that gives only a school year or a birth date isn't recognised, and text the player or GM edits
   into a stored turn isn't checked.
+- **D-32: The rewind goes to just before the first slip, not to before the father is introduced, and S-7 doesn't wait
+  for Whimsy's S-1.** The introduction holds nothing of the secret, so the player keeps it. Cost if wrong: one more
+  rewind. Until Whimsy's S-1 is in, saving this scenario in Whimsy might drop `guarded` and `cover`. (user)
