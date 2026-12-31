@@ -176,7 +176,10 @@ if podman container exists "$CONTAINER"; then
 fi
 
 # ---- The Halo's content hub (npc_maker writes to it; read-only here) ----
-HUB_DIR="${HUB_DIR:-$HOME/jotunheimPress/hub}"
+# The hub anchors to the eco root — the checkout's parent — not to $HOME: the
+# dashboard starts frontends from a context whose HOME is not the host user's.
+ECO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+HUB_DIR="${HUB_DIR:-$ECO_DIR/hub}"
 mkdir -p "$HUB_DIR"
 [[ -n "${HUB_SOURCES:-}" ]] || HUB_SOURCES='[{"name": "Halo", "path": "/hub"}]'
 
