@@ -22,8 +22,8 @@ from campaign.tests.test_adventure import png
 from campaign.tests.test_api import ApiBase
 from campaign.tests.test_hub_out import ABOUT
 
-HERS, HIS, THEIRS, EVENT = "HERS-7d1", "HIS-7d1", "THEIRS-7d1", "EVENT-7d1"      # secrets
-RULE = "RULE-7d1"                                                                # the setting's
+HERS, HIS, THEIRS, EVENT = "HERS-7z1", "HIS-7z1", "THEIRS-7z1", "EVENT-7z1"      # secrets; "z" is in no id
+RULE = "RULE-7z1"                                                                # the setting's
 
 
 class HubInBase(ApiBase):
@@ -101,14 +101,14 @@ class Browse(HubInBase):
         self.assertEqual([p["source"] for p in got["problems"]], ["Public"])
         only = self.at(self.base, "GET", "/hub/items?kind=character", 200).json()["items"]
         self.assertEqual({x["kind"] for x in only}, {"character"})
-        self.assertNotIn("7d1", json.dumps(got))
+        self.assertNotIn("7z1", json.dumps(got))
 
     def test_the_preview_tells_no_secrets(self):
         url = f"/hub/items/era/{self.ids['Harbour']}"
         got = self.at(self.base, "GET", url, 200).json()
         self.assertEqual(got["counts"], {"lore": 4, "secrets": 3, "events": 1, "characters": 3})
         text = json.dumps(got)
-        for word in ("7d1", "The thaw", "Three", "tide is late"):
+        for word in ("7z1", "The thaw", "Three", "tide is late"):
             self.assertNotIn(word, text)
         full = json.dumps(self.at(self.base, "GET", url + "?full=true", 200).json())
         for word in (HERS, HIS, THEIRS, EVENT):

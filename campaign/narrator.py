@@ -1157,6 +1157,9 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
     if limit:
         focus = f"[{limit}]\n" + focus
     focus = _style_again(focus, world)
+    advice = knowledge.without(scene_habits.advice_line(scene.player_input, user), hidden)
+    if advice:                               # after the style, which may say to answer questions with questions
+        focus += f"\n[{_data(advice)}]"
     if pressing and scene.story_now:         # last, where it is followed: before "continue from …" it was passed over
         focus += f"\n[{_data(scene.story_now)}]"
     scene.retake = knowledge.without(scene.retake, hidden)
@@ -1896,6 +1899,11 @@ def compile_core(scene: CampaignScene, member: CastMember, context_tokens: int,
     if scene.so_far:                       # what the others did first, this turn
         latest += f"\n\n(So far this turn)\n{_data(scene.so_far)}"
     focus = _style_again(focus, scene.world)
+    spoken = [scene.said_to] if scene.said_to else [m for m in state.present() if cast_mod.spoken_to(state, m, scene.player_input)]
+    if not spoken or member.id in spoken:          # asked of them, or of nobody in particular
+        advice = knowledge.without(scene_habits.advice_line(scene.player_input, user, name), hidden)
+        if advice:
+            focus += f"\n[{_data(advice)}]"
     habits = knowledge.without(scene_habits.prompt_line(scene.events, state, member.id), hidden)
     if habits:
         focus = f"[{_data(habits)}]\n" + focus

@@ -132,6 +132,64 @@ class Habits(unittest.TestCase):
         self.assertNotIn("Not everyone has to react", core)
 
 
+class Already(unittest.TestCase):
+    """#78: somebody asked for advice put their question of the turn before again."""
+    ASKED = ['He frowns. "Aye. She has your captain\'s patience about her. So when do you mean to sell the boat? Why?"',
+             '"You did well." He nods. "Your captain\'s patience about everything. When do you mean to sell the boat?"']
+
+    def test_a_question_is_listed_once_newest_first_and_short_ones_may_come_again(self):
+        evs = [_turn(("r", '"Who else has seen the chart?"')), *(_turn(("r", t)) for t in self.ASKED)]
+        self.assertEqual(sh.asked_before(evs, _hstate(), "r"),
+                         ["When do you mean to sell the boat?", "Who else has seen the chart?"])
+        self.assertEqual(sh.asked_before(evs, _hstate(), "h"), [])                       # his, not hers
+        self.assertEqual(sh.asked_before([_turn(("r", "Would he ask her that again? He wonders."))], _hstate(), "r"), [])
+
+    def test_only_the_last_six_turns_count(self):
+        evs = [_turn(("r", self.ASKED[0]))] + [_turn(("r", '"Hm."'))] * sh.TURNS_READ
+        self.assertEqual(sh.asked_before(evs, _hstate(), "r"), [])
+
+    def test_words_said_aloud_twice_are_a_set_phrase(self):
+        evs = [_turn(("r", t)) for t in self.ASKED]
+        self.assertEqual(sh.set_phrases(evs, _hstate(), "r"), ["your captain's patience about"])
+        self.assertEqual(sh.set_phrases(evs[:1], _hstate(), "r"), [])
+        again = [_turn(("r", '"Who painted the lighthouse door?"'))] * 2
+        self.assertEqual(sh.set_phrases(again, _hstate(), "r"), [])                      # a question: listed as one already
+
+    def test_each_writer_is_told_of_their_own_and_the_narrator_of_everyones(self):
+        evs = [_turn(("r", self.ASKED[1]), ("h", '"Did you read the whole chapter?"'))]
+        his = sh.prompt_line(evs, _hstate(), "r")
+        self.assertIn('Ron Weasley has already asked "When do you mean to sell the boat?".', his)
+        self.assertIn("don't ask or say it again", his)
+        self.assertNotIn("chapter", his)
+        both = sh.prompt_line(evs, _hstate())
+        self.assertIn("sell the boat?", both)
+        self.assertIn('Hermione Jean Granger has already asked "Did you read the whole chapter?".', both)
+        self.assertNotIn("chapter", sh.prompt_line(evs, _hstate(), resting=["h"]))
+
+    def test_what_asks_for_advice(self):
+        for text in ("I wanted your counsel on this, dad.", "I wanted your council on this, dad.", "What do you think?",
+                     "What do you think of her?", "What should I do?", "I need some advice.", "Any advice?", "What would you do?",
+                     "How should we tell them?", "Should I go to Tom first?", "I ask Mara for her opinion.", "Advise me.",
+                     "I'd like to hear your thoughts.", "What's your honest opinion?"):
+            self.assertTrue(sh.asks_advice(text), text)
+        for text in ("I don't need your advice.", "I never wanted your opinion.", "The council vote is lost.",
+                     "Thank you for your advice.", "What do you think you're doing?", "I take her advice and leave.",
+                     "What do you do when it rains.", "I look around.", ""):
+            self.assertFalse(sh.asks_advice(text), text)
+
+    def test_whoever_is_asked_for_advice_is_told_to_give_it(self):
+        sc = scene(player_input="I wanted your counsel on this.", Old_Tom="present")
+        last = lambda c: c.messages[-1]["content"]                                       # noqa: E731
+        self.assertIn("Whoever is asked gives it now", last(cp.compile_turn(sc, 8192)))
+        self.assertIn("Mara Vell gives it now", last(cp.compile_core(sc, sc.state.cast["mara"], 8192)))
+        sc.said_to = "tom"
+        self.assertNotIn("gives it now", last(cp.compile_core(sc, sc.state.cast["mara"], 8192)))
+        sc.said_to, sc.player_input = "", "Tom, I wanted your counsel on this."
+        self.assertNotIn("gives it now", last(cp.compile_core(sc, sc.state.cast["mara"], 8192)))
+        sc.player_input = "I look around."
+        self.assertNotIn("gives it now", last(cp.compile_turn(sc, 8192)))
+
+
 # --- the standing relationship --------------------------------------------------------------------------
 class Ties(unittest.TestCase):
     def test_the_standing_relationship_is_shown_and_a_turns_feeling_never_replaces_it(self):
