@@ -221,7 +221,7 @@ Each is its own change, after Part A, and none waits for another.
 - Done 2027-01-01: the sentence goes to the father, and two relatives who fit go to neither. The memory job replaces a
   seeded "father" with a sentence, so those are read too (`cast._told_kin`). The campaign of the 2026-12-18 test is no longer
   stored; on the 44 player actions that are, read only, 3 picks changed, all to the father, and the other 41 are as before.
-  Not live.
+  Live since 2027-01-01 (#91); rollback image `localhost/narrative_engine:before-father-and-arrivals`.
 
 ### [x] S-10: Being talked about isn't arriving
 - Files: `campaign/state.py`, tests
@@ -233,9 +233,9 @@ Each is its own change, after Part A, and none waits for another.
 - Done 2027-01-01: someone listed as arrived who doesn't speak is asked about with the short question (`state.ask_here`), and
   stays away unless the answer is here. If the question fails, the narration naming them is enough. A GM's draft shows them
   as a refused arrival. Tried only with a stand-in model. With S-9: the whole suite → 2412 tests pass (1 skipped), 21
-  deliberate breakages all caught. Not live.
+  deliberate breakages all caught. Live since 2027-01-01 (#91).
 
-### [ ] S-11: A question that was answered isn't asked again (uses the GPU: ask first)
+### [x] S-11: A question that was answered isn't asked again (uses the GPU: ask first)
 - Files: `campaign/scene_habits.py`, `campaign/narrator.py`, tests
 - Values: a character's questions and set phrases from their last 6 turns go in the closing note as already used,
   and a turn that asks for advice is told to give some.
@@ -243,6 +243,12 @@ Each is its own change, after Part A, and none waits for another.
   in at least 9, and the repeated question in at most 1.
 - Needs: S-6 (same scratch campaign)
 - Ticket: #78
+- Done 2027-01-01: the failed turn replayed from its checkpoint, the character who was asked written alone, 10 replies each.
+  Advice given: old code 0 of 10; new 8 of 10 (missed; marked without the key); 10 of 10 after the advice note was reworded,
+  and 10 of 10 again on the code as merged (neither blind). An earlier question put again: 0 in every run, the old one too, so
+  that half is shown only by unit tests. Median 22.5 s a reply on the old code, 22.7 s as merged. The advice note comes after
+  the world's writing style, which there says to answer questions with questions. The replies were written without the rest of
+  a guarded turn. 2422 tests pass, 20 deliberate breakages all caught. Not live yet.
 ## Likely failures
 1. The secret is told in words not in its `keys` → the filter misses it, the check should catch it → S-6 counts it.
 2. The check flags an innocent line, and characters go flat or silent → S-6 counts wrong flags; the cut is one sentence.
