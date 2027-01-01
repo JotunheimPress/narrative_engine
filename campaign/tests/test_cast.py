@@ -209,6 +209,21 @@ class Names(unittest.TestCase):
         self.assertEqual(cast.match(st, "Sister"), "")
         self.assertIsNone(cast.add_ephemeral(st, "Sister", "x"))
 
+    def test_a_family_tie_the_engine_wrote_as_a_sentence_is_still_that_relative(self):
+        # #76: the memory job's sentence replaces the seeded word, so "Father" reached nobody.
+        st, brian, _ = family()
+        e = st.edge("nat", brian.id)
+        for rel in ("Brian's father; Brian is his son", "Brian\u2019s estranged father, who taught him to fence", "His father",
+                    "Nathaniel is Brian's father", "Father of Brian; proud of him", "He is his father and teacher",
+                    "Nathaniel stands by Brian as his father, having raised him alone", "Brian Merlin Halden's father"):
+            e.relation = rel
+            self.assertEqual(cast.match(st, "Dad"), "nat", rel)
+        for rel in ("A friend of Brian's father", "Sees Brian as her father", "Brian is his father", "Brian's father-in-law",
+                    "Brian's father's oldest friend", "Brian's father figure", "Served Brian's father for years",
+                    "Mentor; Brian's father sent him", "Father of Catherine"):
+            e.relation = rel
+            self.assertEqual(cast.match(st, "Dad"), "", rel)
+
     def test_a_cast_without_relations_gets_them_from_the_templates(self):
         st, brian, ts = family()
         for e in st.edges:

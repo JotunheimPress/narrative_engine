@@ -271,14 +271,14 @@ _SPEECH = re.compile(r'["\u201c][^"\u201c\u201d\n]*(?:["\u201d]|$)', re.M)
 NARRATOR_LABEL = "Narrator"                # service._turn_lines' label for untagged text
 
 
-def _narrated(state: WorldState, turn_text: str, persona: PlayerCharacter) -> str:
+def _narrated(state: WorldState, turn_lines: List[str], persona: PlayerCharacter) -> str:
     """The turn's narration outside the speech, without the player's own line or the "Speaker: "
     label service._turn_lines puts before each segment (a speaker comes in by speaking; naming them
     there would ask about them again). Only a label that is a cast member's name or the narrator's
     is taken off: a later line of a segment can hold a colon of its own."""
-    lines = (turn_text or "").split("\n")
-    if lines and lines[0].startswith(f"{persona.name or 'Player'}:"):
-        lines = lines[1:]
+    if turn_lines and turn_lines[0].startswith(f"{persona.name or 'Player'}:"):
+        turn_lines = turn_lines[1:]                       # all of it: an action can have several lines
+    lines = "\n".join(turn_lines).split("\n")
     labels = {NARRATOR_LABEL} | {m.display_name for m in state.cast.values()}
     out = []
     for line in lines:
@@ -290,7 +290,7 @@ def _narrated(state: WorldState, turn_text: str, persona: PlayerCharacter) -> st
 def away_named(state: WorldState, persona: PlayerCharacter, turn_lines: List[str]) -> List[str]:
     """Members the records have away (absent or nearby) whom the turn's narration names outside the
     speech, in cast order (#166)."""
-    narrated = _narrated(state, "\n".join(turn_lines), persona)
+    narrated = _narrated(state, turn_lines, persona)
     return [m.id for m in state.cast.values()
             if m.role != "player" and m.status != "archived" and m.presence != "present"
             and cast_mod.named_in(state, m.id, narrated)]
@@ -314,23 +314,37 @@ async def ask_here(model, state: WorldState, persona: PlayerCharacter, turn_line
     checks like any other. The extraction, which saw them in earlier turns, took them as already
     there and never listed them, even asked by name (#166: Morrow, perched on the player's
     shoulder). Someone the extraction gives a feeling comes first, since it took them as here; a
-    feeling alone doesn't bring anyone in (they may only be remembered). A failed question is a no."""
+    feeling alone doesn't bring anyone in (they may only be remembered). A failed question is a no.
+
+    Someone listed as arrived who doesn't speak, and whom only the player or a line of speech names, may only be
+    talked about ("Aunt Fiona will sense your power", #77). They are asked about before anyone else, and moved to
+    `proposal["only_named"]` unless the answer is here."""
+    proposal.pop("only_named", None)                                   # ours to write, not the model's
     listed = {cast_mod.match(state, _text(n, 60)) for n in _list(proposal, "arrived") if isinstance(n, str)}
     felt = {cast_mod.match(state, _text(f.get("from"), 60)) for f in _list(proposal, "feelings")
             if isinstance(f, dict) and isinstance(f.get("from"), str)}
-    away = [m for m in away_named(state, persona, turn_lines) if m not in listed]
-    found = []
-    for mid in sorted(away, key=lambda m: m not in felt)[:MAX_HERE_ASKS]:
-        name = state.cast[mid].display_name
+    shown = away_named(state, persona, turn_lines)
+    turn_text = "\n".join(turn_lines)
+    doubted = [m.id for m in state.cast.values()
+               if m.id in listed and m.id not in shown and m.role != "player" and m.status != "archived"
+               and m.presence != "present" and cast_mod.named_in(state, m.id, turn_text)]
+    away = sorted((m for m in shown if m not in listed), key=lambda m: m not in felt)
+    here = set()
+    for mid in (doubted + away)[:MAX_HERE_ASKS]:
         try:
-            answer = await model.generate_answer(build_here_prompt(persona, turn_lines, name),
+            answer = await model.generate_answer(build_here_prompt(persona, turn_lines, state.cast[mid].display_name),
                                                  {"max_length": 4, "temperature": 0.0, "top_p": 1.0, "rep_pen": 1.0})
         except Exception:                  # noqa: BLE001 - no answer: they stay where the records have them
             continue
         if re.match(r"\W*here\b", answer or "", re.I):
-            found.append(name)
+            here.add(mid)
+    if out := [m for m in doubted if m not in here]:
+        proposal["arrived"] = [n for n in _list(proposal, "arrived")
+                               if not (isinstance(n, str) and cast_mod.match(state, _text(n, 60)) in out)]
+        proposal["only_named"] = [state.cast[m].display_name for m in out]
+    found = [state.cast[m].display_name for m in away if m in here]
     if found:
-        proposal["arrived"] = [n for n in _list(proposal, "arrived")] + found
+        proposal["arrived"] = _list(proposal, "arrived") + found
     return found
 
 
@@ -388,6 +402,8 @@ def apply(state: WorldState, proposal: Optional[dict], *, persona: PlayerCharact
     # here, or after TURNED_AWAY_TURNS turns, they are a newcomer again.
     state.turned_away = {m: t for m, t in state.turned_away.items() if m in state.cast
                          and state.cast[m].presence != "present" and cast_mod.turned_away(state, m)}
+    for n in _list(proposal, "only_named"):                  # `ask_here` found them only talked about (#77)
+        r.no({"arrived": n}, "the turn only talks about them")
     arrived = []
     slot = limits is None or cast_mod.arrivals_open(state) or (
         limits.someone_arrives and state.last_arrival != state.scene_turn)

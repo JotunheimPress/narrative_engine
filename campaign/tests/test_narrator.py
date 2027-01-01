@@ -8,6 +8,7 @@ test_persona_character.py.
 from __future__ import annotations
 
 import asyncio
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -542,6 +543,14 @@ class Turns(TurnsBase):
         self.assertIn(self.tom.id, done["present"])
         self.assertEqual(len(self.model.here_prompts), 1)
         self.assertIn("is Old Tom in the scene with Wren", self.model.here_prompts[0])
+
+    def test_someone_only_talked_about_stays_away(self):
+        self.model.tokens = ['[Mara Vell] "Old Tom will sense your power."']
+        self.model.extract = json.dumps({"arrived": ["Old Tom"]})
+        self.assertNotIn(self.tom.id, self.turn("I look at the lantern.")[-1]["present"])      # #77
+        self.assertEqual(len(self.model.here_prompts), 1)
+        self.model.tokens = ['[Old Tom] "I felt that."']                                        # walking in still counts
+        self.assertIn(self.tom.id, self.turn("I wait.")[-1]["present"])
 
     def test_a_turn_voices_the_scene_and_commits_it(self):
         self.model.tokens = ["The fog thickens.\n\n[Mara Vell] \"Lantern's out again.\"\n\n",

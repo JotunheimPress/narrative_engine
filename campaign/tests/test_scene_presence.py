@@ -217,6 +217,43 @@ class AskHere(unittest.TestCase):
         _, asked = self.ask(st, lines, {}, {f"Sailor{i}": "here" for i in range(9)})
         self.assertEqual(len(asked), cs.MAX_HERE_ASKS)
 
+    def test_someone_only_talked_about_does_not_arrive(self):
+        # #77: "Aunt Fiona will sense your power" put her in the scene.
+        for lines in (["Wren: I nod.", 'Mara Vell: "Old Tom will sense your power."'],
+                      ["Wren: I wait.\nOld Tom will sense it.", "Narrator: The fog thickens."]):
+            st, ts = _state()
+            prop = {"arrived": ["Old Tom"], "only_named": ["Mara Vell"]}        # the model can't write the second
+            found, asked = self.ask(st, lines, prop, {"Old Tom": "mentioned"})
+            self.assertEqual((found, asked, prop), ([], ["Old Tom"], {"arrived": [], "only_named": ["Old Tom"]}))
+            r = _apply(st, ts, prop, turn="\n".join(lines))
+            self.assertEqual((st.cast["tom"].presence, r.accepted), ("absent", []))
+            self.assertEqual(r.rejected, [{"item": {"arrived": "Old Tom"}, "reason": "the turn only talks about them"}])
+
+    def test_the_model_cant_say_who_was_only_named(self):
+        st, _ = _state()
+        prop = {"arrived": ["Old Tom"], "only_named": ["Old Tom"]}
+        self.ask(st, ["Narrator: Old Tom comes in."], prop, {})
+        self.assertEqual(prop, {"arrived": ["Old Tom"]})
+
+    def test_someone_called_who_comes_without_a_name_or_a_word_arrives(self):
+        st, ts = _state()
+        lines = ["Wren: I take out Old Tom's Trump and call him.", "Narrator: The card grows cold, and he looks out at you."]
+        prop = {"arrived": ["Old Tom"]}
+        self.assertEqual(self.ask(st, lines, prop, {"Old Tom": "Here"}), ([], ["Old Tom"]))
+        self.assertEqual(prop, {"arrived": ["Old Tom"]})
+        _apply(st, ts, prop, turn="\n".join(lines))
+        self.assertEqual(st.cast["tom"].presence, "present")
+
+    def test_a_doubted_arrival_is_asked_about_first_and_a_failed_question_is_a_no(self):
+        st, _ = _state()
+        for i in range(cs.MAX_HERE_ASKS):
+            _extra(st, f"Sailor{i}")
+        lines = ["Narrator: " + " ".join(f"Sailor{i} waves." for i in range(cs.MAX_HERE_ASKS)), 'Mara Vell: "Old Tom knows."']
+        prop = {"arrived": ["Tom", "Old Tom", "Nobody Known"]}
+        _, asked = self.ask(st, lines, prop, {"Old Tom": None})
+        self.assertEqual((asked[0], len(asked)), ("Old Tom", cs.MAX_HERE_ASKS))
+        self.assertEqual(prop, {"arrived": ["Nobody Known"], "only_named": ["Old Tom"]})
+
 
 class FirstSeen(unittest.TestCase):
     def system(self, sc):
