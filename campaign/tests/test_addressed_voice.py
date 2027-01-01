@@ -4,7 +4,8 @@ from __future__ import annotations
 import json
 
 from campaign import cast, scene_limits, service
-from campaign.models import CampaignOptionsRequest, CastChange, SceneChange
+from campaign.models import CampaignOptionsRequest, CastChange, CastMember, RelationshipEdge, SceneChange
+from campaign.tests.test_cast import family
 from campaign.tests.test_narrator import TurnsBase
 
 
@@ -55,6 +56,46 @@ class Addressed(TurnsBase):
         st.cast[self.mara.id].presence = "absent"
         self.assertIsNone(named("I ask Mara about the lantern."))
         self.assertEqual(named("Tom, where has Mara gone?"), self.tom.id)        # someone away doesn't count
+
+    def test_a_family_word_called_out_is_to_that_relative(self):
+        st, brian, tpls = family()
+        named = lambda text: getattr(cast.addressed(st, text, tpls), "id", None)   # noqa: E731
+        for text, who in (("Father. Allow me to introduce you to your granddaughter, Catherine.", "nat"),
+                          ("Dad, what did you see?", "nat"), ("I sit down. Dad can you help me?", "nat"),
+                          ("I'm fine, Mum.", "viv"), ('I nod. "Grandfather, look at this."', "ali"),
+                          ("Father, this is my sister, Catherine.", "nat"),
+                          ("Thank you for your help, Catherine.", "cat"),
+                          ("It's good to see you, Father", "nat"), ("This is my friend, Father.", "nat"),
+                          ("I'd like you to meet my father, Catherine.", "cat")):
+            self.assertEqual(named(text), who, text)
+        for text in ("Father would never allow it.", "Father has gone to bed.", "My father, the judge, is asleep.",
+                     "I glance at Father's chair.", "My father-in-law, of course.", "Great-grandfather, they say, was tall.",
+                     "Uncle, are you there?", "That's Dad, by the window.", "Here's my little sister, Catherine.",
+                     "I miss my mother, father, and sister.", "*Pop!* The cork flies across the room.", "Meet my little sister, Catherine.", "This is your mother, Vivienne."):
+            self.assertIsNone(named(text), text)
+        self.assertIsNone(named("Father, Mum, listen to me."))                   # to both
+
+    def test_a_family_word_two_in_the_scene_share_is_to_neither(self):
+        st, brian, tpls = family()
+        st.edge("tom", brian.id).relation = "father"
+        named = lambda: getattr(cast.addressed(st, "Father, what now?", tpls), "id", None)   # noqa: E731
+        self.assertIsNone(named())
+        st.cast["tom"].presence = "absent"                                       # only one of them is here
+        self.assertEqual(named(), "nat")
+        st.cast["nat"].presence = "absent"
+        self.assertIsNone(named())
+
+    def test_a_family_word_is_the_players_own_relative_and_not_somebodys_name(self):
+        st, brian, tpls = family()
+        st.cast["bo"] = CastMember(id="bo", display_name="Bo", tier="core", role="player", presence="present")
+        st.edges.append(RelationshipEdge(source="tom", target="bo", relation="father"))
+        self.assertIsNone(cast.addressed(st, "Father, what now?", tpls))          # several players: whose father?
+        st.cast["bo"].role = "npc"
+        self.assertEqual(cast.addressed(st, "Father, what now?", tpls).id, "nat")
+        st.cast["priest"] = CastMember(id="priest", display_name="Father Gabriel", tier="side", presence="absent")
+        self.assertEqual(cast.addressed(st, "Father, what now?", tpls).id, "nat")   # he isn't here
+        st.cast["cat"].aliases = ["Father"]                                      # what somebody is called comes first
+        self.assertEqual(cast.addressed(st, "Father, what now?", tpls).id, "cat")
 
     def test_they_answer_alone_and_stay_who_they_were(self):
         done = self.turn("I ask Mara about the lantern.")[-1]

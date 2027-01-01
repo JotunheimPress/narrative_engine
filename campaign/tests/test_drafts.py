@@ -29,6 +29,7 @@ class Drafts(ApiBase):
     def setup_turn(self, mara, tom):
         """A narration with a new voice, and an extraction that moves the scene and brings Tom."""
         self.model.tokens = ['[Mara Vell] "Late again." Old Tom shuffles in behind her.\n\n[Gull Keeper] "Mind the ropes."']
+        self.model.here_answer = "here"
         self.model.extract = json.dumps({"place": "The lamp house", "arrived": ["Old Tom"],
                                          "feelings": [{"from": "Mara Vell", "to": "Wren", "note": "wary"}]})
 
@@ -94,6 +95,14 @@ class Drafts(ApiBase):
         self.assertEqual([s["text"] for s in done["segments"]], ['"Late again." Old Tom shuffles in behind her.', '"Mind the ropes."'])
         ev = [e for e in open_tenant(self.root, "local").campaigns.read_events(cid) if e.type == "narration"][-1]
         self.assertEqual((ev.provenance["edited"], ev.provenance["refused"]), (False, []))
+
+    def test_the_gm_sees_an_arrival_that_was_only_talk(self):
+        cid, *_ = self.start()
+        self.model.tokens = ['[Mara Vell] "Old Tom will know."']
+        self.model.extract = json.dumps({"arrived": ["Old Tom"]})
+        d = self.draft(cid)
+        self.assertEqual([(c["id"], c["kind"], c["summary"], c["rejected"]) for c in d["changes"]],
+                         [("arrived:0", "arrived", "Old Tom arrives", "the turn only talks about them")])
 
     def test_a_change_the_engine_refuses_cant_be_accepted(self):
         cid, mara, *_ = self.start()

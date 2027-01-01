@@ -210,7 +210,7 @@ Each is its own change, after Part A, and none waits for another.
   made stricter). On the 62 different live sheets: the 7 characters under 18 found, no adult. Not tried
   with the model then. Live since 2026-12-29 13:45 (#79); rollback image `localhost/narrative_engine:before-minors`.
 
-### [ ] S-9: "Father" and "Dad" reach the right character
+### [x] S-9: "Father" and "Dad" reach the right character
 - Files: `campaign/cast.py` (`addressed`, `_to`), tests
 - Values: a word for a relative, called out, means the one present member whose tie to the player's character
   says so. Someone being introduced ("your granddaughter, Mira") isn't spoken to.
@@ -218,14 +218,22 @@ Each is its own change, after Part A, and none waits for another.
   who fit the same word go to neither; the stored actions of the 2026-12-18 test pick as they did.
 - Needs: nothing
 - Ticket: #76
+- Done 2027-01-01: the sentence goes to the father, and two relatives who fit go to neither. The memory job replaces a
+  seeded "father" with a sentence, so those are read too (`cast._told_kin`). The campaign of the 2026-12-18 test is no longer
+  stored; on the 44 player actions that are, read only, 3 picks changed, all to the father, and the other 41 are as before.
+  Not live.
 
-### [ ] S-10: Being talked about isn't arriving
+### [x] S-10: Being talked about isn't arriving
 - Files: `campaign/state.py`, tests
 - Values: an arrival needs the member to speak or act in the turn, or the existing short question to find them
   there. Being named isn't enough.
 - Check: "Aunt Fiona will sense your power" brings nobody in; a call answered by Trump, and someone walking in, still do.
 - Needs: nothing
 - Ticket: #77
+- Done 2027-01-01: someone listed as arrived who doesn't speak is asked about with the short question (`state.ask_here`), and
+  stays away unless the answer is here. If the question fails, the narration naming them is enough. A GM's draft shows them
+  as a refused arrival. Tried only with a stand-in model. With S-9: the whole suite → 2412 tests pass (1 skipped), 21
+  deliberate breakages all caught. Not live.
 
 ### [ ] S-11: A question that was answered isn't asked again (uses the GPU: ask first)
 - Files: `campaign/scene_habits.py`, `campaign/narrator.py`, tests

@@ -1851,6 +1851,9 @@ def _proposal_items(proposal: Optional[dict]):
         elif isinstance(v, list):
             for item in v:
                 yield kind, item
+        if kind == "arrived":                # found only talked about (state.ask_here): shown to the GM as refused
+            for item in proposal.get("only_named") or []:
+                yield "only_named", item
 
 
 def _summary(kind: str, item, p: Parts, titles: Dict[str, str]) -> str:
@@ -1896,6 +1899,7 @@ def draft_changes(p: Parts, g: Generated) -> List[DraftChange]:
         c = compose(p, g, proposal={kind: item if kind in ("time", "place") else [item]})
         why = "" if c.report.accepted else (c.report.rejected[0]["reason"] if c.report.rejected
                                             else "it changes nothing")
+        kind = "arrived" if kind == "only_named" else kind
         add(kind, item, _summary(kind, item, p, titles), why)
     return out
 
