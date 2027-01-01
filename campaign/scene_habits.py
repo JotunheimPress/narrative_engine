@@ -242,27 +242,37 @@ def already_line(events: list[Event], state: WorldState, here: list[str], each: 
             break
     if not parts:
         return ""
-    return " ".join(parts) + (" All of that is used up: don't ask or say it again, in these words or others. Go by the answers "
-                              "already given, and say something new.")
+    return " ".join(parts) + (" All of that is used up: don't ask or say it again, in these words or others. Go by the "
+                              "answers already given; where there was none, make none up. Say something new.")
 
 
 _ADVICE = r"(?:advice|counsel|council|guidance|opinion|thoughts|view|take|input|suggestions?|recommendations?)"
+_PLAIN_ADVICE = r"(?:advice|counsel|guidance)"                        # asked for without "your" or "some"
+_WHOSE = r"(?:your|some|any|his|her|their|a bit of|a little)"
 _ASKS_ADVICE = re.compile(
     rf"\b(?:want(?:ed)?|need(?:ed)?|(?:would|['’]d) (?:like|love|value|appreciate)|seek(?:ing)?|came for|come for|(?:could|can) use|"
-    rf"hop(?:ed|ing) for|ask(?:ed|ing)?\b[^.!?\n]{{0,40}}? for)\s+(?:to (?:hear|have|get) )?"
-    rf"(?:your|some|his|her|their|a bit of|a little)\s+(?:\w+\s+)?{_ADVICE}\b"
-    rf"|\b(?:any|your)\s+(?:{_ADVICE}|ideas?)\s*\?"
+    rf"hop(?:ed|ing) for|(?:give|offer) (?:me|us)|asks?\b(?:(?!\bme\b)[^.!?\n]){{0,40}}? for|asking\b(?:(?!\bme\b)[^.!?\n]){{0,40}}? for)"
+    rf"\s+(?:to (?:hear|have|get) )?(?:{_WHOSE}\s+(?:\w+\s+)?{_ADVICE}|{_PLAIN_ADVICE})\b"
+    rf"|\bany\s+(?:{_ADVICE}|ideas?)\b[^.!\n]*\?|\byour\s+(?:{_ADVICE}|ideas?)\s*\?"
     rf"|\bwhat(?:['’]s| is| are)\s+your\s+(?:\w+\s+)?{_ADVICE}\b"
-    r"|\bwhat (?:do|would|did) you (?:think(?!\s+(?:you|i|he|she|they|we|it|this|that)\b)|suggest|advise|recommend|do\b(?=[^.!\n]*\?))"
+    r"|\bwhat (?:do|would) you (?:suggest|advise|recommend|think(?:\s+(?:i|we) (?:should|ought|could)\b"
+    r"|(?!\s+(?:you|i|he|she|they|we|it|this|that)\b)))"
+    r"|\bwhat would you do\b[^.!\n]*\?"
     r"|\bwhat (?:should|shall|do) (?:i|we) (?:do|say|tell)\b"
-    r"|\bhow (?:should|shall|would) (?:i|we|you) (?:handle|approach|go about|deal|play|tell|do)\b"
-    r"|\bshould i\b[^.!\n]*\?"
+    r"|\b(?:tell (?:me|us)|(?:don['’]?t|do not) know|not sure|unsure) what (?:to (?:do|say)|(?:i|we) should (?:do|say))\b"
+    r"|\bhow (?:should|shall) (?:i|we) (?:handle|approach|go about|deal|play|tell|do)\b"
+    r"|\bhow would you (?:handle|approach|go about|deal|play)\b"
+    r"|(?<!why )(?<!how )\bshould i\b(?!\s+(?:know|recogni[sz]e|care|believe|have|be (?:worried|afraid|sorry|scared|flattered|offended)))"
+    r"[^.!\n]*\?"
     r"|\b(?:advise|counsel) (?:me|us)\b|\bhelp (?:me|us) (?:decide|choose)\b", re.I)
-_REFUSES = re.compile(r"\b(?:don['’]?t|do not|didn['’]?t|did not|never|no longer|hardly|not)\s+(?:\w+\s+)?$", re.I)
+# A "no" earlier in the same clause: "I don't think I need your advice". Not "I don't know" or "Don't you have any advice?".
+_REFUSES = re.compile(r"\b(?:don['’]?t|do not|didn['’]?t|did not|won['’]?t|never|no longer|hardly|not|without)\b"
+                      r"(?!\s+(?:you|know|sure|certain|understand|see)\b)[^.!?;,\n]*$", re.I)
 
 
 def asks_advice(action: str) -> bool:
-    """Whether the player's action asks somebody what they think or would do. "I don't need your advice" doesn't."""
+    """Whether the player's action asks somebody what to do or what they think of it. Not "I don't need your advice",
+    "Tom asked me for advice" or a question about them ("What did you do?")."""
     return any(not _REFUSES.search((action or "")[:m.start()]) for m in _ASKS_ADVICE.finditer(action or ""))
 
 
@@ -305,10 +315,11 @@ def narrator_habits(events: list[Event], state: WorldState) -> list[str]:
     return out
 
 
-def prompt_line(events: list[Event], state: WorldState, voice: str = "", resting=()) -> str:
+def prompt_line(events: list[Event], state: WorldState, voice: str = "", resting=(), first=(), not_ours=()) -> str:
     """The note for this turn; "" when there's nothing to say. `voice` is the core AI, who
     writes only for themselves. `resting` (`to_rest`) are left out of the turn, so their phrases aren't
-    quoted: that would only show the model the line again."""
+    quoted: that would only show the model the line again. `first` are those the player speaks to, and `not_ours` those
+    somebody else writes (the GM, or a writer of their own): for what has been asked already."""
     here = [voice] if voice else [mid for mid in state.present() if state.cast[mid].role != "player" and mid not in resting]
     worn = [(state.cast[mid].display_name, h) for mid in here if (h := habits_of(events, state, mid))]
     worn.sort(key=lambda x: -len(x[1]))
@@ -320,7 +331,8 @@ def prompt_line(events: list[Event], state: WorldState, voice: str = "", resting
         parts.append(f"Recent turns have fallen into habits. {said}. Don't use these this turn. Give "
                      "them a different kind of response: they might disagree, change the subject, "
                      "get on with something else, or say nothing.")
-    if already := already_line(events, state, here, ASKED_ALONE if voice else ASKED_EACH):
+    if already := already_line(events, state, sorted((m for m in here if m not in not_ours), key=lambda m: m not in first),
+                               ASKED_ALONE if voice else ASKED_EACH):
         parts.append(already)
     names = [state.cast[mid].display_name for mid in state.present() if mid in resting]
     if names and not voice:

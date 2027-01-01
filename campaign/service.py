@@ -1353,7 +1353,7 @@ async def _write_guarded(tenant: Tenant, p: Parts, model: Model, scene: narrator
         name = voice.display_name if voice is not None else ""
         yield {"writing": {"name": name}}
         hears = voice is not None and voice.id in knows
-        at = dataclasses.replace(scene, so_far=so_far, alone=[m.display_name for m in own_writers], unsaid=unsaid,
+        at = dataclasses.replace(scene, so_far=so_far, sole=len(writers) == 1, alone=[m.display_name for m in own_writers], unsaid=unsaid,
                                  raised=[e.id for e in raised],
                                  player_input=said if hears else knowledge.without(said, raised))
         if voice is not None:

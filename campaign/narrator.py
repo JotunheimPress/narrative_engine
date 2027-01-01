@@ -312,6 +312,7 @@ class CampaignScene:
     story_now: str = ""                   # and its closing line, when something should happen this turn
     reached: List[str] = field(default_factory=list)      # members away whom the turn calls or brings in
     alone: List[str] = field(default_factory=list)        # names written on their own this turn (guarded turns)
+    sole: bool = False                    # the only writer of a guarded turn: whatever is asked is theirs to answer
     said_to: str = ""                     # the member the player speaks to, when no name says so (guarded turns)
     so_far: str = ""                      # what other writers wrote before this one, this turn
     raised: List[str] = field(default_factory=list)       # shared secrets the player's action raises, unheard
@@ -354,6 +355,12 @@ def hidden_from(scene: CampaignScene, member: Optional[CastMember]) -> List[Lore
         if member.id not in knowledge.knowers(e, scene.state, templates) or (e.id in force and e.id not in scene.raised):
             out.append(e)
     return out
+
+
+def _spoken_to(scene: CampaignScene) -> List[str]:
+    """Characters in the scene the player's action is to, by name. Not the player's own ("Ana: What should I do?")."""
+    return [m for m in scene.state.present() if scene.state.cast[m].role != "player"
+            and cast_mod.spoken_to(scene.state, m, scene.player_input)]
 
 
 def _left_unsaid(scene: CampaignScene, hidden: List[LoreEntry]) -> set:
@@ -1149,15 +1156,23 @@ def compile_turn(scene: CampaignScene, context_tokens: int,
         focus += f"\n[Never write for {' or '.join(held)}: the GM voices them.]"
     if scene.alone:
         focus += f"\n[Never write for {_joined([_data(n) for n in scene.alone], 'or')}: another writer plays them.]"
+    # Who the narrator may answer for when the player asks something: not the held, nor those with a writer of their own.
+    spoken = _spoken_to(scene)
+    theirs = {m for m in state.present() if state.cast[m].held or state.cast[m].display_name in scene.alone}
+    ours = [m for m in state.present() if state.cast[m].role != "player" and m not in theirs]
+    to_ours = [m for m in spoken if m in ours]
+    asked = state.cast[to_ours[0]].display_name if len(to_ours) == 1 else ""
+    anyone_asked = bool(to_ours) if spoken else not scene.alone and bool(ours or scene.reached)
     habits = knowledge.without(scene_habits.prompt_line(
-        scene.events, state, resting=scene.limits.rested if scene.limits else ()), hidden)
+        [e for e in scene.events if e.id not in unsaid], state, resting=scene.limits.rested if scene.limits else (),
+        first=spoken, not_ours=theirs), hidden)
     if habits:
         focus = f"[{_data(habits)}]\n" + focus
     limit = scene_limits.prompt_line(scene.limits, state, user)
     if limit:
         focus = f"[{limit}]\n" + focus
     focus = _style_again(focus, world)
-    advice = knowledge.without(scene_habits.advice_line(scene.player_input, user), hidden)
+    advice = knowledge.without(scene_habits.advice_line(scene.player_input, user, asked), hidden) if anyone_asked else ""
     if advice:                               # after the style, which may say to answer questions with questions
         focus += f"\n[{_data(advice)}]"
     if pressing and scene.story_now:         # last, where it is followed: before "continue from …" it was passed over
@@ -1899,12 +1914,12 @@ def compile_core(scene: CampaignScene, member: CastMember, context_tokens: int,
     if scene.so_far:                       # what the others did first, this turn
         latest += f"\n\n(So far this turn)\n{_data(scene.so_far)}"
     focus = _style_again(focus, scene.world)
-    spoken = [scene.said_to] if scene.said_to else [m for m in state.present() if cast_mod.spoken_to(state, m, scene.player_input)]
-    if not spoken or member.id in spoken:          # asked of them, or of nobody in particular
+    spoken = [scene.said_to] if scene.said_to else _spoken_to(scene)
+    if scene.sole or not scene.alone or not spoken or member.id in spoken:          # theirs to answer, or anybody's
         advice = knowledge.without(scene_habits.advice_line(scene.player_input, user, name), hidden)
         if advice:
             focus += f"\n[{_data(advice)}]"
-    habits = knowledge.without(scene_habits.prompt_line(scene.events, state, member.id), hidden)
+    habits = knowledge.without(scene_habits.prompt_line([e for e in scene.events if e.id not in unsaid], state, member.id), hidden)
     if habits:
         focus = f"[{_data(habits)}]\n" + focus
     limit = scene_limits.prompt_line(scene.limits, state, user, core=True)

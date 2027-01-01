@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import unittest
+from unittest import mock
 
 from campaign import cast, memory as cm, narrator as cp, scene_habits as sh, service, state as cs
 from campaign.jobs import MemoryJobs as Jobs
@@ -166,28 +167,85 @@ class Already(unittest.TestCase):
         self.assertIn('Hermione Jean Granger has already asked "Did you read the whole chapter?".', both)
         self.assertNotIn("chapter", sh.prompt_line(evs, _hstate(), resting=["h"]))
 
+    def test_those_spoken_to_come_first_and_others_writers_are_left_out(self):
+        st = _room(4)
+        evs = [_turn(*((f"m{i}", f'"Who moved the lantern number {w}?"') for i, w in enumerate(("one", "two", "three", "four"))))]
+        self.assertNotIn("number four", sh.prompt_line(evs, st))                        # three people at most
+        self.assertIn("number four", sh.prompt_line(evs, st, first=["m3"]))
+        line = sh.prompt_line(evs, st, first=["m3"], not_ours={"m0"})
+        self.assertIn("number four", line)
+        self.assertNotIn("number one", line)
+
+    def test_a_question_from_a_turn_left_unsaid_is_not_quoted(self):
+        sc = scene(player_input="I look around.", Old_Tom="present")
+        said = '"When will you tell her whose lantern it is?"'
+        sc.events = [Event(id="e1", seq=1, type="narration", payload={
+            "text": said, "segments": [{"speaker": "Old Tom", "member_id": "tom", "text": said}]})]
+        both = lambda: (cp.compile_turn(sc, 8192), cp.compile_core(sc, sc.state.cast["tom"], 8192))     # noqa: E731
+        for c in both():
+            self.assertIn("whose lantern", c.messages[-1]["content"])
+        with mock.patch.object(cp, "_left_unsaid", lambda scene, hidden: {"e1"}):
+            for c in both():
+                self.assertFalse([m for m in c.messages if "whose lantern" in m["content"]])
+
     def test_what_asks_for_advice(self):
         for text in ("I wanted your counsel on this, dad.", "I wanted your council on this, dad.", "What do you think?",
                      "What do you think of her?", "What should I do?", "I need some advice.", "Any advice?", "What would you do?",
                      "How should we tell them?", "Should I go to Tom first?", "I ask Mara for her opinion.", "Advise me.",
-                     "I'd like to hear your thoughts.", "What's your honest opinion?"):
+                     "I'd like to hear your thoughts.", "What's your honest opinion?", "What do you think I should do?",
+                     "What do you think we should do?", "I need advice.", "Can you give me some advice?",
+                     "Do you have any advice for me?", "Tell me what to do.", "I don't know what to do.",
+                     "I'm not sure. What should I do?", "*asks Mara for advice*", "Don't you have any advice?"):
             self.assertTrue(sh.asks_advice(text), text)
         for text in ("I don't need your advice.", "I never wanted your opinion.", "The council vote is lost.",
                      "Thank you for your advice.", "What do you think you're doing?", "I take her advice and leave.",
-                     "What do you do when it rains.", "I look around.", ""):
+                     "What do you do when it rains.", "I look around.", "", "What did you do with the boat?",
+                     "What do you do for a living?", "How would you do that?", "What did you suggest to him?",
+                     "Should I know you?", "How should I know?", "Why should I trust you?", "I don't think I need your advice.",
+                     "I no longer need or want your advice.", "Tom asked me for his advice."):
             self.assertFalse(sh.asks_advice(text), text)
+
+    def last(self, sc, writer=""):
+        c = cp.compile_core(sc, sc.state.cast[writer], 8192) if writer else cp.compile_turn(sc, 8192)
+        return c.messages[-1]["content"]
 
     def test_whoever_is_asked_for_advice_is_told_to_give_it(self):
         sc = scene(player_input="I wanted your counsel on this.", Old_Tom="present")
-        last = lambda c: c.messages[-1]["content"]                                       # noqa: E731
-        self.assertIn("Whoever is asked gives it now", last(cp.compile_turn(sc, 8192)))
-        self.assertIn("Mara Vell gives it now", last(cp.compile_core(sc, sc.state.cast["mara"], 8192)))
-        sc.said_to = "tom"
-        self.assertNotIn("gives it now", last(cp.compile_core(sc, sc.state.cast["mara"], 8192)))
-        sc.said_to, sc.player_input = "", "Tom, I wanted your counsel on this."
-        self.assertNotIn("gives it now", last(cp.compile_core(sc, sc.state.cast["mara"], 8192)))
+        self.assertIn("Whoever is asked gives it now", self.last(sc))
+        self.assertIn("Mara Vell gives it now", self.last(sc, "mara"))
+        sc.player_input = "*I glance at Tom, then lean in.* What should I do?"            # the player picked Mara to answer
+        self.assertIn("Mara Vell gives it now", self.last(sc, "mara"))
         sc.player_input = "I look around."
-        self.assertNotIn("gives it now", last(cp.compile_turn(sc, 8192)))
+        self.assertNotIn("gives it now", self.last(sc))
+
+    def test_with_several_writers_only_the_one_asked_gives_advice(self):
+        sc = scene(player_input="What should I do?", Old_Tom="present")
+        sc.alone = ["Mara Vell", "Old Tom"]
+        self.assertNotIn("gives it now", self.last(sc))                                   # the narrator writes neither
+        self.assertIn("Mara Vell gives it now", self.last(sc, "mara"))                    # asked of nobody by name
+        sc.alone = ["Mara Vell"]
+        self.assertNotIn("gives it now", self.last(sc))                                   # she answers: not Tom as well
+        sc.alone = ["Mara Vell", "Old Tom"]
+        sc.said_to = "tom"
+        self.assertNotIn("gives it now", self.last(sc, "mara"))
+        sc.said_to, sc.player_input = "", "Tom, what should I do?"
+        self.assertNotIn("gives it now", self.last(sc, "mara"))
+        self.assertIn("Old Tom gives it now", self.last(sc, "tom"))
+        sc.sole = True
+        self.assertIn("Mara Vell gives it now", self.last(sc, "mara"))
+        sc.sole, sc.player_input = False, "Wren: What should I do?"                       # the player's own name asks nobody
+        self.assertIn("Mara Vell gives it now", self.last(sc, "mara"))
+
+    def test_the_narrator_gives_advice_only_for_those_it_writes(self):
+        sc = scene(player_input="Tom, what should I do?", Old_Tom="present")
+        self.assertIn("Old Tom gives it now", self.last(sc))
+        sc.state.cast["tom"].held = True                                                  # the GM voices him
+        self.assertNotIn("gives it now", self.last(sc))
+        sc.player_input = "What should I do?"
+        self.assertIn("Whoever is asked gives it now", self.last(sc))                     # Mara can
+        for m in ("mara", "tom"):
+            sc.state.cast[m].presence = "absent"
+        self.assertNotIn("gives it now", self.last(sc))                                   # alone, thinking aloud
 
 
 # --- the standing relationship --------------------------------------------------------------------------
