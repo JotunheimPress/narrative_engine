@@ -372,9 +372,9 @@ def kin_matches(state: WorldState, name: str) -> List[str]:
 
 def _told_kin(relation: str, m: CastMember, target: CastMember) -> str:
     """The relation a tie written as a sentence says `m` is to `target`, else "". The memory job writes these over the
-    seeded word ("Brian's father; Brian is his son", "Catherine stands with Brian as his sister, having learned …", #76).
-    Only from the start of the first clause, and only where it says whose: "a friend of Brian's father" and "sees Brian
-    as her father" are not."""
+    seeded word ("Brian's father; Brian is his son", #76). Read only where it is plain whose relative it is: the first
+    clause says it with the target's name ("Brian's father", "father of Brian") or about `m` by name ("Nathaniel is his
+    father"), and says nothing more. "Brian's father trusts him", "her father" and "sees Brian as her father" are not."""
     def names(x: CastMember) -> str:
         full = x.display_name.strip().lower()
         return "(?:" + "|".join(re.escape(n) for n in sorted({full, *full.split()[:1], given_name(full)} - {""},
@@ -382,11 +382,11 @@ def _told_kin(relation: str, m: CastMember, target: CastMember) -> str:
     clause = re.split(r"[;,.:(]", (relation or "").lower().replace("\u2019", "'"))[0].strip()
     me, them = names(m), names(target)
     word = r"(?:(?:" + "|".join(sorted(_KIN_SKIP)) + r"|own|only|beloved|dear|estranged|adopted|adoptive)\s+)*(" \
-        + "|".join(sorted(_KIN, key=len, reverse=True)) + r")(?![\w'-]|\s+figure)"
-    whose = rf"(?:{them}'s?|his|her|their)\s+"
-    for pattern in (rf"(?:(?:{me}|he|she|they)\s+(?:is|are)\s+)?{whose}{word}",
-                    rf"(?:(?:{me}|he|she|they)\s+(?:is|are)\s+)?(?:the\s+|a\s+)?{word}\s+(?:of|to)\s+{them}(?![\w'])",
-                    rf"(?:{me}\s+)?[\w\s]*?(?<!\w)(?:with|by|beside|alongside)\s+{them}\s+as\s+{whose}{word}"):
+        + "|".join(sorted(_KIN, key=len, reverse=True)) + r")"
+    end = r"(?:\s+(?:and|who|by blood|by adoption|by marriage)(?!\w).*)?$"
+    for pattern in (rf"(?:{me}\s+is\s+)?{them}'s?\s+{word}{end}",
+                    rf"{me}\s+is\s+(?:his|her|their)\s+{word}{end}",
+                    rf"(?:{me}\s+is\s+)?(?:the\s+|a\s+)?{word}\s+(?:of|to)\s+{them}{end}"):
         if found := re.match(pattern, clause):
             return _KIN[found.group(1)]
     return ""
@@ -464,8 +464,9 @@ def mentioned(state: WorldState, text: str) -> List[str]:
     return found
 
 
-# "Ron's plate" is about the plate. One word only: "I ask Mara what's wrong" keeps Mara.
-_POSSESSIVE = re.compile(r"(?<!\w)[^\W\d_]+['\u2019]s(?!\w)")
+# "Ron's plate" is about the plate. One word only: "I ask Mara what's wrong" keeps Mara. "That's Mara, by the window" is no
+# possessive: taken out, it would leave her name opening the sentence.
+_POSSESSIVE = re.compile(r"(?<!\w)(?!(?:that|this|here|there|it|he|she|who|what|where|how|when|let)['\u2019])[^\W\d_]+['\u2019]s(?!\w)", re.I)
 _TITLE_STOP = re.compile(r"(?<!\w)(mr|mrs|ms|dr|prof|st|sr|jr|mme)\.", re.I)
 _BREAK = r"[,.!?;:*\"\u201c\u201d()\u2026\u2014-]"
 _SENTENCE = re.compile(r"[^.!?\u2026*\n\"\u201c\u201d]+")
@@ -479,49 +480,57 @@ _CALLED = _OPENER + (r"(?:\s*(?:$|" + _BREAK + r")|\s+(?:can|could|will|would|do
 
 
 # A family word called out (#76): "Father. Allow me …", "Dad, …", "Dad can you help?". Closer than a name, since these are
-# ordinary words: "Father would never allow it" and "my father-in-law, …" call nobody.
-_KIN_CALLED = _OPENER.replace("{key}", r"(?<!\w-){key}(?!-\w)") + (
+# ordinary words: "Father would never allow it", "my father-in-law, …" and "my mother, father, and sister" call nobody.
+_KIN_CALLED = _OPENER.replace("{key}", r"(?<!\w-)(?<!, and )(?<!, or ){key}(?!-\w)(?!\s*,\s*(?:and|or)\s+(?:(?:my|our|the)\s+)?\w+\s*(?:$|"
+                              + _BREAK + "))") + (
     r"(?:\s*(?:$|" + _BREAK + r")|\s+(?:(?:can|could|will|would|do|does|did|are|were|have|has)\s+you|what|where|why|how|"
     r"when|who|which|tell|show|look|listen|come|please|you)(?!\w))")
+_NOT_CALLED = {"pop", "pops"}              # "*Pop!* The cork flies": a sound far more often than a father
 # Who is being introduced, not spoken to (#76): "… introduce you to your granddaughter, Mira", "This is my sister, Mara".
 # Only after words that introduce: "Thank you for your help, Mara" is to her.
 _RELATIVE = "|".join(sorted({*_KIN, "granddaughter", "grandson", "grandchild", "niece", "nephew", "child", "twin", "friend",
                              "stepmother", "stepfather", "stepsister", "stepbrother", "fiancée", "fiancé", "fiancee",
                              "fiance"}, key=len, reverse=True))
 _INTRODUCED = re.compile(r"(?<!\w)(?:introduc\w*|meet|present|(?:this|here|that) is|(?:this|here|that)['\u2019]s)(?!\w)"
-                         r"[^.!?\u2026*\n\"\u201c\u201d]*?(?<!\w)(?:my|your|our|his|her|their)\s+(?:[\w-]+\s+){0,2}?"
-                         r"(?:" + _RELATIVE + r")\s*,\s*$")
+                         r"[^.!?\u2026*\n\"\u201c\u201d]*?(?<!\w)(my|your|our|his|her|their)\s+(?:[\w-]+\s+){0,2}?"
+                         r"(" + _RELATIVE + r")\s*,\s*$")
 
 
-def _called(pattern: str, key: str, said: str) -> bool:
-    """Whether a word is called out in the player's action, and not as the name of somebody being introduced."""
-    for m in re.finditer(pattern.replace("{key}", rf"(?P<key>{re.escape(key)})"), said, re.M):
-        if not _INTRODUCED.search(said[:m.start("key")]):
-            return True
-    return False
+def _introduced(state: WorldState, member_id: str, before: str) -> bool:
+    """Whether the words before a name make it the name of somebody being introduced. "Meet my father, Mara" is to Mara when
+    the player's father is somebody else."""
+    m, player = _INTRODUCED.search(before), state.player()
+    if m is None:
+        return False
+    if m.group(1) in ("my", "our") and m.group(2) in _KIN and player is not None:
+        own = _relatives(state, _KIN[m.group(2)], {player.id})
+        return not own or member_id in own
+    return True
 
 
 def _kin_words(state: WorldState, member_id: str) -> set:
     """The family words that mean this member when the player calls them out: what they are to the player's character
-    ("father", "dad"), if nobody else in the scene is that too. Not a word that is somebody's name."""
+    ("father", "dad"), if nobody else in the scene is that too. Not a word somebody in the scene is called by. None with
+    several players: the action doesn't say here whose father is meant."""
     player = state.player()
-    if player is None:
+    if player is None or len(state.players()) > 1:
         return set()
     here, names = set(state.present()), name_index(state)
     return {w for kin, words in KIN.items()
             if [m for m in _relatives(state, kin, {player.id}) if m in here] == [member_id]
-            for w in words if w not in names}
+            for w in words if w not in _NOT_CALLED and names.get(w) not in here}
 
 
 def _to(state: WorldState, member_id: str, text: str) -> tuple:
     """(called out, in something the player's character does) for this member in the player's action."""
     said = _TITLE_STOP.sub(r"\1", _POSSESSIVE.sub(" ", text or "")).lower()
-    called = any(_called(_KIN_CALLED, w, said) for w in _kin_words(state, member_id))
+    called = any(re.search(_KIN_CALLED.replace("{key}", w), said, re.M) for w in _kin_words(state, member_id))
     keys = {k for k, mid in name_index(state).items() if mid == member_id} | _last_names(state, member_id)
     acted = False
     for key in sorted(keys, key=len, reverse=True):
         k = re.escape(key)
-        called = called or _called(_CALLED, key, said)
+        called = called or any(not _introduced(state, member_id, said[:m.start("key")]) for m in
+                               re.finditer(_CALLED.replace("{key}", f"(?P<key>{k})"), said, re.M))
         for m in re.finditer(rf"(?<!\w){k}(?!\w)", said):
             sentence = next((x.group(0) for x in _SENTENCE.finditer(said) if x.start() <= m.start() < x.end()), "")
             acted = acted or bool(said[:m.start()].count("*") % 2                 # inside *an action*

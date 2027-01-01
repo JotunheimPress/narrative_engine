@@ -65,11 +65,13 @@ class Addressed(TurnsBase):
                           ("I'm fine, Mum.", "viv"), ('I nod. "Grandfather, look at this."', "ali"),
                           ("Father, this is my sister, Catherine.", "nat"),
                           ("Thank you for your help, Catherine.", "cat"),
-                          ("It's good to see you, Father", "nat")):
+                          ("It's good to see you, Father", "nat"), ("This is my friend, Father.", "nat"),
+                          ("I'd like you to meet my father, Catherine.", "cat")):
             self.assertEqual(named(text), who, text)
         for text in ("Father would never allow it.", "Father has gone to bed.", "My father, the judge, is asleep.",
                      "I glance at Father's chair.", "My father-in-law, of course.", "Great-grandfather, they say, was tall.",
-                     "Uncle, are you there?", "Meet my little sister, Catherine.", "This is your mother, Vivienne."):
+                     "Uncle, are you there?", "That's Dad, by the window.", "Here's my little sister, Catherine.",
+                     "I miss my mother, father, and sister.", "*Pop!* The cork flies across the room.", "Meet my little sister, Catherine.", "This is your mother, Vivienne."):
             self.assertIsNone(named(text), text)
         self.assertIsNone(named("Father, Mum, listen to me."))                   # to both
 
@@ -87,7 +89,11 @@ class Addressed(TurnsBase):
         st, brian, tpls = family()
         st.cast["bo"] = CastMember(id="bo", display_name="Bo", tier="core", role="player", presence="present")
         st.edges.append(RelationshipEdge(source="tom", target="bo", relation="father"))
+        self.assertIsNone(cast.addressed(st, "Father, what now?", tpls))          # several players: whose father?
+        st.cast["bo"].role = "npc"
         self.assertEqual(cast.addressed(st, "Father, what now?", tpls).id, "nat")
+        st.cast["priest"] = CastMember(id="priest", display_name="Father Gabriel", tier="side", presence="absent")
+        self.assertEqual(cast.addressed(st, "Father, what now?", tpls).id, "nat")   # he isn't here
         st.cast["cat"].aliases = ["Father"]                                      # what somebody is called comes first
         self.assertEqual(cast.addressed(st, "Father, what now?", tpls).id, "cat")
 

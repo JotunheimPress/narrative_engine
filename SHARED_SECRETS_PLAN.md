@@ -230,10 +230,10 @@ Each is its own change, after Part A, and none waits for another.
 - Check: "Aunt Fiona will sense your power" brings nobody in; a call answered by Trump, and someone walking in, still do.
 - Needs: nothing
 - Ticket: #77
-- Done 2027-01-01: someone listed as arrived whom only the player or a line of speech names is asked about with the short
-  question (`state.ask_here`), and stays away unless the answer is here. On the 23 stored arrivals none would have been
-  asked about, so the question was tried only with a stand-in model. With S-9: the whole suite → 2409 passed (1 skipped),
-  14 deliberate breakages all caught. Not live.
+- Done 2027-01-01: someone listed as arrived who doesn't speak is asked about with the short question (`state.ask_here`), and
+  stays away unless the answer is here. If the question fails, the narration naming them is enough. A GM's draft shows them
+  as a refused arrival. Tried only with a stand-in model. With S-9: the whole suite → 2412 tests pass (1 skipped), 21
+  deliberate breakages all caught. Not live.
 
 ### [ ] S-11: A question that was answered isn't asked again (uses the GPU: ask first)
 - Files: `campaign/scene_habits.py`, `campaign/narrator.py`, tests

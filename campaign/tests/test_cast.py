@@ -213,14 +213,15 @@ class Names(unittest.TestCase):
         # #76: the memory job's sentence replaces the seeded word, so "Father" reached nobody.
         st, brian, _ = family()
         e = st.edge("nat", brian.id)
-        for rel in ("Brian's father; Brian is his son", "Brian\u2019s estranged father, who taught him to fence", "His father",
-                    "Nathaniel is Brian's father", "Father of Brian; proud of him", "He is his father and teacher",
-                    "Nathaniel stands by Brian as his father, having raised him alone", "Brian Merlin Halden's father"):
+        for rel in ("Brian's father; Brian is his son", "Brian\u2019s estranged father, who taught him to fence", "Brian's father and teacher",
+                    "Nathaniel is Brian's father", "Father of Brian; proud of him", "Nathaniel is his father",
+                    "Brian Merlin Halden's father"):
             e.relation = rel
             self.assertEqual(cast.match(st, "Dad"), "nat", rel)
         for rel in ("A friend of Brian's father", "Sees Brian as her father", "Brian is his father", "Brian's father-in-law",
                     "Brian's father's oldest friend", "Brian's father figure", "Served Brian's father for years",
-                    "Mentor; Brian's father sent him", "Father of Catherine"):
+                    "Mentor; Brian's father sent him", "Brian's father trusts him completely",
+                    "Stands by Brian as her father in all but name", "Brian's brother in arms", "Father of Catherine"):
             e.relation = rel
             self.assertEqual(cast.match(st, "Dad"), "", rel)
 

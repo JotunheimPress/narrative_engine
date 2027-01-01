@@ -296,7 +296,7 @@ def away_named(state: WorldState, persona: PlayerCharacter, turn_lines: List[str
             and cast_mod.named_in(state, m.id, narrated)]
 
 
-MAX_HERE_ASKS = 3                          # here-or-mentioned questions a turn, at most
+MAX_HERE_ASKS = 3                          # here-or-mentioned questions a turn, at most, for each of `ask_here`'s two lists
 
 
 def build_here_prompt(persona: PlayerCharacter, turn_lines: List[str], name: str) -> str:
@@ -316,9 +316,9 @@ async def ask_here(model, state: WorldState, persona: PlayerCharacter, turn_line
     shoulder). Someone the extraction gives a feeling comes first, since it took them as here; a
     feeling alone doesn't bring anyone in (they may only be remembered). A failed question is a no.
 
-    Someone listed as arrived who doesn't speak, and whom only the player or a line of speech names, may only be
-    talked about ("Aunt Fiona will sense your power", #77). They are asked about before anyone else, and moved to
-    `proposal["only_named"]` unless the answer is here."""
+    Someone listed as arrived who doesn't speak may only be talked about ("Aunt Fiona will sense your power", #77). They
+    are asked about too, as many again, and moved to `proposal["only_named"]` if the answer isn't here. If the question
+    fails, the narration naming them is enough, and the player or a line of speech naming them isn't."""
     proposal.pop("only_named", None)                                   # ours to write, not the model's
     listed = {cast_mod.match(state, _text(n, 60)) for n in _list(proposal, "arrived") if isinstance(n, str)}
     felt = {cast_mod.match(state, _text(f.get("from"), 60)) for f in _list(proposal, "feelings")
@@ -326,19 +326,23 @@ async def ask_here(model, state: WorldState, persona: PlayerCharacter, turn_line
     shown = away_named(state, persona, turn_lines)
     turn_text = "\n".join(turn_lines)
     doubted = [m.id for m in state.cast.values()
-               if m.id in listed and m.id not in shown and m.role != "player" and m.status != "archived"
+               if m.id in listed and m.role != "player" and m.status != "archived"
                and m.presence != "present" and cast_mod.named_in(state, m.id, turn_text)]
     away = sorted((m for m in shown if m not in listed), key=lambda m: m not in felt)
-    here = set()
-    for mid in (doubted + away)[:MAX_HERE_ASKS]:
+    here, out = set(), []
+    for mid in doubted[:MAX_HERE_ASKS] + away[:MAX_HERE_ASKS]:
         try:
             answer = await model.generate_answer(build_here_prompt(persona, turn_lines, state.cast[mid].display_name),
                                                  {"max_length": 4, "temperature": 0.0, "top_p": 1.0, "rep_pen": 1.0})
         except Exception:                  # noqa: BLE001 - no answer: they stay where the records have them
+            if mid in doubted and mid not in shown:
+                out.append(mid)
             continue
         if re.match(r"\W*here\b", answer or "", re.I):
             here.add(mid)
-    if out := [m for m in doubted if m not in here]:
+        elif mid in doubted:
+            out.append(mid)
+    if out:
         proposal["arrived"] = [n for n in _list(proposal, "arrived")
                                if not (isinstance(n, str) and cast_mod.match(state, _text(n, 60)) in out)]
         proposal["only_named"] = [state.cast[m].display_name for m in out]
